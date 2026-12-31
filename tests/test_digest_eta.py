@@ -193,7 +193,8 @@ def test_an_open_question_on_the_way_makes_the_range_conditional_on_the_answer()
     assert "+ your answers (decision:D-A)" in ETA.line(got)
 
 
-def test_a_chain_link_waiting_for_files_adds_the_usual_wait():
+def queue_with_waits() -> Log:
+    """`queue` and twelve more items that each waited two hours for files, then took half an hour."""
     log = queue()
     for n in range(12):
         tid = f"W{n}"
@@ -201,13 +202,28 @@ def test_a_chain_link_waiting_for_files_adds_the_usual_wait():
         log.add("lease.waiting", tid, "a2", NOW - 3 * H, at=NOW - 3 * H, on=[])
         log.claim("a2", tid, NOW - H, f"{tid}.py")
         log.complete("a2", tid, NOW - H / 2)
-    agree = {"digest.eta_disagree": 1.5}
-    free, held = guess(log, knobs=agree), guess(log, knobs=agree, contended=["A", "T01"])
+    return log
+
+
+def test_a_chain_link_waiting_for_files_adds_the_usual_wait():
+    log = queue_with_waits()
+    free, held = guess(log), guess(log, contended=["A", "T01"])
     assert held.files_wait_s == pytest.approx(2 * H) and free.files_wait_s == 0
     assert held.low_s == pytest.approx(free.low_s + 2 * H)
     assert held.high_s == pytest.approx(free.high_s + 2 * H)
     assert "2h of it waiting for files" in ETA.line(held)
-    assert held.doubt == free.doubt, "a wait for files is no disagreement between the methods"
+
+
+def test_a_wait_for_files_is_no_disagreement_between_the_methods():
+    log = queue_with_waits()
+    for n in range(100):  # fast work: the pace is quicker than the chain
+        done(log, f"Q{n}", "", NOW - 2 * H - n, 0.5)
+    day = {"digest.eta_window": "1d"}
+    free = guess(log, knobs=day)
+    assert free.low_s > free.pace_s
+    edge = {**day, "digest.eta_disagree": free.low_s / free.pace_s}
+    assert guess(log, knobs=edge).confidence == "normal"
+    assert guess(log, knobs=edge, contended=["A"]).confidence == "normal"
 
 
 def test_too_few_waits_on_record_add_nothing():
