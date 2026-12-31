@@ -120,7 +120,9 @@ def _repeat(st, item: str, ran: Path) -> O.Outcome | None:
     """The answer for a `job run` that repeats a job listed in ``ran``: one still running, or one
     that exited 0 within `REPEAT_WINDOW_S` of its start. A job that failed, was killed or was
     ended by hand is no repeat."""
-    ids = ran.read_text(encoding="utf-8").split() if ran.is_file() else []
+    ids: list[str] = []
+    with suppress(OSError, UnicodeDecodeError):  # no list, or one nobody can read: no repeat
+        ids = ran.read_text(encoding="utf-8").split()
     same = [(st.jobs[i], J.status(st.jobs[i])) for i in reversed(ids) if i in st.jobs]
     # A running copy answers first; else only the newest counts, so that an older success
     # never hides a newer failure.
