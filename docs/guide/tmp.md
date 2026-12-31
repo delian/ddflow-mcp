@@ -76,6 +76,7 @@ A lane cleans its own folder. What an ended lane left stays until someone asks:
 
     ddflow cleanup --tmp            list it: per lane what may go and its size, and what stays and why
     ddflow cleanup --tmp --apply    remove it
+    ddflow cleanup --tmp --item <lane folder> [--apply]    the same for one folder
     (MCP) ddflow_cleanup tmp=true apply=true
 
 * **What may go** is what `ddflow work tmp --clean` would remove in the lane's own folder: a pytest run whose

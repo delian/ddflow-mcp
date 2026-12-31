@@ -181,10 +181,36 @@ def test_no_link_is_followed_out_of_the_root(root, where):
 
 
 @needs_proc
-def test_the_shared_folders_beside_the_lanes_are_no_lanes(root):
-    kept = [_run(root, name) for name in ("cache", "s", "cache.gone-1")]
+@pytest.mark.parametrize("name", ["cache", "s", "cache.gone-1"])
+def test_a_shared_folder_is_never_swept_and_a_lane_of_its_name_is_not_hidden(root, name):
+    """An agent may be called so: its folder is then the shared one, and nobody can tell them apart."""
+    (root / name / "uv").mkdir(parents=True)
+    assert not _sweep(root).lanes, "no word about the caches themselves"
+    run = _run(root, name)
     got = _sweep(root, apply=True)
-    assert all(k.exists() for k in kept) and not got.lanes
+    assert run.exists() and not got.removed and "shared folder" in _whys(got)
+
+
+@needs_proc
+def test_a_root_that_cannot_be_listed_is_not_an_empty_one(root, monkeypatch):
+    run, real = _run(root, "old"), Path.iterdir
+
+    def iterdir(self: Path):
+        if self == root:
+            raise PermissionError(13, "no")
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    got = _sweep(root, apply=True)
+    monkeypatch.undo()
+    assert run.exists() and "cannot be read" in got.unknown
+
+
+@needs_proc
+def test_only_the_named_folder(root):
+    one, other = _run(root, "one"), _run(root, "other")
+    got = _sweep(root, apply=True, only="one")
+    assert not one.exists() and other.exists() and [x.split("/")[0] for x in got.removed] == ["one"]
 
 
 @needs_proc
@@ -254,10 +280,19 @@ def test_a_folder_that_only_begins_like_a_half_removed_one_stays(root):
 
 
 @needs_proc
-def test_a_folder_too_wide_to_list_in_time_is_said_not_to_be_looked_through(root, monkeypatch):
+@pytest.mark.parametrize("what", ["runs", "trees", "half removed"])
+def test_a_folder_too_wide_to_list_in_time_is_said_not_to_be_looked_through(
+    root, monkeypatch, what
+):
     """The listing itself is under the limit, not only what is looked through after it."""
-    for n in range(40):
-        _run(root, "wide", f"pytest-{n}")
+    names = {
+        "runs": "pytest-of-me/pytest-{}",
+        "trees": "ddflow-ci.{}",
+        "half removed": SW.GONE + "01234567-89ab-cdef-0123-4567{:08x}",
+    }
+    made = [root / "wide" / names[what].format(n) for n in range(40)]
+    for d in made:
+        d.mkdir(parents=True)
     at = [0.0]
 
     class Clock:
@@ -272,7 +307,7 @@ def test_a_folder_too_wide_to_list_in_time_is_said_not_to_be_looked_through(root
     for apply in (False, True):
         got = _sweep(root, apply=apply, limit_s=20.0)
         assert not got.whole and not got.removed and "not looked through" in _whys(got)
-    assert len(list(root.glob("wide/pytest-of-me/*"))) == 40
+    assert all(d.is_dir() for d in made)
 
 
 @needs_proc
@@ -474,9 +509,20 @@ def test_a_pass_that_could_no_longer_tell_is_no_success_either(root):
     assert "the lane records cannot be read" in got.unknown
 
 
+@needs_proc
+def test_one_folder_by_name_and_a_name_that_is_none(repo):
+    root = _root(repo)
+    one, other = _run(root, "one"), _run(root, "other")
+    said = A.cleanup(repo, tmp=True, item="one", apply=True, agent="me")
+    assert said.exit == 0 and not one.exists() and other.exists()
+    for name in ("nobody", "../one", "", "."):
+        said = A.cleanup(repo, tmp=True, item=name, apply=True, agent="me")
+        assert said.exit == 2 and "no folder" in said.reason and other.exists(), name
+
+
 def test_it_does_not_mix_with_the_worktree_options(repo):
     _root(repo)
-    for more in ({"force": True}, {"item": "T1"}, {"approval": "Q1"}):
+    for more in ({"force": True}, {"approval": "Q1"}):
         assert A.cleanup(repo, tmp=True, agent="me", **more).exit == 3
 
 

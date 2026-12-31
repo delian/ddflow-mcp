@@ -103,18 +103,18 @@ def cleanup(
     finished item's tree, with the operator's `approval` for any other. A tree a live lease
     or a live process holds stays. The salvage folders are listed with their age, and `apply`
     removes one older than `[worktree].salvage_keep_days`. `tmp` asks for the temp folders of
-    ended lanes instead: listed, and with `apply` emptied of what nothing owns any more.
+    ended lanes instead: listed, and with `apply` emptied of what nothing owns any more; `item` then names one such folder.
     """
 
     if tmp:
-        if force or approval or item is not None:
+        if force or approval:
             return O.refused(
                 "cleanup",
-                "--tmp is about the temp folders of ended lanes and takes only --apply: --item, "
-                "--force and --approval are about worktrees.",
+                "--tmp is about the temp folders of ended lanes and takes only --apply "
+                "and --item <lane folder>: --force and --approval are about worktrees.",
                 performed=[],
             )
-        return _tmp_sweep(repo, apply=apply, agent=agent)
+        return _tmp_sweep(repo, apply=apply, agent=agent, only=item)
     if force and apply:
         return O.refused(
             "cleanup",

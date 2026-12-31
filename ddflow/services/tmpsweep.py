@@ -9,7 +9,7 @@ folders themselves says what is left."""
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -70,11 +70,19 @@ class Sweep:
 Live = Callable[[], Mapping[str, str]]
 
 
-def _lanes(root: Path) -> Iterator[Path]:
-    for d in sorted(root.iterdir()) if root.is_dir() else ():
-        if d.name not in _SHARED and not d.name.startswith(_CACHE_GONE):
-            if d.is_dir() and not d.is_symlink():
-                yield d
+def _folders(root: Path, only: str | None) -> list[Path]:
+    """The folders in ``root``, or the one called ``only``."""
+    try:
+        found = sorted(root.iterdir())
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise CannotTell(f"{root} cannot be read") from exc
+    return [d for d in found if only in (None, d.name) and d.is_dir() and not d.is_symlink()]
+
+
+def _is_shared(name: str) -> bool:
+    return name in _SHARED or name.startswith(_CACHE_GONE)
 
 
 def sweep(
@@ -87,28 +95,33 @@ def sweep(
     quiet_after_s: float,
     limit_s: float,
     apply: bool,
+    only: str | None = None,
 ) -> Sweep:
     """Look at every lane's folder under ``root`` for at most about ``limit_s`` seconds; with ``apply``
     remove what may go (one removal is never cut short for the time). ``live`` gives the live lanes by the
-    name of their folder, with why; it is asked once for the look, and before every removal."""
+    name of their folder, with why; it is asked once for the look, and before every removal. ``only``: the one folder
+    to look at, by its name."""
     this = _Pass(repo, scratch, live, now, quiet_after_s, CLOCK.monotonic() + limit_s, apply)
+    at_first: Mapping[str, str] = {}
+    folders: list[Path] = []
     try:
+        folders = _folders(root, only)
         at_first = live()
     except CannotTell as exc:
-        at_first, this.got.unknown = {}, f"nobody can say which lanes have ended: {exc}"
-    # every folder is listed before any is looked through: that is cheap, and names them all
+        this.got.unknown = f"nobody can say which lanes have ended: {exc}"
     unknown = this.got.unknown
-    found = [(folder, _listed(folder, this.each)) for folder in _lanes(root)]
-    for folder, runs in found:
+    # every folder is listed before any is looked through: that is cheap, and names them all
+    for folder, listed in [(d, this.listed(d)) for d in folders]:
         lane = LaneLeft(folder.name)
-        if why := unknown or at_first.get(folder.name, ""):
-            if runs is None or TL.anything(folder, scratch, runs):
+        shared = "a shared folder of ddflow has this name" if _is_shared(folder.name) else ""
+        if why := unknown or shared or at_first.get(folder.name, ""):
+            if listed or (listed is None and not shared):
                 lane.kept.append({"name": WHOLE, "why": why})
-        elif runs is None:
+        elif listed is None:
             lane.kept.append({"name": WHOLE, "why": "not looked through: no time left"})
             this.got.whole = False
         else:
-            this.ended(folder, runs, lane)
+            this.ended(folder, listed, lane)
         if lane.goes or lane.kept:
             this.got.lanes.append(lane)
     if this.got.removed:
@@ -145,7 +158,14 @@ class _Pass:
             self.got.unknown = f"nobody can say which lanes have ended: {exc}"
             return self.got.unknown
 
-    def ended(self, folder: Path, runs: TL.Runs, lane: LaneLeft) -> None:
+    def listed(self, folder: Path) -> TL.Listed | None:
+        """What is in ``folder``, None when there was no time to list it."""
+        try:
+            return TL.list_lane(folder, self.scratch, self.each)
+        except TooMuch:
+            return None
+
+    def ended(self, folder: Path, listed: TL.Listed, lane: LaneLeft) -> None:
         """Count, or remove, what may go from ``folder``."""
         for left in TL.leftovers(
             folder,
@@ -153,7 +173,7 @@ class _Pass:
             now=self.now,
             quiet_after_s=self.quiet_after_s,
             each=self.each,
-            listed=runs,
+            listed=listed,
         ):
             if left.why:
                 lane.kept.append({"name": left.name, "why": left.why})
@@ -180,14 +200,6 @@ class _Pass:
             lane.goes.append(left.name)
             lane.measured = False
             lane.kept.append({"name": left.name, "why": TL.NOT_REMOVED})
-
-
-def _listed(folder: Path, each: Callable[[], None]) -> TL.Runs | None:
-    """The test runs in ``folder``, None when there was no time to list them."""
-    try:
-        return TL.list_runs(folder, each)
-    except TooMuch:
-        return None
 
 
 def live_lanes(

@@ -17,7 +17,7 @@ from ..adapters.entropy import DEFAULT as ENTROPY
 from ..infra import fsio as IFS
 from ..infra import worktree as _W
 from .tmpcache import TooMuch
-from .tmproot_usage import _pytest_runs, run_in_progress, run_marks
+from .tmproot_usage import _pytest_runs, counted, run_in_progress, run_marks
 
 #: What a run is renamed to, in its lane's folder, before it is removed: a removal that was cut short is
 #: known by it, and the next clean finishes it.
@@ -48,17 +48,32 @@ class Left:
 
 
 @dataclass(frozen=True)
-class Runs:
-    """The pytest runs in a lane's folder with their owner markers, and what could not be listed."""
+class Listed:
+    """What there is to judge in a lane's folder: the pytest runs with their owner markers, the scratch
+    trees, what a removal left half done, and the names of what could not be listed."""
 
     runs: list[tuple[Path, list[Path]]]
+    trees: list[Path]
+    half_removed: list[Path]
     unreadable: list[str]
 
+    def __bool__(self) -> bool:
+        return any((self.runs, self.trees, self.half_removed, self.unreadable))
 
-def list_runs(lane: Path, each: Callable[[], None] = lambda: None) -> Runs:
-    """``each`` is called at every entry; what it raises ends the listing."""
+
+def list_lane(lane: Path, scratch: ScratchRule, each: Callable[[], None] = lambda: None) -> Listed:
+    """``each`` is called at every entry; what it raises ends the listing. No link is followed."""
+    if lane.is_symlink() or not lane.is_dir():
+        return Listed([], [], [], [])
     runs, unreadable = _pytest_runs(lane, each)
-    return Runs([(d, _marks(d, each)) for d in runs], unreadable)
+    trees, half = [], []
+    with contextlib.suppress(OSError):  # it is in ``unreadable`` then
+        for d in sorted(counted(lane.iterdir(), each)):
+            to = trees if d.name.startswith(scratch.prefix) else half
+            if to is trees or _GONE_NAME.fullmatch(d.name):
+                if d.is_dir() and not d.is_symlink():
+                    to.append(d)
+    return Listed([(d, _marks(d, each)) for d in runs], trees, half, unreadable)
 
 
 def _marks(run: Path, each: Callable[[], None]) -> list[Path]:
@@ -97,45 +112,26 @@ def leftovers(
     now: float,
     quiet_after_s: float,
     each: Callable[[], None] = lambda: None,
-    listed: Runs | None = None,
+    listed: Listed | None = None,
 ) -> Iterator[Left]:
     """The test runs and ci scratch trees in ONE lane folder, each judged when it is asked for: a caller
     that removes one does so right after the look at it. A pytest run may go when no live process owns
     it, a scratch tree (a throwaway merge a ci run made, never anyone's work) when its owner is GONE.
     A run with NO owner marker (a pytest this project's conftest did not start) may go once nothing
     in it changed for ``quiet_after_s``: a marker's absence is not proof of a dead run. ``each`` may
-    end that look by raising `TooMuch`: then nobody can say, and the run stays. ``listed``: the runs of
-    the folder, when they have been listed. Bc79d8ff702."""
-    if lane.is_symlink() or not lane.is_dir():
-        return
-    for d in _half_removed(lane):  # judged before it got this name
+    end that look by raising `TooMuch`: then nobody can say, and the run stays. ``listed``: what is in
+    the folder, when that is known already. Bc79d8ff702."""
+    listed = list_lane(lane, scratch) if listed is None else listed
+    for d in listed.half_removed:  # judged before it got this name
         yield Left(d, d.name)
-    listed = list_runs(lane) if listed is None else listed
     for n in listed.unreadable:
         yield Left(lane / n, n, "could not be read (permissions)")
     for d, marks in listed.runs:
         yield _judged(d, marks, str(d.relative_to(lane)), now, quiet_after_s, each)
-    for d in _trees(lane, scratch):
+    for d in listed.trees:
         alive = scratch.alive(d)
         why = "its ci run is alive" if alive else "its owner cannot be checked"
         yield Left(d, d.name, "" if alive is False else why)
-
-
-def _half_removed(lane: Path) -> list[Path]:
-    return [d for d in _folders(lane, GONE) if _GONE_NAME.fullmatch(d.name)]
-
-
-def _trees(lane: Path, scratch: ScratchRule) -> list[Path]:
-    return _folders(lane, scratch.prefix)
-
-
-def _folders(lane: Path, prefix: str) -> list[Path]:
-    return [d for d in sorted(lane.glob(f"{prefix}*")) if d.is_dir() and not d.is_symlink()]
-
-
-def anything(lane: Path, scratch: ScratchRule, listed: Runs) -> bool:
-    """Is there anything in ``lane`` that `leftovers` would judge?"""
-    return any((listed.runs, listed.unreadable, _half_removed(lane), _trees(lane, scratch)))
 
 
 def _judged(

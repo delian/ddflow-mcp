@@ -17,10 +17,10 @@ from ._base import _load
 from .workdir import SYSTEM_NOT_OURS
 
 
-def sweep(repo: Path, *, apply: bool, agent: str) -> O.Outcome:
+def sweep(repo: Path, *, apply: bool, agent: str, only: str | None = None) -> O.Outcome:
     """The list of what may go and what stays, per lane, the largest first; with ``apply``, the removal.
     The look ends within `[lease].acquire_timeout_s`, a removal pass starts nothing more after
-    `[ci].timeout_s`."""
+    `[ci].timeout_s`. ``only``: the one lane folder it is about, by its name."""
     repo = Path(repo)
     log, cfg, _st = _load(repo, agent)
     root, me = TR.shared_root(repo, cfg), cfg.agent.id or log.agent_id
@@ -34,6 +34,8 @@ def sweep(repo: Path, *, apply: bool, agent: str) -> O.Outcome:
     data |= {"may_go": 0, "removed_count": 0, "cut": False, "unknown": ""}
     if TR.is_system(repo, cfg) or root.resolve() == fsio.system_temp_root().resolve():
         return O.nothing("cleanup.tmp", SYSTEM_NOT_OURS, **data)
+    if only is not None and not (only and Path(only).name == only and (root / only).is_dir()):
+        return O.nothing("cleanup.tmp", f"There is no folder {only!r} in {root}.", **data)
     quiet = int(cfg.tmp.keep_failed_hours) * 3600.0
 
     def live() -> dict[str, str]:
@@ -49,6 +51,7 @@ def sweep(repo: Path, *, apply: bool, agent: str) -> O.Outcome:
         quiet_after_s=quiet,
         limit_s=(float(cfg.ci.timeout_s) or quiet) if apply else float(cfg.lease.acquire_timeout_s),
         apply=apply,
+        only=only,
     )
     data |= body(got, OC._limits(cfg)[0])
     if got.unknown:
