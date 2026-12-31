@@ -422,7 +422,8 @@ def _failed_first_plan(repo: Path, cfg, st, item: str, ref: str, base: str) -> F
     """What the next `ci run` of ``item`` owes and puts first (`[suites].failed_first`): its
     unanswered failed ids, then the tests of the files its change touches."""
     ids = FG.unanswered_tests(st.items.get(item), lambda stub: BL.read_full(repo, stub))
-    return FF.plan_of(ids, lambda: _touched(repo, cfg, ref, base), cfg.suites)
+    touched = lambda: _touched(repo, cfg, ref, base)  # noqa: E731
+    return FF.plan_of(ids, touched, cfg.suites, lambda: FF.failed_most(st.items.values()))
 
 
 def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:

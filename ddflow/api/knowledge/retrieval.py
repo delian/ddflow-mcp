@@ -22,6 +22,9 @@ from ...services.egress import Egress
 from ...services.guidance import retrieve as RT
 from .._base import _load
 from .lessons import _store
+from .pairs import _is_open
+
+_BELOW_FLOOR = "below the limit, check by eye; use --floor"
 
 
 def _origin(st, table: str, ident):
@@ -214,6 +217,26 @@ def _semantic_bug_rows(repo: Path, cfg, st, text: str, rows: list[dict]) -> str:
     return note
 
 
+def _near_miss_rows(
+    st, matcher, text: str, scope: list[str], floor: float, max_rows: int, grace_s: int
+) -> list[dict]:
+    """The best OPEN records just under ``floor``, capped and marked for inspection.
+
+    This is only the read-only ``similar`` fallback. Add-time duplicate policy stays with
+    ``sim.assess``: a near miss here never becomes a reason to refuse an add.
+    """
+    cands = []
+    query = {"kind": scope[0], "title": text, "body": ""}
+    for rid, score in matcher.query(query, limit=None, kinds=scope):
+        if len(cands) == max_rows:
+            break
+        doc = matcher.doc(rid)
+        if doc is None or score >= floor or not _is_open(st, {"id": rid, "kind": doc.kind}):
+            continue
+        cands.append(sim.Candidate(rid, doc.kind, score, (_BELOW_FLOOR,)))
+    return DD.rows(st, matcher, cands, text, grace_s=grace_s)
+
+
 def similar(
     repo: Path, text: str, *, kinds: str = "", floor: float | None = None, agent: str = ""
 ) -> O.Outcome:
@@ -222,13 +245,15 @@ def similar(
     Read-only: the same engine and the same ``[dedupe]`` knobs (``show_floor``,
     ``max_candidates``, ``kinds``) the add-time check uses, asked in the open. Candidates
     cross kinds -- a bug sees the open task that fixes it, a task the bug it would fix --
-    and closed records stay in, because a new bug that repeats a fixed one is the case
-    worth catching. Each says what it is, where it stands, how close it scored and which
-    words it shares, so the match can be judged without opening it. Always runs, whatever
-    ``[dedupe].on_match`` says: that setting governs what an ADD does, not whether one may
-    look. ``kinds`` narrows to some of ``[dedupe].kinds``. ``floor`` overrides the score
-    show floor for this call (None = ``[dedupe].show_floor``), so a near miss below the
-    default is still surfaced (B76826fc2be).
+    and closed records stay in above the floor, because a new bug that repeats a fixed one
+    is the case worth catching. Each says what it is, where it stands, how close it scored
+    and which words it shares, so the match can be judged without opening it. Always runs,
+    whatever ``[dedupe].on_match`` says: that setting governs what an ADD does, not whether
+    one may look. ``kinds`` narrows to some of ``[dedupe].kinds``. ``floor`` overrides the
+    score show floor for this call (None = ``[dedupe].show_floor``), so a near miss below
+    the default is still surfaced (B76826fc2be). When nothing reaches that floor, up to
+    three OPEN positive matches are shown as near misses, marked below the limit; this
+    read-only fallback does not change the add-time policy (B-similar-hides-near-miss).
     """
 
     text = (text or "").strip()
@@ -261,6 +286,16 @@ def similar(
         cands = [c for c in found.candidates if c.kind in scope]
         rows = DD.rows(st, matcher, cands, text, grace_s=cfg.lease.grace_s)
         note = _semantic_bug_rows(repo, scoped, st, text, rows) if "bug" in scope else ""
+        if not rows:
+            rows = _near_miss_rows(
+                st,
+                matcher,
+                text,
+                scope,
+                dd.show_floor,
+                min(3, dd.max_candidates),
+                cfg.lease.grace_s,
+            )
     data = {
         "text": text,
         "kinds": scope,
