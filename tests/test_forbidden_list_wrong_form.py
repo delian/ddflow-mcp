@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from conftest import run_cli
+from _templates import installed_project
 
 from ddflow.api import setup as AS
 from ddflow.services import forbidden as FB
@@ -80,7 +80,7 @@ def test_a_list_or_the_comma_form_is_read_as_written(repo, hooks):
 
 
 def test_the_hook_says_so_and_still_checks_the_lease(repo):
-    run_cli(repo, "init")
+    installed_project(repo)
     edit = ("Edit", {"file_path": str(repo / "README.md"), "old_string": "a", "new_string": "b"})
     _config(repo, "forbidden_commands = {}")
 
@@ -95,7 +95,7 @@ def test_the_hook_says_so_and_still_checks_the_lease(repo):
 
 
 def test_the_lane_plugin_check_says_so_and_still_refuses(repo, monkeypatch, capsys):
-    run_cli(repo, "init")
+    installed_project(repo)
     _config(repo, "forbidden_commands = {}")
 
     def check(command: str) -> tuple[int, str]:
