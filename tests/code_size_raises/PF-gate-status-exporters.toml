@@ -1,2 +1,2 @@
-bytes = 670
+bytes = 776
 reason = "skip the shipped source check for guidance readers so gate status stops loading export kinds"

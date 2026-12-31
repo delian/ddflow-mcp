@@ -162,7 +162,7 @@ class _Src:
     def __init__(self, source: str, text: str) -> None:
         self.source, self.text = source, text
         self.at = 0  # 0-based line the current section starts on; keys are searched from here
-        self.check_sources = True  # False: a file of a trusted layer (`resolve`)
+        self.trusted: set[str] = set()  # source texts that need no check (`resolve`)
 
     def err(self, msg: str, key: str = "", start: int = 0) -> DocTypeError:
         line = _line(self.text, key, start or self.at) if key else 0
@@ -288,7 +288,7 @@ SOURCE_PROBLEM: list[Callable[[str], str]] = []
 
 
 def _check_source(src: _Src, where: str, source: str, start: int) -> None:
-    if not src.check_sources:
+    if source in src.trusted:
         return
     for problem in SOURCE_PROBLEM:
         if msg := problem(source):
@@ -435,9 +435,10 @@ Layer = tuple[str, Sequence[tuple[str, str]]]
 def resolve(layers: Sequence[Layer], *, trusted: str = "") -> dict[str, DocType]:
     """Every type the layers define, by name. A later layer's type replaces an earlier one of
     the same name, or extends it; ``extends = "other"`` takes any type visible at that layer.
-    The section sources of a type whose own file is in the ``trusted`` layer are not checked:
-    checking one loads the export kinds, which a reader of the guidance alone never uses."""
+    A section source written in a file of the ``trusted`` layer is not checked, wherever it is
+    inherited to: checking one loads the export kinds, which a guidance reader never uses."""
     defs: dict[str, list[tuple[dict[str, Any], _Src, int]]] = {}
+    known: set[str] = set()
     for i, (label, files) in enumerate(layers):
         for fname, text in files:
             raw, src = read_raw(text, f"{label}/{fname}" if label else fname)
@@ -445,6 +446,8 @@ def resolve(layers: Sequence[Layer], *, trusted: str = "") -> dict[str, DocType]
             if any(d[2] == i for d in have):
                 raise src.err(f"document type {raw['name']!r} is defined twice in {label}", "name")
             have.append((raw, src, i))
+            if trusted and label == trusted:
+                known.update(x.get("source", "") for x in raw.get("section", []))
 
     def merged(name: str, upto: int, trail: tuple[str, ...]) -> tuple[dict[str, Any], _Src]:
         cands = [d for d in defs.get(name, []) if d[2] <= upto]
@@ -477,7 +480,7 @@ def resolve(layers: Sequence[Layer], *, trusted: str = "") -> dict[str, DocType]
     for name in sorted(defs):
         raw, src = merged(name, len(layers), ())
         raw = {**raw, "name": name}
-        src.check_sources = not (trusted and src.source.startswith(f"{trusted}/"))
+        src.trusted = known
         out[name] = build(raw, src)
     return out
 

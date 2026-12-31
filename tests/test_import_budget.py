@@ -152,7 +152,6 @@ def test_a_light_start_answers_what_the_full_one_answers(proj, name, flags):
 EVERY = """
 import argparse, contextlib, io, json, sys
 from ddflow.core import light_start
-from ddflow.services.doctypes import guidance
 light = sys.argv[1] == "light"
 if light:
     light_start.begin()
@@ -303,3 +302,18 @@ def test_guidance_still_reports_a_project_type_with_an_unknown_source(proj):
         assert "dt-unreadable" in [r.id for r in guidance.records(proj)]
     finally:
         bad.unlink()
+
+
+def test_a_project_type_extending_a_shipped_one_loads_no_export_kind_either(proj):
+    """The sections it inherits name the shipped sources, which need no check."""
+    types = proj / ".ddflow" / "doctypes"
+    types.mkdir(exist_ok=True)
+    own = types / "local.toml"
+    own.write_text('[doctype]\nname = "local"\nextends = "decisions"\npath = "LOCAL.md"\n')
+    try:
+        got = _start_of(proj, FULL["gate status"])
+        assert "dt-unreadable" not in [r.id for r in guidance.records(proj)]
+        unused = ("ddflow.services.export.kind_", "ddflow.services.doctypes.source_")
+        assert not [m for m in got["modules"] if m.startswith(unused)]
+    finally:
+        own.unlink()
