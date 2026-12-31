@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from conftest import run_cli
 from helpers import git as _git
+from helpers import requires_no_check
 from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
 
 from ddflow.core.model import fold
@@ -33,6 +34,7 @@ def _merged(repo: Path, *, with_ci: bool = False, agent: str = "") -> str:
     ``agent`` is who claims and merges: a second agent's later claim is the race
     (B-merged-uncompleted-claimable)."""
     run_cli(repo, "init")
+    requires_no_check(repo)
     cfg = repo / ".ddflow" / "config.toml"
     extra = '\n[gate.unit_tests]\ncommand = "grep -q reworked t.txt"\n'
     if with_ci:

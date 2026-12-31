@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 from conftest import run_cli
+from helpers import requires_no_check
 
 from ddflow.config import Config
 from ddflow.core.model import fold
@@ -36,6 +37,7 @@ def _state(repo):
 
 def _claimed(repo, *flags: str):
     run_cli(repo, "init")
+    requires_no_check(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "init")
     _commit(repo, PATH, "x = 1\n")
@@ -135,6 +137,7 @@ def test_a_change_judged_after_the_base_was_rewritten_keeps_its_review(repo):
     """The item turns 2 back into 1. The rewritten base shares only the older commit that also has
     1, so from there the change looks like none."""
     run_cli(repo, "init")
+    requires_no_check(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "init")
     _commit(repo, PATH, "x = 1\n")
@@ -244,6 +247,7 @@ def test_logic_that_both_sides_wrote_keeps_its_review(repo):
     """The base got the same line from someone else, so the landing adds only the comment to it;
     on the item's branch the line is its own."""
     run_cli(repo, "init")
+    requires_no_check(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "init")
     pad = "".join(f"a{n} = {n}\n" for n in range(9))

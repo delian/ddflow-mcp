@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from helpers import git as _git
+from helpers import requires_no_check
 
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
@@ -34,6 +35,7 @@ OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
 def _item(repo: Path) -> Path:
     """T1 claimed with a ddflow worktree holding one commit; returns that tree."""
     run_cli(repo, "init")
+    requires_no_check(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
     run_cli(repo, "task", "add", "T1", "--title", "add a", "--globs", "a.py,draft.py")
@@ -128,6 +130,7 @@ def test_a_reworked_merged_items_prior_landing_is_accepted_and_an_unrelated_ance
     # fresh tree at base (0 commits ahead). The gate must accept the item's PRIOR landing, and
     # must NOT accept any unrelated ancestor of the base (B600455cc2a).
     run_cli(repo, "init")
+    requires_no_check(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
     run_cli(repo, "task", "add", "T1", "--title", "add a", "--globs", "a.py")

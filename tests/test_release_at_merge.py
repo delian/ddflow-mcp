@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import pass_pipeline, run_cli
+from helpers import requires_no_check
 from test_merge_queue import _finish, proj  # noqa: F401
 
 
@@ -31,6 +32,7 @@ def _item(repo: Path, item: str) -> dict:
 def _two_items(repo: Path, monkeypatch) -> Path:
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     run_cli(repo, "init")
+    requires_no_check(repo)
     (repo / "c.txt").write_text("base\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
@@ -88,6 +90,7 @@ def test_complete_works_without_a_lease_after_the_merge(repo, monkeypatch):
 def test_the_knob_off_holds_the_lease_to_complete(repo, monkeypatch):
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     run_cli(repo, "init")
+    requires_no_check(repo)
     assert run_cli(repo, "config", "--set", "lease.release_at_merge", "false")[0] == 0
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "knob")

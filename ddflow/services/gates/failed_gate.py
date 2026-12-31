@@ -80,7 +80,7 @@ def _skip_after_failure_note(it, gate: str) -> str:
 def failed_ci_blockers(state: State, cfg: Config, item_id: str) -> list[str]:
     """Blockers for each `[gates].merge_blocked_by_failed` gate (default ci) that is FAILED
     or skipped over a failure: landing that is main going red (B23bd81462d). The way past is
-    a run that passes."""
+    a run that passes: no `--force` and no approval is one."""
     it = state.items.get(item_id)
     if it is None:
         return []
@@ -94,21 +94,43 @@ def failed_ci_blockers(state: State, cfg: Config, item_id: str) -> list[str]:
             continue
         out.append(
             f"{gate} {what}; landing it can turn the base red. Fix it and re-run "
-            f"`ddflow gate run {item_id} {gate}` so it passes, or "
-            f"record the real state: `ddflow gate record {item_id} {gate} --outcome "
-            f"unavailable|partial --reason ...`."
+            f"`ddflow gate run {item_id} {gate}` so it passes; no approval lands it."
         )
+    return out
+
+
+#: Outcomes that say a check gave no result: it could not run, or never ran.
+_NO_RESULT = ("unavailable", "")
+
+
+def checks_without_result(
+    it, cfg: Config, unsettled: Iterable[str], rerun: Iterable[str] = ()
+) -> dict[str, str]:
+    """`[merge].checks` gate -> why `ddflow merge` needs an approval to land ``it``
+    (D-merge-refuses-unrun-checks): it is one of ``unsettled`` (what the item's own pipeline
+    still owes) and failed, could not run or never ran. ``rerun``: gates the caller just ran.
+    A failed ci does not come here: `failed_ci_blockers` refuses it before."""
+    out = {}
+    owed = set(unsettled) - set(rerun)
+    for gate in cfg.merge.checks:
+        if gate not in owed:
+            continue
+        outcome = it.gate_outcome(gate)
+        if outcome == "failed":
+            out[gate] = "failed"
+        elif skipped_after_failure(it, gate):
+            out[gate] = "skipped after a failed run"
+        elif outcome in _NO_RESULT:
+            out[gate] = outcome or "not run"
     return out
 
 
 def skip_over_failure_refusal(it, gate: str, item: str, required: Iterable[str]) -> str:
     """Why skipping ``gate`` is refused ("" when it is allowed): a REQUIRED gate whose latest
-    outcome is failed is not a skip, it is a failure; record `unavailable` or `partial` with
-    the reason, or fix and re-run."""
+    outcome is failed is not a skip, it is a failure: fix it and re-run."""
     if gate not in required or it.gate_outcome(gate) != "failed":
         return ""
     return (
         f"{gate} is a required gate and its latest outcome is FAILED; that is not skippable. "
-        f"Fix it and re-run `ddflow gate run {item} {gate}`, or record the real state: "
-        f"`ddflow gate record {item} {gate} --outcome unavailable|partial --reason ...`."
+        f"Fix it and re-run `ddflow gate run {item} {gate}` so it passes."
     )
