@@ -38,7 +38,7 @@ from .context import (
     _with_guidance,
     _with_previous_findings,
 )
-from .delta import _head_of
+from .delta import _head_of, is_followup, with_earlier_work
 from .diff import (
     _review_source,
     _ReviewSource,
@@ -507,7 +507,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     intent = LENS.asked(intent, gate, gates.get(gate), extra_evidence)
 
     revs, prior, only = _announce_rerun(rerun, revs, item, gate, say)
-    delta_kept = _delta_kept(it, gate, kind)
+    delta_kept, followup = _delta_kept(it, gate, kind), is_followup(it, how)
     context = dispatch.pack(
         context,
         [
@@ -524,6 +524,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
                 fix=fix,
                 floor=_floor_for(cfg, kind, fix),
             ),
+            lambda c: with_earlier_work(c, repo, cfg, st, it, sargs, how, diff),
             lambda c: _with_guidance(c, cfg, st, item, gate, say),
             lambda c: skipped.with_pins(c, cfg),
         ],
@@ -561,7 +562,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
                 only=None if files else only,
                 on_chunk=keep.add if item and keep else None,
                 on_plan=keep.plan if item and keep else None,
-                manifest=RM.for_review(diff, skipped, cfg),
+                manifest=RM.for_review(diff, skipped, cfg, followup=followup),
                 chunk_max_tokens=cfg.review.chunk_max_tokens,
                 split_rounds=cfg.review.split_rounds,
                 retry_min_answered=cfg.review.retry_min_answered,
