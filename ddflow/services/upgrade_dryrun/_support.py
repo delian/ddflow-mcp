@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Any
 
 from ...core import digest as D
+from ...infra import fsio
 from ...infra import proc as P
+from ...infra import tomlcfg as TC
 from ._model import HAND_EDIT
 from ._read import folded_state, state_digests, users_part
 
@@ -161,3 +163,11 @@ def _first_phase(repo: Path) -> str:
 def state_part_digest(repo: Path) -> str:
     """One digest of the user's records, folded from a project's log the way the log reads it."""
     return D.of_obj(users_part(state_digests(repo)))
+
+
+def require_no_check(clone: Path) -> None:
+    """The rehearsal skips its gates, and a skipped check lands nothing: its scratch ``clone``, and
+    never the project it was made from, asks for none (`[merge].checks`)."""
+    cfg = Path(clone) / ".ddflow" / "config.toml"
+    text = cfg.read_text(encoding="utf-8") if cfg.is_file() else ""
+    fsio.replace_text(cfg, TC.upsert(text, "merge.checks", "[]"))

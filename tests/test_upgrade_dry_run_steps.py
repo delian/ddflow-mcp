@@ -17,6 +17,7 @@ from upgrade_dry_run_support import (
     project,
 )
 
+from ddflow.config import Config
 from ddflow.services import upgrade_dryrun as DR
 from ddflow.services.upgrade_dryrun import _read as _DR_READ
 
@@ -106,6 +107,27 @@ def test_the_gates_step_names_the_exit_and_the_stderr_of_a_failed_merge(
     check = next(c for c in rehearsal.report.checks if c.name == "two agents, one task")
     assert "merge exited 4" in check.detail
     assert "nothing to merge here" in check.detail
+
+
+def test_the_rehearsal_merge_needs_no_check_in_its_clone_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B-upgrade-rehearsal-merge-refused: the rehearsal skips its gates, and a skipped check lands
+    nothing, so a smooth upgrade was reported as failed. An agent may run the rehearsal too."""
+    monkeypatch.setenv("CLAUDECODE", "1")
+    ok = DR.P.Captured(returncode=0)
+    root = project(tmp_path, confirm_free=True)
+    rehearsal = DR.Rehearsal(options(tmp_path, root))
+    clone = tmp_path / "the-clone"
+    git(tmp_path, "clone", "-q", str(root), str(clone))
+    rehearsal.clone = lambda which: clone
+    monkeypatch.setattr(DR.Rehearsal, "apply_in", lambda *a, **k: ok)
+    monkeypatch.setattr(DR.Rehearsal, "ddflow", lambda *a, **k: ok)
+
+    rehearsal.step_agents()
+
+    assert Config.load(clone).merge.checks == []
+    assert Config.load(root).merge.checks == ["ci", "unit_tests"]
 
 
 def test_the_agents_step_names_an_agent_whose_author_declaration_failed(

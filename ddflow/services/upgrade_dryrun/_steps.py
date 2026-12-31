@@ -51,6 +51,7 @@ from ._support import (
     _pipeline,
     _tool_body,
     connect_text,
+    require_no_check,
     state_part_digest,
     tools_problems,
 )
@@ -520,6 +521,7 @@ class _RehearsalSteps:
         a, b = self.opt.agents
         repo = self.clone("agents")
         up = self.apply_in(repo, "none", a)
+        require_no_check(repo)
         self.commit_all(repo, "applied")
         problems: list[str] = (
             [] if up.returncode in (O.OK, O.REFUSED) else [f"apply exited {up.returncode}"]
@@ -604,7 +606,7 @@ class _RehearsalSteps:
             7,
             "two agents, one task",
             not problems,
-            "; ".join(problems) or f"claim, refusal of the second agent, edit, gates, merge; {how}",
+            "; ".join(problems) or f"claim, refusal of the second agent, edit, skips, merge; {how}",
         )
 
     def union_of(self, one: Path, two: Path) -> Path:
