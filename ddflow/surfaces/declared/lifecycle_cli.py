@@ -638,10 +638,6 @@ MERGE_PAYLOAD = (
     "eta_s",
 )
 
-#: Only when an exit code alone says that tests passed: gate -> its stages. In MCP's body and schema
-#: by `mcp._OPTIONAL_KEYS_BY_COMMAND["merge"]`.
-MERGE_OPTIONAL = ("tests_not_counted",)
-
 #: What a landing flag means nothing for once the item is only being enqueued.
 _NOT_WITH_QUEUE = (
     "message",
@@ -732,7 +728,9 @@ def merge_body(out, a) -> Any:
     if "queued" in out.data:
         return out.body(MERGE_PAYLOAD)
     local = () if out.data.get("pr") else ("export_refresh", "post_merge_check")
-    return out.body(MERGE_PAYLOAD + tuple(k for k in (*local, *MERGE_OPTIONAL) if k in out.data))
+    return out.body(
+        MERGE_PAYLOAD + tuple(k for k in (*local, "tests_not_counted") if k in out.data)
+    )
 
 
 def merge_notes(out, a, ctx) -> Iterator[str]:
