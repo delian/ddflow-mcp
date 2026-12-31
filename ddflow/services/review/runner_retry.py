@@ -34,20 +34,28 @@ def _retry_empty(
     users: list[str],
     results: list[tuple[str, str]],
     started: float,
+    *,
+    waiting: Callable[[list[int]], None],
     **race_kw: Any,
 ) -> list[tuple[str, str]]:
-    """``results`` with each empty answer asked for again. What stays empty stays not reviewed. A
-    reviewer that has answered nothing at all is asked once more only."""
+    """``results`` with each empty answer asked for again; ``waiting`` hears which meanwhile. What
+    stays empty stays not reviewed, and an error is told as the error it is. A reviewer that has
+    answered nothing at all is asked once more only."""
     out = list(results)
     for n in range(1, _EMPTY_RETRIES + 1):
         lost = [i for i, (content, err) in enumerate(out) if not content and not err]
         if not lost or (n > 1 and len(lost) == len(out)):
             break
         again = sys.modules[__package__]._race(
-            rev, system, [_marked(users[i], n) for i in lost], started, **race_kw
+            rev,
+            system,
+            [_marked(users[i], n) for i in lost],
+            started,
+            on_tick=lambda _parts, lost=lost: waiting(lost),
+            **race_kw,
         )
-        for i, (content, _err) in zip(lost, again, strict=True):
-            out[i] = (content, "")  # a retry that failed leaves the chunk as it was: empty
+        for i, got in zip(lost, again, strict=True):
+            out[i] = got
     return out
 
 

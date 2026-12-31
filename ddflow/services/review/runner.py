@@ -431,14 +431,13 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             secret_patterns=secret_patterns,
             origin=res.origin,
         )
-        empty = [wanted[k] - 1 for k, got in enumerate(first) if got == ("", "")]
         asked = _retry_empty(
             rev,
             system,
             users,
             first,
             started,
-            on_tick=lambda _parts: progress.tick(empty, " on retry"),
+            waiting=lambda lost: progress.tick([wanted[k] - 1 for k in lost], " on retry"),
             tree=tree,
             tick_s=tick_s,
             secret_patterns=secret_patterns,

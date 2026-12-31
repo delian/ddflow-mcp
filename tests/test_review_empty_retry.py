@@ -142,3 +142,67 @@ def test_only_the_chunk_that_was_asked_for_is_asked_again(gateway):
 def test_a_review_without_an_empty_answer_sends_nothing_more(gateway):
     server = gateway(lambda _user: CLEAN)
     assert _review(server).status == RV.REVIEWED and len(server.asked) == 2
+
+
+def _raced(monkeypatch, *rounds: list[tuple[str, str]]) -> list[list[str]]:
+    """Each race of a review answers with the next of ``rounds``; returns what each was asked."""
+    asked: list[list[str]] = []
+    left = list(rounds)
+
+    def race(_rev, _system, users, _started, *, on_tick=None, **_kw):
+        asked.append(users)
+        if on_tick:
+            on_tick(list(range(len(users))))
+        return left.pop(0) if left else [(CLEAN, "")] * len(users)
+
+    monkeypatch.setattr(RV, "_race", race)
+    return asked
+
+
+def _reviewed(**kw) -> RV.ReviewResult:
+    size = max(len(x) for x in DIFF.split("diff --git")) + 20
+    rev = RV.Reviewer(name="r", base_url="http://unused/v1", model="m", max_chunk_chars=size)
+    monkey = kw.pop("monkeypatch")
+    monkey.setattr("ddflow.services.review.runner._preflight", lambda *_a, **_kw: None)
+    return RV.review(rev, DIFF, "the intent", **kw)
+
+
+def test_a_retry_that_ends_in_an_error_says_which(monkeypatch):
+    asked = _raced(monkeypatch, [("", ""), (CLEAN, "")], [("", "HTTP 503: no backend")])
+    res = _reviewed(monkeypatch=monkeypatch)
+    assert res.status == RV.PARTIAL and len(asked) == 2
+    assert [u["reason"] for u in res.unreviewed] == ["HTTP 503: no backend"]
+
+
+def test_a_retry_that_ran_out_of_tokens_is_halved_as_any_other(monkeypatch):
+    diff = DIFF.replace("+new_one = 2\n", "+new_one = 2\n@@ -9 +9 @@\n-old_far = 1\n+new_far = 2\n")
+    size = max(len(x) for x in diff.split("diff --git")) + 20
+    monkeypatch.setattr("ddflow.services.review.runner._preflight", lambda *_a, **_kw: None)
+    asked = _raced(
+        monkeypatch,
+        [("", ""), (CLEAN, "")],
+        [("", f"{RV.TRUNCATED} all tokens gone")],
+    )
+    rev = RV.Reviewer(name="r", base_url="http://unused/v1", model="m", max_chunk_chars=size)
+    res = RV.review(rev, diff, "the intent")
+    assert res.status == RV.REVIEWED, res.reason
+    assert [len(users) for users in asked[:2]] == [2, 1], "whole, then the one with its mark"
+    assert len(asked) == 3 and len(asked[2]) > 1, "then in parts"
+
+
+def test_the_progress_names_only_the_chunks_that_are_asked_again(monkeypatch):
+    said: list[str] = []
+    three = DIFF + DIFF.split("diff --git")[1].replace("one", "six").join(["diff --git", ""])
+    size = max(len(x) for x in three.split("diff --git")) + 20
+    monkeypatch.setattr("ddflow.services.review.runner._preflight", lambda *_a, **_kw: None)
+    _raced(
+        monkeypatch,
+        [("", ""), (CLEAN, ""), ("", "")],
+        [(CLEAN, ""), ("", "")],
+        [(CLEAN, "")],
+    )
+    rev = RV.Reviewer(name="r", base_url="http://unused/v1", model="m", max_chunk_chars=size)
+    res = RV.review(rev, three, "the intent", on_progress=said.append)
+    assert res.status == RV.REVIEWED, res.reason
+    ticks = [x for x in said if "waiting on" in x and "retry" in x]
+    assert len(ticks) == 2 and "(1, 3)" in ticks[0] and "(3)" in ticks[1], said
