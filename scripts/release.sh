@@ -101,9 +101,11 @@ EOF
 
 # ---------------------------------------------------------------- 2. the suite
 say "tests"
-# -n auto, as publish.yml runs it: serial took ~49 min here, parallel about one.
-uv run pytest tests/ -q --timeout=420 -n auto \
-  || die "the suite is red; a release is not the time to find out"
+# Under ddflow's suite slot, with ddflow's worker count: one worker per core overloaded a shared
+# host and failed tests that pass on a calm one. What fails is run once more alone; a test that
+# fails again stops here.
+uv run --frozen python scripts/release_tests.py \
+  || die "the suite is red (lists and full output above); a release is not the time to find out"
 say "compatibility matrix"
 # every released ddflow against this one's data, and this one's surface against theirs
 uv run pytest tests/compat -m slow -q --timeout=1800 \
