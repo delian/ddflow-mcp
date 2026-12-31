@@ -22,6 +22,7 @@ deliberately not a `ReviewerClient`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -144,6 +145,70 @@ def truncated_reason(
         f"emitting any answer. This is UNAVAILABLE, not a clean review. {cold}"
         f"[[reviewer]].max_tokens, or lower [[reviewer]].max_chunk_chars so each "
         f"chunk needs less thinking."
+    )
+
+
+#: How the reason of an answer without any text begins.
+EMPTY = "empty completion"
+
+_FINISH = (("choices", 0, "finish_reason"), ("stop_reason",), ("candidates", 0, "finishReason"))
+#: Where each protocol says how many tokens went where: OpenAI-compatible, Anthropic, Gemini.
+_TOKENS = {
+    "prompt": (
+        ("usage", "prompt_tokens"),
+        ("usage", "input_tokens"),
+        ("usageMetadata", "promptTokenCount"),
+    ),
+    "completion": (
+        ("usage", "completion_tokens"),
+        ("usage", "output_tokens"),
+        ("usageMetadata", "candidatesTokenCount"),
+    ),
+    "reasoning": (
+        ("usage", "completion_tokens_details", "reasoning_tokens"),
+        ("usageMetadata", "thoughtsTokenCount"),
+    ),
+    "cached": (
+        ("usage", "prompt_tokens_details", "cached_tokens"),
+        ("usage", "cache_read_input_tokens"),
+        ("usageMetadata", "cachedContentTokenCount"),
+    ),
+}
+_THOUGHT = (
+    ("choices", 0, "message", "reasoning_content"),
+    ("choices", 0, "message", "reasoning"),
+    ("content", 0, "thinking"),
+    ("candidates", 0, "content", "parts", 0, "thought"),
+)
+
+
+def _found(body: Any, paths: tuple[tuple[str | int, ...], ...]) -> Any:
+    """What stands at the first of ``paths`` in ``body`` that leads somewhere, else None."""
+    for path in paths:
+        at = body
+        for step in path:
+            try:
+                at = at[step]
+            except (KeyError, IndexError, TypeError):
+                break
+        else:
+            if at is not None:
+                return at
+    return None
+
+
+def empty_reason(body: Any, seconds: float, cache: str = "") -> str:
+    """Why a reply holds no text, as far as the server tells (B6fb5a535d6): numbers and the finish
+    reason, never a word of the reply. ``cache``: what the gateway's headers say of a cache."""
+    finish = re.sub(r"\W", "", str(_found(body, _FINISH) or ""))[:24]
+    counts = {name: _found(body, paths) for name, paths in _TOKENS.items()}
+    tokens = ", ".join(
+        f"{name} {n if type(n) is int else 'not given'}" for name, n in counts.items()
+    )
+    thought = "reasoning without an answer" if _found(body, _THOUGHT) else "no reasoning text"
+    return (
+        f"{EMPTY}: finish reason {finish or 'not given'}; tokens: {tokens}; {thought}; "
+        f"{seconds:.1f} s" + (f"; the gateway says: {cache}" if cache else "")
     )
 
 
