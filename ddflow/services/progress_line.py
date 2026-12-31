@@ -56,6 +56,12 @@ def _progress(st: State, items: list, tot: PR.Totals) -> str:
     )
 
 
+def headline(st: State, cfg: Config) -> str:
+    """The `Progress:` line alone, for a report that lays out the rest itself."""
+    tot = PR.queue_totals(st, fix_in_headline=cfg.output.status_fix_tasks_in_headline)
+    return _progress(st, _live(st), tot)
+
+
 def report(
     st: State, cfg: Config, item: str = "", *, mode: str = "", plan: S.Plan | None = None
 ) -> str:
@@ -72,11 +78,9 @@ def report(
             f"(session.progress_after_complete = {mode!r} is not one of {'|'.join(MODES)})"
         )
         mode = "on"
-    items = _live(st)
     phase = PR.phase_of(st, item)
     if mode == "on":
-        tot = PR.queue_totals(st, fix_in_headline=cfg.output.status_fix_tasks_in_headline)
-        lines.append(_progress(st, items, tot))
+        lines.append(headline(st, cfg))
     if phase:
         lines.append(f"Phase {phase}: {_pct_of(PR.phase_tally(st, phase))}")
     plan = plan if plan is not None else S.plan(st, cfg)

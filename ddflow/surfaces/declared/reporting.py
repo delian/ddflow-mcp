@@ -95,6 +95,11 @@ def _text(out, a) -> str:
     return out.data.get("text") or out.reason
 
 
+#: What `digest` sends: the queue, and unless `--queue` what stands below it.
+_DIGEST_QUEUE = ("headline", "operator", "lead", "entries", "gaps", "notes")
+_DIGEST_BELOW = ("since", "phases", "phase_notes", "next", "held", "sections")
+
+
 def _status_handler(a, c):
     """`cmd_status` with the `--by-tag` mode: the same sections plus the per-value one.
 
@@ -607,14 +612,32 @@ COMMANDS: tuple[Command, ...] = (
                 default=False,
                 cli_help="also list what a lead can do without the operator",
             ),
+            Param(
+                "queue",
+                type="boolean",
+                help="Only the queue: fast, exit 2 when empty.",
+                default=False,
+                cli_help="print only what waits: fast, and exit 2 when nothing does",
+            ),
+            Param(
+                "since",
+                help="Window of what happened, e.g. 3h (default: [delta].since).",
+                default="",
+                cli_help="what happened since: 90m, 24h or a date (default: [delta].since)",
+            ),
         ),
         call=lambda repo, a, agent: _api().reporting.digest_queue(
-            repo, ask=a.get("ask", "") or "", every=bool(a.get("all")), agent=agent
+            repo,
+            ask=a.get("ask", "") or "",
+            every=bool(a.get("all")),
+            only_queue=bool(a.get("queue")),
+            since=a.get("since", "") or "",
+            agent=agent,
         ),
         payload=lambda data: (
             ("id", "entries", "input")
             if "input" in data
-            else ("headline", "operator", "lead", "entries", "gaps", "notes")
+            else (*_DIGEST_QUEUE, *(_DIGEST_BELOW if "phases" in data else ()))
         ),
         render=_text,
         kind="digest",

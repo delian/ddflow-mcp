@@ -82,10 +82,19 @@ def _queue_text(queue: DQ.Queue, shown: list[Entry], lead: int, every: bool) -> 
     return "\n".join(lines) + "\n"
 
 
-def digest_queue(repo: Path, *, ask: str = "", every: bool = False, agent: str = "") -> O.Outcome:
+def digest_queue(
+    repo: Path,
+    *,
+    ask: str = "",
+    every: bool = False,
+    only_queue: bool = False,
+    since: str = "",
+    agent: str = "",
+) -> O.Outcome:
     """What waits on the operator (``every``: on a lead too), or the question for the one entry
-    ``ask``. Exit 2 when nothing is listed."""
-    _log, cfg, st = _load(repo, agent)
+    ``ask``. Below it, unless ``only_queue``: the phases with their estimates, what is next and what
+    happened ``since``. ``only_queue`` answers exit 2 when nothing is listed."""
+    log, cfg, st = _load(repo, agent)
     now = CLOCK.wall()
     queue = DQ.build(st, cfg, now, Facts(main=MW.current(repo, cfg, st, live_remote=False)))
     if ask:
@@ -102,7 +111,16 @@ def digest_queue(repo: Path, *, ask: str = "", every: bool = False, agent: str =
         "notes": list(queue.notes),
         "text": _queue_text(queue, shown, lead, every),
     }
-    return O.ok(KIND, **data) if shown else O.nothing(KIND, "nothing waits for you", **data)
+    if only_queue:
+        return O.ok(KIND, **data) if shown else O.nothing(KIND, "nothing waits for you", **data)
+    # imported here: `status` reads this module and needs none of the engines behind the figures
+    from .digest_full import _below
+
+    try:
+        rest = _below(repo, log, cfg, st, queue, since=since, agent=agent)
+    except ValueError as exc:
+        return O.failed(KIND, str(exc))
+    return O.ok(KIND, **{**data, **rest, "text": data["text"] + rest["text"]})
 
 
 def waiting_line(repo: Path, cfg, st, main) -> dict[str, Any] | None:

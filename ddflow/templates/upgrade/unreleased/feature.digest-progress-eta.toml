@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "digest-progress-eta"
+why = "To answer 'what is the status' took several commands: what waits, how far each phase is, what merged, who works on what, what is next and when it may be done (OD-digest, D-OD-Q5)."
+effect = "Below the queue, `ddflow digest` shows each moving phase with its progress and an estimate, what is next and why the rest is held, and what happened since (`--since`, default `[delta].since`). The estimate is a range with its method, `low confidence` or `unavailable` where that is the truth. `--queue` prints the queue alone, and only then does an empty queue exit 2. New settings: `[digest]` eta_window, eta_disagree, watch, phases, sections."
+impact = "additive"

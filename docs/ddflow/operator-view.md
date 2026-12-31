@@ -6,8 +6,38 @@ red main and stalled leases, each with its age, the command that answers it and 
 
 By default it lists only what the operator must answer; `--all` adds what a lead can do alone, such as
 closing a finished phase. It starts with one line, `3 waiting for you (oldest 14d 4h: decide:SB-decide)`,
-which `ddflow status` shows too. Exit 0 when something is listed, 2 when nothing is. `--json` and the MCP
-action give the same entries as data.
+which `ddflow status` shows too. `--json` and the MCP action give the same facts as data.
+
+`--queue` prints the queue alone: it is quicker, and exits 2 when nothing waits. Without it the digest goes
+on with three more parts, and exits 0:
+
+- **progress**: tasks, bugs and phases done of all, then each phase with work in flight or finished lately,
+  as a bar, the counts and an estimate; when nothing in it can be taken, why.
+- **next**: what the scheduler offers first, and how many items it holds back, by reason.
+- **since**: what `ddflow delta` says happened since `--since` (default `[delta].since`): main, lanes
+  (with those that stopped unfinished), jobs, completions and merges, new and fixed bugs.
+
+`[digest].watch` names phases to show always, `phases` how many, and `sections` which `ddflow delta` parts.
+
+## The estimate
+
+    estimate 2d 22h to 17d 3h  [chain of 8, 3552 finished items; pace: 42 finished in 7d; ignores rework; ...]
+
+It is a range from two methods, never a promise:
+
+- The low end is the **longest chain** of unfinished work (`ddflow metrics forecast --phase ID`), as if
+  there were an agent for everything.
+- The high end is the **pace**: the work left, at the speed work was finished over `[digest].eta_window`
+  (7 days). The phase's own speed is used when it finished at least `[metrics].min_samples` items in that
+  time, else an equal share of the project's among the phases that moved. The high end is never below the
+  chain's own cautious end.
+- A link of the chain that waits for another item's files now adds the usual wait for files.
+
+The work left is the phase's own and whatever its longest chain waits for in other phases. `low confidence`
+means that the two methods differ by more than `[digest].eta_disagree` times, or that only one of them could
+be used; the line says which. `+ your answers (...)` names the queue entries that work on the way waits for:
+the estimate holds only once they are answered. With too little finished work, or a dependency cycle, the
+estimate is `unavailable` and says why; it is never shown as zero.
 
 `ddflow digest --ask ID` prints the exact question to put to the operator in a chat dialog: what it is
 about, why it is theirs, since when, and as choices the recommended default, another decision in their own
@@ -30,5 +60,7 @@ no new tool or action: the rows live in `services/digest/sources.py` and the col
 
 ## Ports and adapters
 
-No port. The collectors are pure (State, Config, `now`); `services/digest/render.py`
-(the words) is pure too; `api/reporting/digest.py` reads the clock port and passes `now`.
+No port. The collectors are pure (State, Config, `now`), and so are `services/digest/render.py` (the words),
+`progress.py` (the phases) and `eta.py` (the estimate); `api/reporting/digest.py` reads the clock port and
+passes `now`. `api/reporting/digest_full.py` puts the parts below the queue together from these and from
+the section builders of `ddflow delta`: no figure is measured twice.
