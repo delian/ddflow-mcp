@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from _templates import installed_project
 from conftest import run_cli
 from helpers import git
 
@@ -63,7 +64,7 @@ def _claim(repo, *args):
 
 
 def test_a_claim_names_it_beside_the_worktree(repo):
-    run_cli(repo, "init")
+    installed_project(repo)
     _project(repo, UV)
     lines = _claim(repo).splitlines()
     (at,) = [n for n, line in enumerate(lines) if UV_ONE in line]
@@ -75,20 +76,20 @@ def test_a_claim_names_it_beside_the_worktree(repo):
 
 
 def test_a_project_without_uv_is_told_nothing_of_a_venv(repo):
-    run_cli(repo, "init")
+    installed_project(repo)
     _project(repo, "python -m pytest -q")
     (line,) = [one for one in _claim(repo).splitlines() if "TEST_FILE.py" in one]
     assert ".venv" not in line
 
 
 def test_a_claim_that_knows_no_such_command_says_nothing(repo):
-    run_cli(repo, "init")
+    installed_project(repo)
     _project(repo, "make check")
     assert "test by name:" not in _claim(repo)
 
 
 def test_a_script_reads_it_from_the_claims_data(repo):
-    run_cli(repo, "init")
+    installed_project(repo)
     _project(repo, UV)
     assert json.loads(_claim(repo, "--json"))["one_test"] == UV_ONE
 
@@ -96,7 +97,7 @@ def test_a_script_reads_it_from_the_claims_data(repo):
 @pytest.mark.parametrize("lean", [False, True])
 def test_a_lanes_brief_names_it_in_both_forms(repo, lean):
     """The launcher claims for a lane: its model reads the brief, not the claim's answer."""
-    run_cli(repo, "init")
+    installed_project(repo)
     _project(repo, UV)
     _claim(repo)
     with (repo / ".ddflow" / "config.toml").open("a") as config:
