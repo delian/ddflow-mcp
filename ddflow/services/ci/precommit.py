@@ -191,6 +191,7 @@ _SECONDS = re.compile(r"^- duration: ([\d.]+)s\s*$")
 class _Step:
     name: str
     command: str
+    config: str = PRE_COMMIT_CONFIG
 
 
 def _own(call: str) -> re.Match[str] | None:
@@ -206,7 +207,11 @@ def _steps(command: str) -> list[_Step]:
     own = [_own(call) for call in calls]
     if not all(own):
         return []
-    return [_Step(m["hook"] or FIRST, call) for m, call in zip(own, calls, strict=True) if m]
+    return [
+        _Step(m["hook"] or FIRST, call, "".join(shlex.split(m["config"] or PRE_COMMIT_CONFIG)))
+        for m, call in zip(own, calls, strict=True)
+        if m
+    ]
 
 
 def _blocks(output: str) -> Iterator[list[str]]:
@@ -222,21 +227,14 @@ def _blocks(output: str) -> Iterator[list[str]]:
     yield block
 
 
-def _loud_hook_ids(tree: Path, command: str = "") -> frozenset[str]:
-    """The hooks whose config says `verbose: true`: pre-commit always prints what they say. The config
-    is the file the calls of ``command`` name with ``-c``, else the one of the ``tree``."""
-    calls = [m for call in command.split(" && ") if (m := _own(call))]
-    named = {"".join(shlex.split(m["config"] or PRE_COMMIT_CONFIG)) for m in calls}
-    loud: set[str] = set()
-    for name in named or {PRE_COMMIT_CONFIG}:
-        try:
-            lines = (Path(tree) / name).read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
-        for body in _hook_blocks(lines):
-            if any(_LOUD.match(ln) for ln in body):
-                loud |= {m["id"] for ln in body if (m := _HOOK_ID.match(ln))}
-    return frozenset(loud)
+def _loud_hook_ids(config: Path) -> frozenset[str]:
+    """The hooks whose ``config`` says `verbose: true`: pre-commit always prints what they say."""
+    try:
+        lines = config.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return frozenset()
+    loud = [body for body in _hook_blocks(lines) if any(_LOUD.match(ln) for ln in body)]
+    return frozenset(m["id"] for body in loud for ln in body if (m := _HOOK_ID.match(ln)))
 
 
 def _read_verbose(output: str, loud: frozenset[str] = frozenset()) -> tuple[str, dict[str, float]]:
@@ -264,10 +262,10 @@ def _run_steps(
     command: str,
     budget_s: int,
     one: Callable[[_Step, int], CommandRun],
-    loud: frozenset[str] = frozenset(),
+    tree: Path = Path(),
 ) -> tuple[CommandRun, dict[str, float]]:
-    """``command`` step by step within ``budget_s`` seconds, each run by ``one``: the last that ran,
-    with the output and the seconds of all, and what each check took."""
+    """``command`` step by step within ``budget_s`` seconds, each run in ``tree`` by ``one``: the last
+    that ran, with the output and the seconds of all, and what each check took."""
     todo, before, spent = _steps(command), "", 0.0
     seconds: dict[str, float] = {}
     if not todo:  # not ddflow's own: run and told as it is
@@ -275,7 +273,7 @@ def _run_steps(
     for step in todo:
         verbose = replace(step, command=f"{step.command} --verbose")
         got = one(verbose, max(1, int(budget_s - spent)))
-        told, took = _read_verbose(got.out, loud)
+        told, took = _read_verbose(got.out, _loud_hook_ids(tree / step.config))
         for check, s in took.items():
             seconds[check] = seconds.get(check, 0.0) + s
         spent += got.elapsed_s

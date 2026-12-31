@@ -86,6 +86,7 @@ def test_the_copy_of_the_config_may_lie_anywhere(path):
         "pre-commit run lint --files 'a && b.py'",
         "pre-commit run -c 'a' 'b' lint --hook-stage manual --all-files",
         "pre-commit run -c 'a''b' lint --hook-stage manual --all-files",
+        "pre-commit run -c 'a && b.yaml' --hook-stage pre-push --all-files",
         "pre-commit run -c 'ab' lint --hook-stage manual --all-files",
         'pre-commit run -c "a lint --hook-stage manual --all-files',
         "pre-commit run -c a\\ lint --hook-stage manual --all-files",
@@ -150,17 +151,19 @@ def test_the_seconds_of_each_check_are_read_and_passing_checks_say_no_more_than_
 
 
 def test_a_check_the_config_makes_loud_is_told_whole(tmp_path):
+    """Each call by the config it runs with: its own, or the one of the project."""
     (tmp_path / ".pre-commit-config.yaml").write_text(CONFIG)
-    loud = HS._loud_hook_ids(tmp_path)
-    assert loud == {"ruff-check"} and not HS._loud_hook_ids(tmp_path / "none")
-    other = tmp_path / "it's another.yaml"
-    other.write_text(CONFIG.replace("verbose: true", "verbose: false"))
-    named = PRE_PUSH.replace("run ", f"run -c {shlex.quote(str(other))} ")
-    assert not HS._loud_hook_ids(tmp_path, named), "the config the call names decides"
-    assert HS._loud_hook_ids(tmp_path, "make test") == loud
-    got, seconds = HS._run_steps(PRE_PUSH, 60, lambda *_: CommandRun("ran", out=REPORT), loud)
-    assert "- duration: 0.21s\n\nAll checks passed!" in got.out and "9 passed" not in got.out
-    assert seconds["ruff-check"] == 0.21
+    assert HS._loud_hook_ids(tmp_path / ".pre-commit-config.yaml") == {"ruff-check"}
+    assert not HS._loud_hook_ids(tmp_path / "none")
+    quiet = tmp_path / "it's another.yaml"
+    quiet.write_text(CONFIG.replace("verbose: true", "verbose: false"))
+    named = PRE_PUSH.replace("run ", f"run -c {shlex.quote(str(quiet))} ")
+    whole = "- duration: 0.21s\n\nAll checks passed!"
+    for command, loud in ((PRE_PUSH, 1), (named, 0), (f"{PRE_PUSH} && {named}", 1)):
+        ran = lambda *_: CommandRun("ran", code=0, out=REPORT)  # noqa: E731
+        got, seconds = HS._run_steps(command, 60, ran, tmp_path)
+        assert got.out.count(whole) == loud and "9 passed" not in got.out
+        assert seconds["ruff-check"] == pytest.approx(0.21 * len(command.split(" && ")))
 
 
 @pytest.fixture

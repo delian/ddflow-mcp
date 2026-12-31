@@ -216,7 +216,7 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
         CD.note(scope, tree, step.name, got)
         return got
 
-    p, check_seconds = PC._run_steps(cmd, budget, one, PC._loud_hook_ids(tree, cmd))
+    p, check_seconds = PC._run_steps(cmd, budget, one, tree)
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
     CD.note_checks(scope, check_seconds)
     unran: set[str] = set()  # stages whose process never started, or was killed: not a failure
