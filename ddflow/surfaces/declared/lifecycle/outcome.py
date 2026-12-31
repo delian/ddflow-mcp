@@ -64,8 +64,8 @@ COMMANDS: tuple[Command, ...] = (
             Param("sha", help="Commit sha this shipped as.", cli_help="", default=""),
             Param(
                 "model",
-                help="The AUTHOR's model.",
-                cli_help="the AUTHOR's model, for independence check",
+                help="The AUTHOR's model (this item's; yours is not changed).",
+                cli_help="the model that AUTHORED this item, for the independence check; your own declared model is not changed",
                 default="",
             ),
             Param(
