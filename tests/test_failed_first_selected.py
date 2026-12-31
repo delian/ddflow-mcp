@@ -145,6 +145,8 @@ TYPED = {"note": "host was busy"}
         ([_failed("a.py::x"), _ran("unavailable")], ["a.py::x"]),
         ([_failed("a.py::x"), ("partial", TYPED), ("unavailable", TYPED)], ["a.py::x"]),
         ([_failed("a.py::x"), ("skipped", {})], ["a.py::x"]),
+        ([_failed("a.py::x"), ("passed", TYPED)], ["a.py::x"]),
+        ([_failed("a.py::x"), ("passed", TYPED), _ran("partial")], []),
         # a second failure may have stopped before the first one's tests
         ([_failed("a.py::x"), _failed("b.py::y")], ["a.py::x", "b.py::y"]),
         ([_failed("a.py::x"), _failed("a.py::x")], ["a.py::x"]),
@@ -186,6 +188,12 @@ def test_a_partial_that_left_a_failed_test_out_clears_no_failure():
     for answered in (_ran("partial"), _ran("passed"), ("passed", {"ran_in": {}})):
         assert FG.unanswered_failure(_item(_failed("a.py::x"), answered), "ci") == ""
         assert not FG.unanswered_failure(_item(_failed("x"), _ran("partial", "x"), answered), "ci")
+
+
+def test_a_persons_typed_pass_stays_their_override():
+    """It lets the item land; the test stays owed to the next run, which then answers for it."""
+    typed = _item(_failed("a.py::x"), ("passed", TYPED))
+    assert FG.unanswered_failure(typed, "ci") == "" and FG.unanswered_tests(typed) == ["a.py::x"]
 
 
 def test_an_older_record_that_says_nothing_of_it_still_clears():

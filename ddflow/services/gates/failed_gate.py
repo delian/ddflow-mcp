@@ -123,7 +123,9 @@ def left_out(run) -> list[str]:
 def unanswered_tests(it, whole: Callable[[Any], list[str]] = lambda _stub: []) -> list[str]:
     """The ids of the failed ``ci`` and ``unit_tests`` runs of ``it`` that no later run has judged,
     ``ci`` first, no id twice (B-partial-after-failure-skips-failed-tests). A run that failed adds
-    its own: one that stopped early, or cut a test, says nothing of the ones before. ``whole``
+    its own: one that stopped early, or cut a test, says nothing of the ones before. A pass that a
+    person typed lets the item land (`unanswered_failure`), but no run judged the test: it stays
+    owed to the next one. ``whole``
     reads the blob a run kept its whole list in, when its evidence holds a sample."""
     found: list[str] = []
     for gate in ("ci", "unit_tests"):
@@ -137,7 +139,7 @@ def unanswered_tests(it, whole: Callable[[Any], list[str]] = lambda _stub: []) -
                     for i in ev.get(key) or ()
                     if isinstance(i, str)
                 ]
-            elif run.outcome == "passed" or (run.outcome == "partial" and not typed_by_hand(run)):
+            elif run.outcome in ("passed", "partial") and not typed_by_hand(run):
                 left = left_out(run)
                 owed = [i for i in owed if file_of_test(i) in left]
         found += owed
