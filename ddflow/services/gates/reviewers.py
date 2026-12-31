@@ -170,6 +170,18 @@ def _reviewer_fams(
         if who := _unapproved_reviewer(state, rec.evidence):
             unapproved.append((gname, who))
             continue
+        if pieces := pieces_of(rec.evidence, str(rec.evidence.get("reviewer") or "")):
+            # others completed this review: all of them stand for it, not the one it names
+            if who := next(filter(None, (_unapproved_reviewer(state, p) for p in pieces)), ""):
+                unapproved.append((gname, who))
+            elif fam := _families_in(pieces, cfg):
+                fams.append((gname, fam))
+            else:
+                anonymous.append(f"{gname}={', '.join(str(p.get('model')) for p in pieces)}")
+            fams += [
+                (gname, f) for f in _panel_families(state, rec.evidence, omit_identifying=True)
+            ]
+            continue
         model = str(rec.evidence.get("model", rec.by) or "").strip()
         if MARKER.fullmatch(model):
             # A redacted name retains the independent family evidence of an approved reviewer.
@@ -198,6 +210,28 @@ def _reviewer_fams(
     return fams, anonymous, unapproved
 
 
+#: Joins the families of a review that several reviewers completed: it is outside an author's family
+#: only when every one of them is.
+_AND = "+"
+
+
+def pieces_of(evidence: dict[str, Any], reviewer: str) -> list[dict[str, Any]]:
+    """Who reviewed which chunks of ``reviewer``'s review in ``evidence``, [] when it did all."""
+    panel = evidence.get("reviewer_panel")
+    members = [m for m in panel if isinstance(m, dict)] if isinstance(panel, list) else []
+    mine = (m.get("pieces") for m in members if str(m.get("reviewer") or "") == reviewer)
+    return [p for pieces in mine for p in pieces or () if isinstance(p, dict)]
+
+
+def _families_in(pieces: list[dict[str, Any]], cfg: Config) -> str:
+    """The families of ``pieces`` as one (`_AND`), "" when one of them is not known."""
+    fams = {
+        (_declared_family(p) or family_of(str(p.get("model") or ""), cfg)).strip().lower()
+        for p in pieces
+    }
+    return "" if fams & {"", "unknown"} else _AND.join(sorted(fams))
+
+
 def _panel_member_families(state: State, panel: list, exclude: str | None) -> list[str]:
     if exclude == "":
         # An invalid identifying model with no reviewer name cannot be separated out.
@@ -206,6 +240,7 @@ def _panel_member_families(state: State, panel: list, exclude: str | None) -> li
         member.get("family", "")
         for member in panel
         if isinstance(member, dict)
+        and not member.get("pieces")
         and str(member.get("reviewer") or "") != exclude
         and not _unapproved_reviewer(
             state,
@@ -293,9 +328,16 @@ def model_tier_of(state: State, cfg: Config, item_id: str, author_model: str, ga
     it = state.items[item_id]
     for g, fam in fams:
         rec = it.gates.get(g)
-        m = str((rec.evidence.get("model") if rec else "") or "").strip()
-        if m and review_tier(cfg, author_model, m, fam) == "model":
-            return m
+        named = (rec.evidence if rec else {}) or {}
+        who = pieces_of(named, str(named.get("reviewer") or "")) or [{**named, "family": fam}]
+        tiers = {
+            str(p.get("model") or "").strip(): review_tier(
+                cfg, author_model, str(p.get("model") or "").strip(), str(p.get("family") or "")
+            )
+            for p in who
+        }
+        if "" not in tiers and "none" not in tiers.values() and "model" in tiers.values():
+            return next(m for m, tier in tiers.items() if tier == "model")
     return ""
 
 
@@ -396,7 +438,9 @@ def independence_tier(
         # family cannot be named (bug B1a30dc3303). A router author (`routed` is not None)
         # is a SET of families and is exempt: it may overlap every reviewer's family.
         families = {f for _g, f in fams}
-        if routed is None and len(families) >= _CROSS_FAMILY_PANEL:
+        shared = set.intersection(*(set(f.split(_AND)) for f in families)) if families else set()
+        # whichever family the author is, some review has no piece of it
+        if routed is None and len(families) >= _CROSS_FAMILY_PANEL and not shared:
             return (
                 "family",
                 f"reviewers from {len(families)} families ({', '.join(sorted(families))}) "
@@ -410,7 +454,7 @@ def independence_tier(
     author_desc = author_fam if routed is None else f"{author_model} ({', '.join(author_set)})"
     if why := _no_reviewer_refusal(fams, anonymous, unapproved, author_desc):
         return "none", why
-    different = [(g, f) for g, f in fams if f not in author_set]
+    different = [(g, f) for g, f in fams if not set(f.split(_AND)) & set(author_set)]
     if different:
         return "family", f"{different[0][0]} was {different[0][1]} vs author {author_desc}"
     if routed is not None:
