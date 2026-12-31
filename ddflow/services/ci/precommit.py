@@ -39,10 +39,6 @@ def resolve_command(repo: Path, cfg: Config) -> tuple[str, str]:
 _REPO_START = re.compile(r"^\s*-\s+repo:")
 _HOOKS_KEY = re.compile(r"^(?P<ind>\s*)hooks:\s*(#.*)?$")
 _HOOK_ID = re.compile(r"^\s*(?:-\s+)?id:\s*[\"']?(?P<id>[^\s\"'#]+)")
-_HOOK_NAME = re.compile(r"^\s*(?:-\s+)?name:\s*(?P<q>[\"']?)(?P<name>.+?)(?P=q)\s*(?:(?<=\s)#.*)?$")
-#: Keys of a hook that say nothing of what it runs.
-_HOOK_PROSE = re.compile(r"^\s*(?:-\s+)?(?:name|id|description|files|exclude|alias):")
-_PYTEST_WORD = re.compile(r"(?:^|[\s\"'\[,/])pytest(?=$|[\s\"'\],])")
 _FAIL_LANGUAGE = re.compile(r"^\s*(?:-\s+)?language:\s*[\"']?fail[\"']?\s*(#.*)?$")
 _LIST_ITEM = re.compile(r"^\s*-\s*[\"']?(?P<v>[\w-]+)[\"']?\s*(#.*)?$")
 #: The names pre-commit gives the pre-push stage (the old and the new).
@@ -229,23 +225,6 @@ def _blocks(output: str) -> Iterator[list[str]]:
             block = []
         block.append(line)
     yield block
-
-
-def _runs_pytest(tree: Path, names: list[str]) -> bool:
-    """Whether a hook the report calls by one of ``names`` (its name, else its id) runs pytest: the
-    word stands in its command or arguments, however their lines are folded. One whose command its
-    own repository holds is not known to."""
-    try:
-        lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return False
-    for body in _hook_blocks(lines):
-        name = next((m["name"] for ln in body if (m := _HOOK_NAME.match(ln))), "")
-        called = name or next((m["id"] for ln in body if (m := _HOOK_ID.match(ln))), "")
-        said = (re.sub(r"(^|\s)#.*", "", ln) for ln in body if not _HOOK_PROSE.match(ln))
-        if called in names and any(_PYTEST_WORD.search(ln) for ln in said):
-            return True
-    return False
 
 
 def _loud_hook_ids(config: Path) -> frozenset[str]:
