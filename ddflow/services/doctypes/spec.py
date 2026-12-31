@@ -497,4 +497,6 @@ SHIPPED_DIR = Path(__file__).resolve().parents[2] / "templates" / "doctypes"
 def registry(layers: Sequence[Layer] | None = None, *, trusted: str = "") -> Registry[DocType]:
     """A registry of the resolved types; by default only the shipped ones."""
     use = list(layers) if layers is not None else [read_layer("shipped", SHIPPED_DIR)]
-    return Registry("document type", key=lambda d: d.name, loader=lambda: resolve(use, trusted=trusted).values())
+    return Registry(
+        "document type", key=lambda d: d.name, loader=lambda: resolve(use, trusted=trusted).values()
+    )
