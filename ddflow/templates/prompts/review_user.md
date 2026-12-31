@@ -31,8 +31,8 @@ When the surrounding source is unavailable, report defects supported by the evid
 ## Diff (part {{ chunk_index }} of {{ chunk_total }})
 {% if cut %}
 
-{{ cut }} Do not report that a file, function or test ends, begins or lacks something at such a
-cut: the rest of it is in the other part.
+{{ cut }} Nothing is missing at that cut: the rest is in the other part. Anything else that is
+incomplete is a defect.
 {% endif %}
 
 {{ fence }}diff

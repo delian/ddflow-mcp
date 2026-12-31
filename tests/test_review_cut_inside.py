@@ -90,15 +90,16 @@ def test_a_piece_says_that_its_file_goes_on_in_another(monkeypatch):
     whole = _new("a.py", "a = 1\n")
     long = _new("b.py", "def long():\n" + "".join(f"    a_{i} = {i}\n" for i in range(150)))
     first, second, *_, last = _prompts(monkeypatch, whole + long, 1200)
-    goes_on, began = "b.py goes on in part", "b.py began in part"
+    goes_on, began = "b.py goes on in part", "b.py goes on from part"
     assert f"{goes_on} 3" in second and began not in second
     assert began in last and goes_on not in last
+    assert "Anything else that is incomplete is a defect" in last
     assert goes_on not in first and began not in first, "a.py is whole"
 
 
 def test_a_change_in_one_piece_says_nothing_of_cuts(monkeypatch):
     (only,) = _prompts(monkeypatch, _new("a.py", "a = 1\n"), 5000)
-    assert "goes on in part" not in only and "began in part" not in only
+    assert "goes on in part" not in only and "goes on from part" not in only
 
 
 def test_a_half_that_is_sent_again_says_it_is_a_half(monkeypatch):

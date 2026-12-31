@@ -273,7 +273,7 @@ def cut_note(chunks: list[str], n: int, sent: str) -> str:
     before = chunk_files(chunks[n - 2]) if n > 1 else []
     after = chunk_files(chunks[n]) if n < len(chunks) else []
     if files and before[-1:] == files[:1]:
-        said.append(f"{files[0]} began in part {n - 1}")
+        said.append(f"{files[0]} goes on from part {n - 1}")
     if files and after[:1] == files[-1:]:
         said.append(f"{files[-1]} goes on in part {n + 1}")
     return f"{'; '.join(said)}." if said else ""
