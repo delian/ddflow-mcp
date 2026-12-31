@@ -103,6 +103,7 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
 )
 from .scope import _cite_grant, _mark_partial_retry, _scope
 from .tier import _tier_evidence
+from ..gates import item_tree
 from .triaging import _reviewed_snapshot, _why_outcome
 
 
@@ -199,6 +200,13 @@ def _frozen_review_source(
         yield replace(source, snapshot=snapshot, untracked=untracked), error
 
 
+def _reviewed_tree(repo, cfg, st, it, called_from) -> dict[str, str]:
+    """The identity of the item's tree when the round's source was taken. The record names it,
+    not the tree held when the review ends, which may hold edits no reviewer saw."""
+    wt = item_tree(repo, cfg, st, it, called_from)[0] if it is not None else None
+    return {"reviewed_tree": GD.tree_identity(wt)} if wt is not None and wt.exists() else {}
+
+
 def _snapshot_subject(it, source: _ReviewSource | None):
     if it is not None and source is not None and source.snapshot is not None:
         return replace(it, worktree=str(source.snapshot))
@@ -269,6 +277,7 @@ def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
                 sargs["moving"] = _MOVING
             # Every round attests the frozen files its diff came from.
             snapshot = _reviewed_snapshot(repo, cfg, st, _snapshot_subject(it, frozen), called_from)
+            snapshot.update(_reviewed_tree(repo, cfg, st, it, called_from))
             return frozen
 
         sargs["prepare_source"] = prepare_source

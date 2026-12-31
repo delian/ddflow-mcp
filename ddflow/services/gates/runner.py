@@ -30,7 +30,7 @@ from ..ci_marker import failed_checks, parse_marker, parse_run, parse_wait
 from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env, env_evidence
 from ..testrunner import activate
-from .branch_held import hold_ci_run
+from .branch_held import hold_ci_run, hold_tree, tree_at_start
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
@@ -401,6 +401,7 @@ def _run_command_gate_uncached(
     # override the ambient shell but yield to the gate's deliberate env override. Installers
     # may record the prefix; an empty gate override accepts the stale-cache hazard.
     head = W.rev(cwd, "HEAD") or ""  # before the command can move it
+    started = tree_at_start(cwd, head)  # before the command, or anyone, can edit it
     with fsio.scratch_dir("ddflow-pyc-", ignore_cleanup_errors=True) as no_cache:
         full_env = {
             **child_env(conf),  # minus the caller's identity (`[gates].scrub_env`)
@@ -454,6 +455,7 @@ def _run_command_gate_uncached(
         # Only a FAILURE is worth the git calls: a pass or an unavailable stands under drift.
         outcome = _account_for_drift(gdef, cwd, p.code, out, ev)
     outcome = hold_ci_run(cwd, head, outcome, ev)  # Bci-tested-base: before the cache keeps it
+    outcome = hold_tree(cwd, started, outcome, ev)  # likewise: what was tested, not what is now
     _keep_cut_failing_ids(gdef, cwd, out, ev)
     if rc_key:
         ev["cache_key"] = rc_key[:16]  # which code, command and environment this result is about
