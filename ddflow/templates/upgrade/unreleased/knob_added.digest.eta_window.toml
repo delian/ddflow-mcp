@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "digest.eta_window"
+new = '"7d"'
+why = "The window the pace of a phase estimate in `ddflow digest` is measured over."
+impact = "additive"

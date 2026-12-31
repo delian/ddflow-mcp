@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "digest.phases"
+new = "8"
+why = "The most phases `ddflow digest` shows with an estimate; the rest are counted."
+impact = "additive"
