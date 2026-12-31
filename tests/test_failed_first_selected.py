@@ -160,6 +160,21 @@ def test_the_failed_tests_nobody_has_judged(runs, want):
     assert FG.unanswered_tests(_item(*runs, gate="unit_tests")) == want
 
 
+@pytest.mark.parametrize(
+    ("test_id", "file"),
+    [
+        ("tests/x.py::test_a", "tests/x.py"),
+        ("tests/x.py::test_a[a b::c] [setup]", "tests/x.py"),
+        ("tests/a b/x.py::test_a", "tests/a b/x.py"),
+        ("tests/a b/x.py [collection]", "tests/a b/x.py"),
+    ],
+)
+def test_the_file_of_a_test_id(test_id, file):
+    assert FG.file_of_test(test_id) == file
+    left = _item(_failed(test_id), _ran("partial", file))
+    assert FG.unanswered_tests(left) == [test_id] and FG.unanswered_failure(left, "ci")
+
+
 def test_the_whole_list_comes_from_the_kept_blob(tmp_path):
     from ddflow.services.gates import baseline as BL
 

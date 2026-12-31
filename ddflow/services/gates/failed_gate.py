@@ -3,6 +3,7 @@ B23bd81462d): a skip over the failure is refused or flagged, and merge refuses a
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -150,7 +151,7 @@ def unanswered_tests(it, whole: Callable[[Any], list[str]] = lambda _stub: []) -
 
 def file_of_test(test_id: str) -> str:
     """The file of a test id as a run reports it: `tests/x.py::name`, or `... [setup]` behind it."""
-    return test_id.split("::", 1)[0].split(" ", 1)[0]
+    return re.sub(r" \[\w+\]$", "", test_id.split("::", 1)[0])
 
 
 def failed_ci_blockers(state: State, cfg: Config, item_id: str) -> list[str]:
@@ -186,7 +187,7 @@ def checks_without_result(
     still owes, `merge_force.unsettled_checks`) and failed, could not run or never ran, or its
     result settles nothing: a pass or partial typed by hand, whoever typed it, or a run's partial
     that ddflow did not accept (D-typed-results-do-not-count; an accepted one is not owed), or it
-    was skipped on somebody's word: a skip the operator approved, or a chore's, is an answer. ``rerun``: gates the caller just ran.
+    was skipped: only a chore, which does not owe the check, may. ``rerun``: gates the caller just ran.
     A failed ci does not come here: `failed_ci_blockers` refuses it before."""
     out = {}
     owed = set(unsettled) - set(rerun)
@@ -202,8 +203,8 @@ def checks_without_result(
             out[gate] = f"{outcome}, typed by hand"
         elif outcome == "partial":
             out[gate] = "partial, and not accepted"
-        elif outcome == "skipped" and not LB.value(it.gates[gate].evidence or {}, "approval"):
-            out[gate] = "skipped without an approval"
+        elif outcome == "skipped":
+            out[gate] = "skipped, so it gave no result"
     return out
 
 

@@ -258,22 +258,23 @@ def test_no_flag_of_gate_record_makes_a_typed_result_look_like_a_run(repo, tmp_p
 
 
 @pytest.mark.parametrize("who", [PERSON, AGENT], ids=["person", "agent"])
-def test_a_check_that_was_skipped_without_an_approval_is_no_result(repo, who):
+def test_a_check_that_was_skipped_gave_no_result(repo, who):
     """An agent could skip a ci that never ran, with a reason, and land the item."""
     _setup(repo)
     _record(repo, unit_tests="passed")
     code, out, err = run_cli(repo, "gate", "skip", "T1", "ci", "--reason", "busy", agent=who)
     assert code == 0, out + err
     code, said = _merge(repo)
-    assert code == 3 and "ci skipped without an approval" in said and not _landed(repo), said
+    assert code == 3 and "ci skipped, so it gave no result" in said and not _landed(repo), said
     code, said = _merge(repo, "--force", "--approval", _approved(repo))
     assert code == 0 and _landed(repo), said
 
 
-def test_a_skip_the_operator_approved_is_an_answer(repo):
+def test_a_record_that_claims_an_approval_changes_nothing(repo):
+    """No approval is for skipping a check, so one named in the record is no more than a word."""
     _setup(repo)
     _record(repo, unit_tests="passed")
     data = {"gate": "ci", "by": "bot", "reason": "busy", "evidence": {"approval": {"ask": "Q1"}}}
     EventLog(repo, "bot").append("gate.skipped", "T1", data)
     code, said = _merge(repo)
-    assert code == 0 and _landed(repo), said
+    assert code == 3 and "ci skipped" in said and not _landed(repo), said
