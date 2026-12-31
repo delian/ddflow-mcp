@@ -75,6 +75,32 @@ def test_a_typed_result_over_a_failed_ci_opens_no_way_past_it(repo, typed):
     assert not _landed(repo)
 
 
+@pytest.mark.parametrize("times", [1, 3])
+def test_a_run_that_could_not_judge_the_code_clears_no_failure(repo, times):
+    """The coordinator, 2026-12-31: a failed ci could be got past by a run that never judged it."""
+    _setup(repo)
+    _record(repo, ci="unavailable", unit_tests="passed")
+    ask = _approved(repo)
+    _record(repo, ci="failed")
+    for _ in range(times):
+        _record(repo, ci="unavailable")
+    for more in ((), ("--force", "--approval", ask), ("--force", "--approval", "request")):
+        code, said = _merge(repo, *more)
+        assert code == 3 and "the run after it could not judge the code" in said, said
+        # never a dead end: run it again, and what to do when it cannot run at all
+        assert "`ddflow gate run T1 ci` again" in said and "no approval lands it" in said, said
+        assert "`ddflow gate status T1` has the reason" in said and "the operator" in said, said
+    assert not _landed(repo)
+
+
+def test_an_unavailable_ci_that_hides_no_failure_keeps_its_approval_route(repo):
+    _setup(repo)
+    _record(repo, ci="passed", unit_tests="passed")
+    _record(repo, ci="unavailable")
+    code, said = _merge(repo, "--force", "--approval", _approved(repo))
+    assert code == 0 and _landed(repo), said
+
+
 def test_it_holds_with_the_setting_off(repo):
     """`[merge].checks = []` turns the check for a result off, not the rule about a failed ci."""
     _setup(repo, merge="checks = []")

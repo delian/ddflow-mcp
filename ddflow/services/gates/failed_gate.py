@@ -89,14 +89,17 @@ def typed_by_hand(run) -> bool:
 
 def unanswered_failure(it, gate: str) -> str:
     """How the check ``gate`` stands failed, or "" (D-typed-results-do-not-count): its latest
-    outcome is failed, or the one behind the skips and the typed `partial` and `unavailable`
-    after it is. Only a run clears a failure; a pass typed by a person, their override, does."""
+    outcome is failed, or the one behind what says nothing of the code: a skip, a typed `partial`,
+    and `unavailable`, typed or a run's. Only a run that judged the code clears a failure; a pass
+    typed by a person, their override, does."""
     behind = ""
     for run in reversed(it.runs_of(gate)):
         if run.outcome == "failed":
             return behind or "failed"
         if run.outcome == "skipped":
             behind = behind or "was skipped after a failed run"
+        elif run.outcome == "unavailable" and not typed_by_hand(run):
+            behind = behind or "failed, and the run after it could not judge the code"
         elif run.outcome in ("partial", "unavailable") and typed_by_hand(run):
             behind = behind or f"failed, and was then recorded {run.outcome} by hand"
         else:
@@ -116,8 +119,11 @@ def failed_ci_blockers(state: State, cfg: Config, item_id: str) -> list[str]:
         if not (what := unanswered_failure(it, gate)):
             continue
         out.append(
-            f"{gate} {what}; landing it can turn the base red. Fix it and re-run "
-            f"`ddflow gate run {item_id} {gate}` so it passes; no approval lands it."
+            f"{gate} {what}; landing it can turn the base red. Fix it and run "
+            f"`ddflow gate run {item_id} {gate}` again so it passes; no approval lands it. If "
+            f"{gate} cannot run here at all, `ddflow gate status {item_id}` has the reason: mend "
+            f"that, or run it where it can, or give the item to the operator: only a person may "
+            f"change [gates].merge_blocked_by_failed."
         )
     return out
 

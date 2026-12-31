@@ -1,2 +1,2 @@
-bytes = 1437
+bytes = 1908
 reason = "A typed ci or unit_tests result is told from one of a run, and a failure is seen behind it."
