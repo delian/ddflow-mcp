@@ -3,6 +3,7 @@ MTD-family-schema's `family_schema.route`)."""
 
 from __future__ import annotations
 
+import itertools
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
+from ddflow.services import orphan_suites
 from ddflow.surfaces.mcp import Server
 
 
@@ -65,7 +67,20 @@ def test_an_unknown_or_missing_action_is_an_error_naming_the_actions(inited):
     assert err and "action" in text and "record" in text
 
 
-def test_the_legacy_names_and_the_self_named_tools_still_answer_as_before(inited):
+@pytest.fixture
+def busy_host(monkeypatch):
+    """doctor lists the test runs of the whole machine: here another one at every look, as when other
+    lanes start and end theirs (B-mcp-family-route-test-reads-other-lanes-suites)."""
+    looks = itertools.count()
+    monkeypatch.setattr(orphan_suites, "notes", lambda _=(): [f"another lane's run {next(looks)}"])
+
+
+def test_the_legacy_names_and_the_self_named_tools_still_answer_as_before(
+    inited, busy_host, monkeypatch
+):
+    noted = [_call(inited, "ddflow_doctor") for _ in range(2)]
+    assert noted[0] != noted[1], "such a note does reach the answer, so it has to be left out"
+    monkeypatch.setattr(orphan_suites, "notes", lambda _=(): [])
     text, err = _call(inited, "ddflow_doctor")
     assert not err
     text2, err2 = _call(inited, "ddflow_doctor", action="check")
