@@ -108,23 +108,15 @@ def test_a_run_on_workers_reports_the_split(run):
     assert got["in_tests_s"] >= 0.6, "four tests of 0.3 s on two workers"
 
 
-def test_a_run_names_the_tests_of_its_end(pytester, run):
-    """The last test of the order ends a second after all others are done, however slow they are."""
-    pytester.makepyfile(
-        test_a="import pathlib, pytest\n@pytest.mark.parametrize('n', range(4))\n"
-        "def test_a(n): pathlib.Path(f'done{n}').touch()\n",
-        test_z="import pathlib, time\ndef test_one():\n"
-        "    while len(list(pathlib.Path().glob('done*'))) < 4: time.sleep(0.05)\n"
-        "    time.sleep(1)\n",
-    )
-    got = pytester.runpytest_subprocess(
-        "-p", "no:cacheprovider", "-n", "2", "test_a.py", "test_z.py"
-    )
-    got.assert_outcomes(passed=5)
+def test_a_run_tells_of_its_end(pytester, run):
+    """What holds in any order of the tests; which of them are named is
+    `test_the_end_of_a_run_names_the_tests_the_others_waited_for`."""
+    got = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2")
+    assert got.ret == 0
     (line,) = [one for one in got.outlines if one.startswith(WT.END)]
     told = json.loads(line.removeprefix(WT.END))
-    assert told["longest_of_them"]["test_z.py::test_one"] >= 1
-    assert told["first_worker_done_s"] < told["last_test_ended_s"]
+    assert 0 < told["first_worker_done_s"] <= told["last_test_ended_s"] and told["after_it_s"] >= 0
+    assert told["ended_since"] == len(told["longest_of_them"]) < 4, "one worker's last is not one"
     assert not [one for one in got.outlines if one.startswith(WT.UNLISTED)], "no list was given"
 
 
@@ -139,6 +131,7 @@ def test_only_a_whole_run_names_what_its_list_misses(pytester, run, whole, told)
     pytester.makepyfile(test_long="import time\ndef test_one(): time.sleep(1.2)\n")
     got = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2")
     got.assert_outcomes(passed=5)
+    assert got.ret == 0
     lines = [one for one in got.outlines if one.startswith(WT.UNLISTED)]
     assert bool(lines) is told
     if told:
