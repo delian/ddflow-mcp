@@ -89,6 +89,8 @@ _SUBMODULE_OF = {
     "parse": "engine",
     "split_diff": "engine",
     "strip_hunk_context": "engine",
+    # echo_probe
+    "Probe": "echo_probe",
     # runner
     "AUTO_CONCURRENCY_CEILING": "runner",
     "_Progress": "runner",

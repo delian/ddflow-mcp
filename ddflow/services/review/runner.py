@@ -24,6 +24,7 @@ from ...core.redact import mask_secrets
 from .. import prompts as PR
 from ..redact_report import session_patterns
 from . import checklist as CK
+from . import echo_probe as EP
 from . import login as LG
 from . import parse_claim as PC
 from .engine import (
@@ -270,6 +271,9 @@ def _prepare_review(
     repo: Path | None,
     cfg: Config | None,
     lifetime: ExitStack,
+    say: Callable[[str], None] | None,
+    read_probe: Callable[[EP.Probe], None] | None,
+    **race_kw: Any,
 ) -> ReviewResult | tuple[str, ...]:
     """Resolve and validate the error policy before preflight can start a reviewer."""
     try:
@@ -283,6 +287,11 @@ def _prepare_review(
         )
         return res
     problem = _preflight(rev, diff, res, repo, lifetime)
+    if problem is None and repo is not None:
+        speak, race_kw["secret_patterns"] = say or (lambda _line: None), patterns
+        if why := EP.check(rev, repo, speak, asked=read_probe, **race_kw):
+            res.status, res.reason = UNAVAILABLE, why
+            return res
     return problem if problem is not None else patterns
 
 
@@ -307,6 +316,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     split_rounds: int = 2,
     retry_min_answered: float = 0.0,
     source: Callable[[str], bytes | None] | None = None,
+    read_probe: Callable[[EP.Probe], None] | None = None,
 ) -> ReviewResult:
     """Run one reviewer over one diff. Never raises; encodes everything in the status.
 
@@ -331,6 +341,8 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     answered for that retry to run at all (`_answered_too_few`).
     ``source(path)`` is a file's text as it was reviewed, None when it cannot be read: with it a claim
     that such a file does not parse is tested (`parse_claim`).
+    ``read_probe`` gets the result of a reading probe made first, whatever its entry says
+    (`echo_probe`); a reviewer that loses text is UNAVAILABLE.
     """
     if chunk_max_tokens > 0 and chunk_max_tokens < rev.max_tokens:
         rev = dataclasses.replace(rev, max_tokens=chunk_max_tokens)
@@ -338,7 +350,9 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     started = time.time()
 
     with ExitStack() as lifetime:
-        secret_patterns = _prepare_review(rev, diff, res, repo, cfg, lifetime)
+        secret_patterns = _prepare_review(
+            rev, diff, res, repo, cfg, lifetime, on_progress, read_probe, tree=tree
+        )
         if isinstance(secret_patterns, ReviewResult):
             return secret_patterns
 

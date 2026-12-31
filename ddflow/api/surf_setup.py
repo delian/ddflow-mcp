@@ -83,9 +83,14 @@ def reviewers_named(repo: Path, name: str) -> list[Any]:
     return [r for r in R.load_reviewers(repo) if not name or r.name == name]
 
 
-def probe_reviewer(reviewer: Any, diff: str, intent: str, *, repo: Path | None = None) -> Any:
-    """One live review of a canned diff (`ddflow reviewers test`)."""
-    return R.review(reviewer, diff, intent=intent, repo=repo)
+def probe_reviewer(
+    reviewer: Any, diff: str, intent: str, *, repo: Path | None = None
+) -> tuple[Any, Any]:
+    """`ddflow reviewers test`: (the review of a canned diff, the reading probe made before it --
+    None when the reviewer could not even be asked)."""
+    probes: list[Any] = []
+    res = R.review(reviewer, diff, intent=intent, repo=repo, read_probe=probes.append)
+    return res, probes[-1] if probes else None
 
 
 def reviewer_agent_marker(agent: str) -> str:

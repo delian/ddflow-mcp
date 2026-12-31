@@ -547,7 +547,8 @@ def _reviewers_add(a, c: Ctx) -> int:
 
 
 def _reviewers_test(a, c: Ctx) -> int:
-    """A live probe against a CANNED diff.
+    """A reading probe, then a live review of a CANNED diff. Exit 1 when text was lost, 2 when
+    a reviewer could not be asked or copied nothing back.
 
     Deliberately not the project's diff: this answers "does this endpoint answer at all",
     and running it over real work would make a connectivity check look like a review.
@@ -558,11 +559,11 @@ def _reviewers_test(a, c: Ctx) -> int:
         print(msg, file=sys.stderr)
         c.out(msg, {"refusal": {"reason": msg, "exit": FAIL}, "reviewers": []})
         return FAIL
-    worst = OK
+    worst, lost = OK, False
     lines: list[str] = []
     rows: list[dict] = []
     for r in targets:
-        res = SS.probe_reviewer(
+        res, probe = SS.probe_reviewer(
             r,
             "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n"
             "@@ -1,3 +1,3 @@\n def f(items):\n-    return sum(items) / len(items)\n"
@@ -582,14 +583,19 @@ def _reviewers_test(a, c: Ctx) -> int:
                 "coverage": res.coverage(),
                 "elapsed_s": round(res.elapsed_s, 1),
                 "reason": res.reason or "",
+                "reading": probe.state if probe else "not asked",
                 "findings": [
                     {"severity": f.severity, "title": f.title[:90]} for f in res.findings[:3]
                 ],
             }
         )
         worst = max(worst, 0 if res.status == SS.REVIEWED else res.status)
+        if probe:
+            lines.append(f"      {probe.line()}")
+            lost = lost or probe.lost
+            worst = max(worst, NOTHING if probe.unclear else OK)
     c.out("\n".join(lines), {"reviewers": rows})
-    return worst
+    return FAIL if lost else worst
 
 
 def _reviewers_approve(a, c: Ctx) -> int:

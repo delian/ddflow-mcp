@@ -207,8 +207,17 @@ Point them at whatever you have:
 ddflow reviewers presets            # 19 ready-made provider settings
 ddflow reviewers add --preset ollama --model qwen3:8b
 ddflow reviewers detect --write     # probe local ports, register what is serving (machine-local)
-ddflow reviewers test               # send a known-buggy diff, check the reply
+ddflow reviewers test               # does it read all it is sent? then a tiny diff
 ```
+
+**Does the reviewer read all of it?** A server that drops pieces of a prompt still answers "no
+findings". `ddflow reviewers test NAME` therefore sends a made-up text as long as one review
+chunk, with marked lines at its start, middle and end, and compares the copies that come back
+(three requests, one at a time). Exit 1 means text was lost: every review by that reviewer is then
+`unavailable` until a test comes back whole. Exit 2 means it could not tell: the model gave no
+answer or copied nothing. To have reviews repeat the probe by themselves, set `read_probe_hours` in
+the reviewer's entry to how old the last one may be; `0`, the default, leaves it to the command.
+`read_probe_tries` (3) is the number of requests, and the length follows `max_chunk_chars`.
 
 Four backends, because "any LLM" means four wire formats in practice:
 
