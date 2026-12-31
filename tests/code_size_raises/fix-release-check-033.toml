@@ -1,0 +1,2 @@
+bytes = 4
+reason = "a released heartbeat asks the view for the events"
