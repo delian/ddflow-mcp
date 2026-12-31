@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 
 from ...api import lifecycle as A
+from .. import startup
 from ..context import FAIL, OK, Ctx
 from ..render import emit_json
 
@@ -42,6 +43,7 @@ def cmd_wait(a, c: Ctx) -> int:
         max_s=a.max_s,
         agent=c.requested_agent,
         on_progress=lambda msg: print(msg, file=sys.stderr, flush=True),
+        began=next(iter(startup.STARTED), None),  # the start is part of the time the caller gave
     )
     if c.json:
         emit_json(out.body())
