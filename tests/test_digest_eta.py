@@ -209,4 +209,19 @@ def test_a_chain_link_waiting_for_files_adds_the_usual_wait():
 
 
 def test_too_few_waits_on_record_add_nothing():
-    assert guess(queue(), contended=["A"]).files_wait_s == 0
+    log = queue()
+    log.task("W", "w.py")
+    log.add("lease.waiting", "W", "a2", NOW - 3 * H, at=NOW - 3 * H, on=[])
+    log.claim("a2", "W", NOW - H, "w.py")
+    assert guess(log, contended=["A"]).files_wait_s == 0
+
+
+def test_work_in_another_phase_that_the_chain_waits_for_is_left_to_do_too():
+    log = queue()
+    phase(log, "FIRST")
+    task(log, "F1", "FIRST")
+    task(log, "F2", "FIRST")
+    task(log, "D", "P", "F1")
+    task(log, "E", "P", "D")
+    # A, B, C, D and E of the phase, and F1; F2 is on nobody's way
+    assert guess(log).remaining == 6
