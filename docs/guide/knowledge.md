@@ -184,15 +184,21 @@ is refused, exit 1). Each candidate shows its id, kind, title, **state** (open, 
 whom, done, fixed, invalid...), **score** (0-1, TF-IDF cosine), the words it
 shares with your text, and flags: `identical` (the same text up to case and whitespace)
 and `named` (your text names its id). Candidates cross kinds, so a bug sees the open task
-that fixes it and a task the bug it would fix, and closed records are included: a new bug
-that repeats a fixed one is exactly the case worth catching.
+that fixes it and a task the bug it would fix. Above the floor, closed records are
+included: a new bug that repeats a fixed one is exactly the case worth catching.
 
-Exit codes: **0** with candidates, **2** with none. `--json` (and the MCP tool) return
-the same list of candidates, and an empty list when there are none. It uses the
-`[dedupe]` knobs `show_floor` (lowest score listed, default 0.35), `max_candidates`
-(default 3; records whose id the text names are listed as well) and `kinds`; it runs even
-when `[dedupe].on_match` is `off`, since that setting governs what an *add* does. A score
-is a prompt to look, not a verdict: two bugs in one function score high and are different.
+When nothing reaches the floor, `similar` lists up to three nearest **open** positive
+matches instead, each marked `below the limit, check by eye; use --floor`. `--floor`
+overrides the floor for that call. This read-only near-miss fallback does not lower
+`ask_threshold` or otherwise change duplicate refusal when adding a record.
+
+Exit codes: **0** with candidates or near misses, **2** only when there are neither.
+`--json` (and the MCP tool) return the same list, empty only in the latter case. It uses
+the `[dedupe]` knobs `show_floor` (lowest score listed ordinarily, default 0.35),
+`max_candidates` (default 3, and a lower value further caps near misses; records whose id
+the text names are listed as well) and `kinds`; it runs even when `[dedupe].on_match` is
+`off`, since that setting governs what an *add* does. A score is a prompt to look, not a
+verdict: two bugs in one function score high and are different.
 
 ### Dupes and link — settling a pair already in the log
 
