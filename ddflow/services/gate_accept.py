@@ -25,12 +25,12 @@ becoming a way to turn partial into passed:
 from __future__ import annotations
 
 from ..core.digest import content_digest
-from ..core.handlers.asks import denial
 from ..core.model import Item, State, fold
 from . import approval as AP
 from . import logblobs as LB
 from .approvals import consume as CN
 from .approvals.canon import Canon
+from .ask.denial import denial
 from .gates import baseline_red as BR
 from .gates.defs import required_gates
 

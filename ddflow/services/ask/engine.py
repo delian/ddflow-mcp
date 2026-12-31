@@ -47,7 +47,6 @@ from ...core.handlers.asks import (
     PENDING,
     QUESTION,
     asks_of,
-    denial,
     same_command_request,
     status,
 )
@@ -55,6 +54,7 @@ from .. import controllers as CT
 from ..actors import Actor, require
 from ..approval import Verdict, token_hash
 from ..logview import transaction_state, view_state
+from .denial import denial
 
 DENIED = "denied"
 ANSWERED_WORD = ANSWERED  #: the outcome of a free-text answer; the text itself is `text`
