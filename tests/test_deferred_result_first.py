@@ -16,9 +16,12 @@ from test_deferred_flaky import (  # noqa: F401 -- project: a fixture
     project,
 )
 from test_deferred_history_walk import BAD, GUARD
+from test_patch_skew_policy import _stamp
 
+import ddflow
 from ddflow.api import cirun
 from ddflow.api import cirun_deferred as CD
+from ddflow.core.events import SkewRefused
 from ddflow.services import deferred as D
 from ddflow.services.ci import deferred_run as DR
 from ddflow.services.ci.alone import Runs, Spent
@@ -63,7 +66,7 @@ def test_a_run_that_dies_after_the_suite_is_recorded_by_the_next(
     project("BAD", {"tests/test_n.py": BAD.format("n")})
 
     def die(*_a, **_kw):
-        raise Died
+        raise Died("the log is newer")
 
     with monkeypatch.context() as broken:
         where = (D, "walk") if dies == "in the search" else (CD, "record")
@@ -71,7 +74,10 @@ def test_a_run_that_dies_after_the_suite_is_recorded_by_the_next(
         with pytest.raises(Died):
             cirun.deferred(repo, run=True)
     store = DR.store_for(repo)
-    assert store.last_result()[1].startswith("failed, 1 failing; ")
+    said = store.last_result()[1]
+    assert said.startswith("failed, 1 failing; ")
+    if dies == "at the log":
+        assert "could not be recorded (Died: the log is newer)" in said and "next run" in said
     assert "1 failing" in cirun.deferred(repo).data["line"]
     project("LATER", {"later.py": "L = 1\n"})
     out = cirun.deferred(repo, run=True)
@@ -198,3 +204,17 @@ def test_the_search_may_take_as_long_as_the_suite_did(repo, project, suites, mon
     monkeypatch.setattr(CD, "SEARCH_S", 0)
     cirun.deferred(repo, run=True)
     assert 0 < limits[-1] < 600
+
+
+def test_a_newer_ddflow_records_what_the_older_one_was_refused(repo, project, suites, monkeypatch):  # noqa: F811
+    """What happened: the version was bumped while the suite ran."""
+    project("Q", {"q.py": "Q = 1\n"})
+    project("BAD", {"tests/test_n.py": BAD.format("n")})
+    suites.then = lambda: _stamp(repo, "99.0.0", ddflow.FORMAT_LEVEL)
+    with pytest.raises(SkewRefused):
+        cirun.deferred(repo, run=True)
+    assert "SkewRefused" in DR.store_for(repo).last_result()[1]
+    monkeypatch.setattr(ddflow, "__version__", "99.0.0")
+    cirun.deferred(repo, run=True)
+    assert len(suites) == 1
+    assert (_outcome(repo, "Q"), _outcome(repo, "BAD")) == ("passed", "failed")
