@@ -10,6 +10,8 @@ from ddflow.surfaces.registry import Command
 from ddflow.surfaces.tools import TOOLS
 from ddflow.surfaces.tools import families as F
 
+GOVERNS = ("ddflow/surfaces/declared/**",)  # walks every command or tool (B302dfa4c6a)
+
 HOT = "identify brief next claim heartbeat complete merge show help".split()
 
 

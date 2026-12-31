@@ -19,6 +19,8 @@ from ddflow.surfaces import exemptions as X
 from ddflow.surfaces.mcp import TOOLS
 from ddflow.surfaces.registry import CLI_COMMAND_NAMES, CLI_FLAG_COMMANDS
 
+GOVERNS = ("ddflow/surfaces/declared/**",)  # walks every command or tool (B302dfa4c6a)
+
 
 def _has_cli_twin(tool: str) -> bool:
     stem = tool.removeprefix("ddflow_")
