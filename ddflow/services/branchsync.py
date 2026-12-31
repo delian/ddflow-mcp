@@ -432,22 +432,25 @@ def merge_back_note(verdict: str) -> str:
 #: How git's log of a branch begins the line of a move that put work of the branch's own on it. A
 #: merge, a reset and the branch's creation bring in what others committed.
 _MADE = ("commit", "cherry-pick", "revert", "am")
+#: A rebase, `pull --rebase` too, and the commit it went onto: where the branch then is when nothing
+#: of its own was kept.
+_REBASED = re.compile(r"(?:rebase|pull) (?:.* )?\(finish\): \S+ onto (\w+)")
 
 
 def _own_commit(tree: Path, head: str) -> bool | None:
     """Whether ``head`` still holds a commit made on its branch, as git's log of the branch has it;
-    None when there is no such log. A rebase rewrites what was made before it."""
+    None when there is no such log."""
     name = W.git(tree, "rev-parse", "--abbrev-ref", head)
     log = W.git(tree, "reflog", "show", "--format=%H %gs", name.out.strip()) if name.ok else None
     if log is None or not log.ok or not log.out.strip():
         return None
-    made, held = False, []
-    for row in reversed(log.out.splitlines()):  # oldest first
+    for row in log.out.splitlines():
         sha, _, move = row.partition(" ")
-        made = made or move.startswith(_MADE)
-        if move.startswith(_MADE) or (made and move.startswith("rebase")):
-            held.append(sha)
-    return any(G.is_ancestor(tree, sha, head) for sha in reversed(held))
+        rebased = _REBASED.match(move)
+        made = not sha.startswith(rebased[1]) if rebased else move.startswith(_MADE)
+        if made and G.is_ancestor(tree, sha, head):
+            return True
+    return False
 
 
 def _in_the_base(tree: Path, base: str, head: str) -> str:

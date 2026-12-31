@@ -75,15 +75,18 @@ def test_a_branch_started_from_another_lanes_merged_commit_is_not_finished(repo,
     assert BS.merge_back(repo, lane, "main").verdict == "nothing_yet"
 
 
-@pytest.mark.parametrize("how", ["rebase", "cherry-pick"])
+@pytest.mark.parametrize("how", ["rebase", "pull --rebase", "cherry-pick"])
 def test_work_that_was_rebased_or_picked_and_merged_is_finished(repo, lane, how):
     commit(lane, {"a.py": "a = 1\n"}, "the work")
+    work = _git(lane, "rev-parse", "HEAD").strip()
     if how == "rebase":
         _git(lane, "rebase", "-q", "main")
+    elif how == "pull --rebase":
+        _git(lane, "pull", "-q", "--rebase", str(repo), "main")
     else:
-        work = _git(lane, "rev-parse", "HEAD").strip()
         _git(lane, "reset", "-q", "--hard", "main")
         _git(lane, "cherry-pick", work)
+    assert _git(lane, "rev-parse", "HEAD").strip() != work, "it is a commit of another name now"
     _git(repo, "merge", "-q", "--ff-only", "ddflow/T1")
     commit(repo, {"later.py": "z = 1\n"}, "main goes on")
     assert BS.merge_back(repo, lane, "main").verdict == "superseded"
@@ -93,6 +96,19 @@ def test_a_branch_moved_back_behind_its_commit_is_not_finished(repo, lane):
     """The commit is in no branch but git's log: "abandon" would lose the last way to it."""
     commit(lane, {"a.py": "a = 1\n"}, "the work")
     _git(lane, "reset", "-q", "--hard", "HEAD~1")
+    assert BS.merge_back(repo, lane, "main").verdict == "nothing_yet"
+
+
+@pytest.mark.parametrize("dropped", ["by the rebase", "by a reset before it"])
+def test_a_rebase_that_keeps_nothing_of_the_lane_is_not_finished_work(repo, lane, dropped):
+    commit(lane, {"a.py": "a = 1\n"}, "the work")
+    if dropped == "by the rebase":
+        _git(lane, "rebase", "-q", "--onto", "main", "HEAD")
+    else:
+        _git(lane, "reset", "-q", "--hard", "HEAD~1")
+        _git(lane, "rebase", "-q", "main")
+    assert _git(lane, "rev-parse", "HEAD") == _git(repo, "rev-parse", "main")
+    commit(repo, {"later.py": "z = 1\n"}, "main goes on")
     assert BS.merge_back(repo, lane, "main").verdict == "nothing_yet"
 
 
