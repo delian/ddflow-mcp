@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +59,7 @@ def sweep(repo: Path, *, apply: bool, agent: str, only: str | None = None) -> O.
         apply=apply,
         only=only,
     )
-    data |= body(got, OC._limits(cfg)[0])
+    data |= bounded(got, OC._limits(cfg))
     if got.unknown:
         done = f"{len(got.removed)} removed before that" if got.removed else "nothing was removed"
         return O.nothing("cleanup.tmp", f"{got.unknown}; {done}.", **data)
@@ -68,6 +69,16 @@ def sweep(repo: Path, *, apply: bool, agent: str, only: str | None = None) -> O.
     if not got.lanes and not got.removed:
         return O.nothing("cleanup.tmp", f"Nothing of an ended lane is left in {root}.", **data)
     return O.ok("cleanup.tmp", **data)
+
+
+def bounded(got: SW.Sweep, limits: tuple[int, int]) -> dict[str, Any]:
+    """`body` within the (rows, characters) of `[output]`; 0 characters is no limit."""
+    rows, chars = limits
+    data = body(got, rows)
+    while chars and rows > 1 and len(json.dumps(data, indent=2)) > chars:
+        rows //= 2
+        data = body(got, rows)
+    return data
 
 
 def body(got: SW.Sweep, cap: int) -> dict[str, Any]:

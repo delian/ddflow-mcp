@@ -710,6 +710,17 @@ def test_a_long_list_is_cut_and_its_sums_are_not(repo, monkeypatch):
     assert len(said["removed"]) == 2 and said["removed_count"] == 10 and said["cut"]
 
 
+def test_long_names_do_not_pass_the_limit_in_characters():
+    lanes = [
+        SW.LaneLeft(f"{n}-" + "l" * 200, [f"pytest-of-{'u' * 200}/pytest-{n}"], [])
+        for n in range(90)
+    ]
+    data = CT.bounded(SW.Sweep(lanes), (50, 5000))
+    assert 0 < len(json.dumps(data, indent=2)) <= 5000 and data["cut"]
+    assert data["lanes"] and data["may_go"] == 90
+    assert len(CT.bounded(SW.Sweep(lanes), (50, 0))["lanes"]) == 50, "0 lifts it"
+
+
 def test_the_longest_answer_fits_a_client(monkeypatch):
     """Rows times rows: 50 lanes with 50 names and 50 reasons each."""
     why = "no owner marker, and not looked through: no time left"
