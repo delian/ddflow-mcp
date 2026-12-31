@@ -46,21 +46,26 @@ def _why_notes(it, rows) -> dict[str, str]:
 def _tests_note(rec) -> str:
     """How many tests a recorded run counted, or that they were not: nobody is to read an exit code
     as tests that were seen to run. "" for a record without numbers (an older one)."""
-    told = _test_numbers((rec.evidence or {}) if rec is not None else {})
-    whole = [n for n in told.values() if "collected" in n]
-    unseen = [stage for stage, n in told.items() if n.get("not_counted")]
+    whole = [n for n in _test_numbers(rec).values() if "collected" in n]
     said = []
     if whole:
         counted, of = (sum(n[k] for n in whole) for k in ("counted", "collected"))
         said.append(f"{counted} of {of} tests counted")
-    if unseen:
-        where = f" in: {', '.join(unseen)}" if any(unseen) else ""
-        said.append(f"TESTS NOT COUNTED{where} (only the exit code speaks for them)")
+    if (where := _uncounted_tests(rec)) is not None:
+        stages = f" in: {where}" if where else ""
+        said.append(f"TESTS NOT COUNTED{stages} (only the exit code speaks for them)")
     return "; ".join(said)
 
 
-def _test_numbers(ev: dict) -> dict[str, dict]:
+def _uncounted_tests(rec) -> str | None:
+    """The stages of a recorded run that say `not_counted` ("" for a gate without stages), or None."""
+    unseen = [stage for stage, n in _test_numbers(rec).items() if n.get("not_counted")]
+    return ", ".join(filter(None, unseen)) if unseen else None
+
+
+def _test_numbers(rec) -> dict[str, dict]:
     """stage -> its `tally` numbers; a gate that is no ci run has one stage, ""."""
+    ev = (rec.evidence or {}) if rec is not None else {}
     run = ev.get("ci_run")
     held = (run.get("conditions") or {}).get("stages") if isinstance(run, dict) else None
     parts = held if isinstance(held, dict) else {"": {"tests": ev.get("tests")}}

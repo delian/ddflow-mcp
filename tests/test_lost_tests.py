@@ -3,15 +3,20 @@ whatever its exit code (B748641defa); every run's record holds its numbers (B0bf
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _templates import installed_project
+from conftest import run_cli
+from helpers import git
 from test_ci_selected_scope import _branch, project, stubs  # noqa: F401 - fixtures
 
 from ddflow.config import Config
+from ddflow.infra.log import EventLog
 from ddflow.services import ci as CI
 from ddflow.services import gates as G
-from ddflow.services.ci import precommit as PC
 from ddflow.services.ci import runner_stages as RS
 from ddflow.services.cmdrunner import CommandRun
 from ddflow.services.gates import status_notes as SN
@@ -204,6 +209,8 @@ def test_a_gate_that_only_asks_which_tests_there_are_claims_none_ran(repo):
     ):
         outcome, ev = _run(repo, f"{asked} {only}", gate="probe")
         assert outcome == "passed" and "tests" not in ev, ev.get("reason")
+    outcome, ev = _run(repo, "python -m pytest -qq --co 'a b/test_z.py'", gate="probe")
+    assert outcome == "passed" and "tests" not in ev, "a path that holds a blank"
 
 
 def test_a_gate_that_runs_no_tests_says_nothing_of_them(repo):
@@ -268,82 +275,32 @@ HOOKS = "ruff check....Passed\nunit and integration tests (CI: tests)....Passed\
 
 
 @pytest.mark.parametrize(
-    ("command", "output", "shown", "entry", "runner"),
+    ("command", "output", "runner"),
     [
-        ("uv run pytest -q tests/a.py", GOOD, False, "", "pytest"),
-        ("go test ./...", "ok\n", False, "", "other"),
-        # ddflow runs a call of its own form so that it prints what each hook printed
-        ("pre-commit run --all-files --verbose", HOOKS, True, "uv run pytest tests/", "pytest"),
-        ("pre-commit run --all-files --verbose", HOOKS, True, "npx jest", "other"),
-        ("pre-commit run --all-files --verbose", HOOKS, False, "uv run pytest tests/", "other"),
-        ("pre-commit run --all-files", HOOKS, False, "uv run pytest tests/", "other"),
-        ("pre-commit run ruff", "ruff check....Passed\n", True, "uv run pytest tests/", ""),
+        ("uv run pytest -q tests/a.py", GOOD, "pytest"),
+        ("go test ./...", "ok\n", "other"),
+        ("pre-commit run --all-files --verbose", HOOKS, "other"),
+        ("pre-commit run --all-files", HOOKS, "other"),
+        ("pre-commit run ruff", "ruff check....Passed\n", ""),
         # a selected run leaves the hook out: its tests are stages of their own
-        (
-            "pre-commit run",
-            HOOKS.replace("tests)....Passed", "tests)....Skipped"),
-            True,
-            "pytest",
-            "",
-        ),
+        ("pre-commit run", HOOKS.replace("tests)....Passed", "tests)....Skipped"), ""),
     ],
 )
-def test_what_ran_the_tests_of_a_ci_stage(repo, command, output, shown, entry, runner):
-    """A hook is held to pytest when it runs it: the project may use another runner beside it."""
+def test_what_ran_the_tests_of_a_ci_stage(repo, command, output, runner):
+    """Which runner a hook starts is not guessed from the project's hook file."""
     (repo / "pytest.ini").write_text("[pytest]\n")
-    (repo / ".pre-commit-config.yaml").write_text(
-        "repos:\n  - repo: local\n    hooks:\n"
-        "      - id: ruff-check\n        name: ruff check\n        entry: ruff\n"
-        "      - id: tests\n        name: 'unit and integration tests (CI: tests)'\n"
-        f"        entry: {entry or 'true'}\n"
-    )
     ran = CommandRun("ran", code=0, out=output)
-    assert RS._tests_of(command, ran, Config.load(repo), repo, shown=shown) == runner
+    assert RS._tests_of(command, ran, Config.load(repo), repo) == runner
 
 
-def test_a_hook_is_known_by_its_whole_name(repo):
-    """`test` ran go; the hook `pytest` beside it was left out of this run."""
-    (repo / ".pre-commit-config.yaml").write_text(
-        "repos:\n  - repo: local\n    hooks:\n"
-        "      - id: test\n        entry: go test ./...\n"
-        '      - id: pytest\n        name: "pytest"\n        entry: pytest tests/\n'
-        "      - entry: >-\n          env A=1\n          uv run pytest\n          tests/unit\n"
-        "        id: unit\n        name: unit tests  # quick\n"
-        "      - id: go\n        entry: go test -run=pytest ./...\n"
-        "      - id: other\n        entry: make test\n        files: ^pytest/\n"
-    )
-    assert not PC._runs_pytest(repo, ["go"]) and not PC._runs_pytest(repo, ["other"])
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "entry: >-\n          env A=1\n\n          uv run pytest -qq\n",
-        "entry: >- # the tests\n          pytest -q\n",
-        "entry: 'pytest -q'\n",
-        "entry: uv\n        args: [run, pytest, -q]\n",
-        "args:\n          - pytest\n        entry: uv run\n",
-        "entry: .venv/bin/pytest tests\n",
-    ],
-)
-def test_a_hook_runs_pytest_however_its_lines_are_folded(repo, command):
-    (repo / ".pre-commit-config.yaml").write_text(
-        f"repos:\n  - repo: local\n    hooks:\n      - id: test\n        {command}"
-    )
-    assert PC._runs_pytest(repo, ["test"])
-
-
-def test_hooks_are_told_apart_by_what_they_run(repo):
-    (repo / ".pre-commit-config.yaml").write_text(
-        "repos:\n  - repo: local\n    hooks:\n"
-        '      - id: pytest\n        name: "pytest"\n        entry: pytest tests/\n'
-        "      - entry: pytest tests/unit\n        id: unit\n        name: unit tests  # quick\n"
-        "      - id: test  # not pytest\n        entry: go test ./...  # see pytest\n"
-        "        description: like pytest\n"
-    )
-    assert not PC._runs_pytest(repo, ["test"])
-    assert PC._runs_pytest(repo, ["pytest"]) and PC._runs_pytest(repo, ["unit tests"])
-    assert not PC._runs_pytest(repo, ["unit"]), "the report says the name, not the id"
+def test_what_a_hook_shows_of_pytest_is_counted_and_judged():
+    """ddflow's own whole-suite call prints what each hook printed."""
+    scope = SimpleNamespace(conditions={"stages": {"hooks": {"wall_s": 1.0}}})
+    shown = HOOKS + "- hook id: tests\n\n"
+    got = RS._judged(scope, "hooks", CommandRun("ran", code=0, out=shown + GOOD), "other")
+    assert got.ran and scope.conditions["stages"]["hooks"]["tests"]["collected"] == 6
+    got = RS._judged(scope, "hooks", CommandRun("ran", code=0, out=shown + LOST), "other")
+    assert not got.ran and "internal error" in got.reason
 
 
 def test_tests_behind_a_hook_that_hides_them_are_said_not_to_be_counted():
@@ -376,3 +333,35 @@ def test_a_ci_run_does_not_pass_on_a_stage_that_lost_its_tests(project, stubs, s
     res = CI.run(project, Config.load(project), base="main", for_item=True)
     assert res.status == "unavailable" and "selected" in res.reason
     assert res.scope["ran"]["selected"] == "unavailable"
+
+
+def _landed(repo, evidence: dict):
+    installed_project(repo)
+    run_cli(repo, "phase", "add", "P1", "--title", "P1", "--globs", "**")
+    run_cli(repo, "task", "add", "T1", "--title", "one", "--phase", "P1", "--globs", "a.py")
+    code, out, err = run_cli(repo, "--json", "claim", "T1")
+    assert code == 0, out + err
+    tree = Path(json.loads(out)["worktree"])
+    (tree / "a.py").write_text("A = 1\n")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "work")
+    EventLog(repo, "me").append(
+        "gate.passed", "T1", {"gate": "unit_tests", "by": "me", "evidence": evidence}
+    )
+    return run_cli(repo, "merge", "T1")
+
+
+def test_a_merge_names_the_tests_nobody_counted_on_a_line_of_its_own(repo):
+    code, out, err = _landed(repo, {"exit": 0, "tests": {"not_counted": True}})
+    assert code == 0, out + err
+    (line,) = [one for one in (out + err).splitlines() if "TESTS NOT COUNTED" in one]
+    assert "unit_tests" in line and "exit code" in line
+    code, out, err = run_cli(repo, "report", "T1")
+    assert code == 0 and "TESTS NOT COUNTED" in out, out + err
+
+
+def test_a_merge_whose_tests_were_counted_says_nothing_of_it(repo):
+    code, out, err = _landed(repo, {"exit": 0, "tests": {"counted": 6, "collected": 6}})
+    assert code == 0 and "NOT COUNTED" not in out + err, out + err
+    code, out, err = run_cli(repo, "report", "T1")
+    assert code == 0 and "6 of 6 tests counted" in out, out + err

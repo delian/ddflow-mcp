@@ -65,6 +65,8 @@ def _gate_line(g: dict[str, Any], most: int = 12) -> str:
     t = g.get("triage")
     if t:
         line += f", {G.triage_line(t)}"
+    if g.get("tests"):
+        line += f", {g['tests']}"
     if g.get("covered_by"):
         line += f" ({g['covered_by']})"
     if g["reason"]:

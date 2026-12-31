@@ -195,8 +195,6 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
     one, so the selected+always stages are included -- B28537b615d)."""
     on_tick, tick_s = tick or (None, 0)
 
-    own = bool(PC._steps(cmd))  # else run without `--verbose`
-
     # The operator's own [ci].command, run as they wrote it; on timeout its whole
     # process group dies, not just the shell (Bed0f5b6d99).
     def one(step: PC._Step, left: int) -> CommandRun:
@@ -218,7 +216,7 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
                 suite_scope=unit,
             )
         CD.note(scope, tree, step.name, got)
-        return _judged(scope, step.name, got, _tests_of(step.command, got, cfg, tree, shown=own))
+        return _judged(scope, step.name, got, _tests_of(step.command, got, cfg, tree))
 
     p, check_seconds = PC._run_steps(cmd, budget, one, tree)
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
@@ -372,17 +370,15 @@ def _no_verdict(stage: str, p) -> str:
     return f"{stage} ended without a verdict (exit {p.code}): which guards would fail is unknown"
 
 
-def _tests_of(command: str, p: CommandRun, cfg: Config, tree: Path, *, shown: bool = False) -> str:
-    """What ran tests in a stage, for `tally.judge`: "pytest", "other" or "". pre-commit hides what
-    a hook that passed printed, unless the output is ``shown`` (`PC._run_steps`: `--verbose`)."""
+def _tests_of(command: str, p: CommandRun, cfg: Config, tree: Path) -> str:
+    """What ran tests in a stage, for `tally.judge`: "pytest", "other" or "". Which runner a
+    pre-commit hook starts is not guessed from its file: what its output shows is counted, and
+    where it shows nothing (pre-commit hides what a hook that passed printed) the record says so."""
     if (runner := TRN.resolve(command, cfg, tree)) is not None:
         return "pytest" if runner is TRN.PYTEST else "other"
     checks = [ln for ln in p.output.splitlines() if PC._CHECK.match(ln)]
     ran = [ln.partition("...")[0] for ln in checks if not ln.rstrip().endswith("Skipped")]
-    tests = [name for name in ran if test_check(Check(name, ok=True))]
-    if not tests:
-        return ""
-    return "pytest" if shown and PC._runs_pytest(tree, tests) else "other"
+    return "other" if any(test_check(Check(name, ok=True)) for name in ran) else ""
 
 
 def _judged(scope, stage: str, p: CommandRun, runner: str = "") -> CommandRun:
