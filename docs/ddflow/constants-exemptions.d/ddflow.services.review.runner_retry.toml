@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/review/runner_retry.py:_EMPTY_RETRIES" = "how often one chunk that came back empty is asked again: twice shows whether the reviewer can answer it at all, and each try is one more request to a shared gateway"

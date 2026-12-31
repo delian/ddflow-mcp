@@ -18,10 +18,12 @@ from __future__ import annotations
 import contextlib
 import json
 import shlex
+from collections.abc import Sequence
 from pathlib import Path
 
 from ..adapters import git as G
 from ..adapters.clock import DEFAULT as CLOCK
+from ..core.globs import match
 from ..infra import worktree as W
 from ..infra.fsio import LockTimeout, file_lock
 from .eventcommit_scan import BLOBS, EVENTS, NAMED, names, refused
@@ -88,19 +90,20 @@ def dirty_other(repo: Path) -> list[str] | None:
 _OTHER_NAMED = 3
 
 
-def dirty_files_note(repo: Path) -> str:
-    """The end-of-run note a finished agent sees when the primary working tree still holds
-    files no door commits (its config edits, whatever agent left them): names each file and
-    the exact command to commit it, or "" when there are none. A git refusal is a note, never
-    "".
+def dirty_files_note(repo: Path, own: Sequence[str]) -> str:
+    """The end-of-run note a finished agent sees when the primary working tree still holds files
+    that no door commits and that lie in ``own``, the globs of its items: each one named, with the
+    exact command to commit it, or "" when there are none. Of any other dirty file it says nothing:
+    an agent that was told of 37 of them would have committed other people's work (B5ae145774c).
 
-    It WARNS, it never commits: who left a shared primary file dirty is not known here (a
-    `.ddflow/config.toml` edit has no owner), so the note names the working tree's dirt and
-    the command to commit IT, scoped to exactly those paths -- never `git add -A`, which
-    would also stage a path outside the list (another agent's shard, a tag not shown)."""
+    It WARNS, it never commits, and the command is scoped to exactly those paths, never
+    `git add -A`."""
+    if not own:
+        return ""
     listed = dirty_other(repo)
     if listed is None:
         return "could not tell whether the working tree holds uncommitted files: git status failed"
+    listed = [p for p in listed if any(match(p, glob) for glob in own)]
     if not listed:
         return ""
     named = ", ".join(listed[:_OTHER_NAMED]) + (", ..." if len(listed) > _OTHER_NAMED else "")
@@ -108,8 +111,8 @@ def dirty_files_note(repo: Path) -> str:
     # char (`.ddflow/events*`) is not expanded to match another path (a shard) the note lists.
     add = " ".join(shlex.quote(f":(literal){p}") for p in listed)
     return (
-        f"working tree holds {len(listed)} uncommitted file(s) the event-log commit does not "
-        f"take ({named}); commit them with `git add -- {add} && git commit -m 'WIP' -- {add}`"
+        f"working tree holds {len(listed)} uncommitted file(s) of your items ({named}); commit "
+        f"them with `git add -- {add} && git commit -m 'WIP' -- {add}`"
     )
 
 
@@ -630,15 +633,16 @@ def commit_at(
     return {**({"events_committed": sha} if sha else {}), **({"events_note": note} if note else {})}
 
 
-def end_of_run(log, cfg, reason: str, door: str = "stop") -> dict[str, str]:
+def end_of_run(
+    log, cfg, reason: str, door: str = "stop", own: Sequence[str] = ()
+) -> dict[str, str]:
     """The agent's end-of-run step (DX-agent-end-commit): the stop door commit of the event
-    shards, then — at that door alone — the note naming any OTHER file of the agent's still
-    uncommitted in the primary working tree, with the exact command. A finished or parked
-    agent used to leave its shard and its config edits dirty and untraced; the shards are
-    committed and the rest is named. Never raises and never fails the caller."""
+    shards, then, at that door alone, the note naming any other file still uncommitted in the
+    primary working tree that lies in ``own``, the globs of the agent's items. Never raises and
+    never fails the caller."""
     out = dict(commit_at(log, cfg, door, reason))
     if door == "stop":
-        note = dirty_files_note(log.root)
+        note = dirty_files_note(log.root, own)
         if note:
             out["dirty_files"] = note
     return out

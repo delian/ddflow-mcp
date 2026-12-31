@@ -35,6 +35,7 @@ class Refused:
     reason: str
     kept_here: bool  #: from the file of this machine, so never written into the log
     guarded: bool = False  #: by a guard, whose reason is a word or two
+    draft: bool = False  #: a bug the lane only checked for duplicates: nothing was refused
     times: int = 1
     settled: str = ""  #: by what, "" when nothing of the lane's run names it
 
@@ -64,8 +65,12 @@ def of_ddflow(rows: Iterable[RF.Refusal], inside: Inside) -> list[Refused]:
     out = []
     for r in rows:
         if inside(r.at, r.agent):
-            said = f"{r.outcome.capitalize()} `{r.command}`" + (f": {r.reason}" if r.reason else "")
-            out.append(Refused(ident(r.command, r.reason), said, r.command, r.reason, True))
+            draft = r.outcome == RF.DRAFTED
+            how = "Drafted and not filed:" if draft else r.outcome.capitalize()
+            said = f"{how} `{r.command}`" + (f": {r.reason}" if r.reason else "")
+            one = Refused(ident(r.command, r.reason), said, r.command, r.reason, True)
+            one.draft = draft
+            out.append(one)
     return out
 
 

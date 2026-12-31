@@ -28,6 +28,7 @@ from ...views.markdown import may_hold_work, split_harness
 from .. import resume_lanes as RL
 from .._base import _load, events_or_read
 from ..lifecycle.planning import plan_for
+from .digest import waiting_line
 from .waitcycles import health_lines, wait_findings, wait_report, wait_rows
 
 
@@ -120,6 +121,27 @@ def _blocked_rows(repo, st, cfg) -> dict[str, list[str]]:
     at = time.time()
     found = LBL.lines(LBL.shown(repo, st, cfg, at), at)
     return {"blocked_lanes": found} if found else {}
+
+
+def _waiting(repo: Path, cfg, st, main) -> dict[str, Any]:
+    """What waits for the operator, each key only when something does: the queue's one line (OD-cli),
+    and every request with its answer form (RA-cli)."""
+    data: dict[str, Any] = {}
+    if waits := waiting_line(repo, cfg, st, main):  # OD-cli: only when something waits
+        data["operator_queue"] = waits
+    if approvals := V.waiting_for_a_person(st):  # RA-cli: only when a request waits
+        data["approvals_pending"] = [
+            {
+                "id": r["id"],
+                "verb": r["verb"],
+                "agent": r["requested_by"],
+                "digest": r["digest"],
+                "expires_at": r.get("expires_at", ""),
+                "answer": V.answer_form(r),
+            }
+            for r in approvals
+        ]
+    return data
 
 
 @reads_once  # the log is read from disk once per call (B7d27cdbbcf)
@@ -265,18 +287,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
             "items": len({r["item"] for r in flagged}),
             "list": "ddflow gate list --refuted",
         }
-    if approvals := V.waiting_for_a_person(st):  # RA-cli: only when a request waits
-        data["approvals_pending"] = [
-            {
-                "id": r["id"],
-                "verb": r["verb"],
-                "agent": r["requested_by"],
-                "digest": r["digest"],
-                "expires_at": r.get("expires_at", ""),
-                "answer": V.answer_form(r),
-            }
-            for r in approvals
-        ]
+    data |= _waiting(repo, cfg, st, main)
     if st.highest_version:
         # Which ddflow versions have worked on this log, and the highest (the version stamp).
         data["ddflow_version"] = {
@@ -326,6 +337,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         "open_bugs": len(open_bugs),
         "refuted": len(flagged),
         "approvals": len(data.get("approvals_pending", ())),
+        "waits": data.get("operator_queue", {}).get("text", ""),
         "approvals_pending": data.get("approvals_pending", []),
         "release": release,
         "by_tag_lines": _by_tag_lines(data["by_tag"]) if by_tag else [],

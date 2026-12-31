@@ -1280,11 +1280,12 @@
 # ---
 # name: test_help[ddflow digest]
   '''
-  usage: ddflow digest [-h] [--ask ASK]
+  usage: ddflow digest [-h] [--ask ASK] [--all]
   
   options:
     -h, --help  show this help message and exit
-    --ask ASK   one entry id (kind:key): render that entry alone
+    --ask ASK   one entry id (kind:key): print the exact question to put to the operator
+    --all       also list what a lead can do without the operator
   
   '''
 # ---
@@ -5364,7 +5365,8 @@
       probe               would an item's branch merge clean with main or a peer? (exit 1 =
                           conflict, 2 = could not tell)
       procs               processes ddflow started, their orphans; stop the orphans on request
-      digest              the operator queue: what waits on a person, as askable entries
+      digest              what waits for the operator, oldest and most urgent first, with how to
+                          answer each
       resources           host capacity now: cpu, memory, pressure, disk, inodes, pids (null =
                           unknown)
       scan                personal-data and payment-card scan: staged change, a range, or files
