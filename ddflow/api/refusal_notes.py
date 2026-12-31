@@ -34,7 +34,7 @@ SHOWS = frozenset({"show", "list", "status", "search", "log", "why", "similar", 
 #: Options with which any command only looks.
 LOOKS = frozenset({"--check", "--dry-run", "check=true", "dry_run=true"})
 #: How a line begins that ddflow prints beside the reason of a refusal, never as one.
-_ASIDE = re.compile(r"\s*(?:(?:NOTE|RECALL|note|warning|ddflow: warning):|ddflow: waiting for )")
+_ASIDE = re.compile(r"\s*(?:(?:NOTE|RECALL|ddflow: warning):|ddflow: waiting for the events lock)")
 _FILED = re.compile(r"\bapproval Q\w+ requested for\b")
 
 __all__ = [

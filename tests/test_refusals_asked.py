@@ -398,7 +398,7 @@ def _said(repo: Path, stderr: str, stdout: str = "", code: int = 3, *flags: str)
     return row.reason
 
 
-@pytest.mark.parametrize("aside", [CACHE, WAITING, "warning: x is old", "note: see y", "NOTE: z"])
+@pytest.mark.parametrize("aside", [CACHE, WAITING, "NOTE: z", "RECALL: 1 lesson"])
 def test_the_reason_is_kept_though_something_else_is_said_before_it(repo, aside):
     assert _said(repo, f"{aside}\n{aside}\n{REFUSED}\n") == REFUSED
 
@@ -408,7 +408,8 @@ def test_a_reason_on_stdout_is_found_beside_a_warning_on_stderr(repo):
 
 
 def test_the_reason_in_a_json_body_is_found_behind_a_warning(repo):
-    assert _said(repo, f"{CACHE}\n{REFUSED}\n", "", 3, "--json") == REFUSED
+    body = json.dumps({"refusal": {"reason": f"{CACHE}\n{REFUSED}", "outcome": "refused"}})
+    assert _said(repo, f"{CACHE}\n", body, 3, "--json") == REFUSED
 
 
 @pytest.mark.parametrize(
@@ -417,10 +418,12 @@ def test_the_reason_in_a_json_body_is_found_behind_a_warning(repo):
         "ddflow: the call is refused: this checkout is not yours",
         "ddflow: refused: a warning: is no reason to stop",
         "ddflow: 1 staged path(s) are not covered by a lease you hold.",
+        "warning: cannot push: protected branch",  # another tool's only explanation
+        "note: the branch is locked",
     ],
 )
 def test_a_refusal_that_begins_like_ddflows_own_words_is_the_reason(repo, said):
-    assert _said(repo, f"{said}\n") == said
+    assert _said(repo, f"{said}\n", "checking the branch\n") == said, "not what stdout says"
 
 
 def test_when_nothing_but_a_warning_was_said_it_is_kept(repo):
