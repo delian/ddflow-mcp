@@ -162,6 +162,7 @@ class _Src:
     def __init__(self, source: str, text: str) -> None:
         self.source, self.text = source, text
         self.at = 0  # 0-based line the current section starts on; keys are searched from here
+        self.check_sources = True  # False: a file of a trusted layer (`resolve`)
 
     def err(self, msg: str, key: str = "", start: int = 0) -> DocTypeError:
         line = _line(self.text, key, start or self.at) if key else 0
@@ -287,6 +288,8 @@ SOURCE_PROBLEM: list[Callable[[str], str]] = []
 
 
 def _check_source(src: _Src, where: str, source: str, start: int) -> None:
+    if not src.check_sources:
+        return
     for problem in SOURCE_PROBLEM:
         if msg := problem(source):
             raise src.err(f"{where}: {msg}", "source", max(start - 1, 0))
@@ -429,9 +432,11 @@ def parse(text: str, *, source: str = "<doctype>") -> DocType:
 Layer = tuple[str, Sequence[tuple[str, str]]]
 
 
-def resolve(layers: Sequence[Layer]) -> dict[str, DocType]:
+def resolve(layers: Sequence[Layer], *, trusted: str = "") -> dict[str, DocType]:
     """Every type the layers define, by name. A later layer's type replaces an earlier one of
-    the same name, or extends it; ``extends = "other"`` takes any type visible at that layer."""
+    the same name, or extends it; ``extends = "other"`` takes any type visible at that layer.
+    The section sources of a type whose own file is in the ``trusted`` layer are not checked:
+    checking one loads the export kinds, which a reader of the guidance alone never uses."""
     defs: dict[str, list[tuple[dict[str, Any], _Src, int]]] = {}
     for i, (label, files) in enumerate(layers):
         for fname, text in files:
@@ -472,6 +477,7 @@ def resolve(layers: Sequence[Layer]) -> dict[str, DocType]:
     for name in sorted(defs):
         raw, src = merged(name, len(layers), ())
         raw = {**raw, "name": name}
+        src.check_sources = not (trusted and src.source.startswith(f"{trusted}/"))
         out[name] = build(raw, src)
     return out
 
@@ -485,7 +491,7 @@ def read_layer(label: str, directory: Path) -> Layer:
 SHIPPED_DIR = Path(__file__).resolve().parents[2] / "templates" / "doctypes"
 
 
-def registry(layers: Sequence[Layer] | None = None) -> Registry[DocType]:
+def registry(layers: Sequence[Layer] | None = None, *, trusted: str = "") -> Registry[DocType]:
     """A registry of the resolved types; by default only the shipped ones."""
     use = list(layers) if layers is not None else [read_layer("shipped", SHIPPED_DIR)]
-    return Registry("document type", key=lambda d: d.name, loader=lambda: resolve(use).values())
+    return Registry("document type", key=lambda d: d.name, loader=lambda: resolve(use, trusted=trusted).values())

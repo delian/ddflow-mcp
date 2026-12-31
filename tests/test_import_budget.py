@@ -24,6 +24,7 @@ import pytest
 from _templates import installed_project
 
 from ddflow.core import light_start
+from ddflow.services.doctypes import guidance
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = Path(__file__).with_name("import_budget_baseline.toml")
@@ -151,6 +152,7 @@ def test_a_light_start_answers_what_the_full_one_answers(proj, name, flags):
 EVERY = """
 import argparse, contextlib, io, json, sys
 from ddflow.core import light_start
+from ddflow.services.doctypes import guidance
 light = sys.argv[1] == "light"
 if light:
     light_start.begin()
@@ -274,3 +276,30 @@ def test_every_named_handler_exists_and_is_bound_late(monkeypatch):
     assert commands.cmd_wait(None, None) == 41
     with pytest.raises(AttributeError):
         commands.cmd_no_such_handler  # noqa: B018
+
+
+def test_gate_status_loads_no_export_kind_or_document_source(proj):
+    """It reads the document types for their guidance only (PF-gate-status-exporters)."""
+    got = _start_of(proj, FULL["gate status"])
+    unused = ("ddflow.services.export.kind_", "ddflow.services.doctypes.source_")
+    assert not [m for m in got["modules"] if m.startswith(unused)]
+
+
+def test_gate_status_registers_every_safety_check_next_does(proj):
+    status = _start_of(proj, FULL["gate status"])["registered"]
+    for registry, names in _start_of(proj, FULL["next"])["registered"].items():
+        assert set(names) <= set(status[registry]), registry
+
+
+def test_guidance_still_reports_a_project_type_with_an_unknown_source(proj):
+    types = proj / ".ddflow" / "doctypes"
+    types.mkdir(exist_ok=True)
+    bad = types / "own.toml"
+    bad.write_text(
+        '[doctype]\nname = "own"\npath = "OWN.md"\n\n[[doctype.section]]\nid = "a"\n'
+        'heading = "A"\nsource = "kind:no-such-kind"\n'
+    )
+    try:
+        assert "dt-unreadable" in [r.id for r in guidance.records(proj)]
+    finally:
+        bad.unlink()
