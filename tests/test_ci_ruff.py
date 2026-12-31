@@ -138,7 +138,9 @@ def test_the_ci_gate_writes_nothing_in_the_tree_it_judges(repo, monkeypatch, tmp
     assert (wt / "src/a.py").read_text() == "value=1\n", "the gate changed the tree it judges"
     assert _git(wt, "status", "--porcelain") == ""
     kept = json.dumps(_gate(repo))
-    assert "ci changed no file" in kept and "ruff format -- src/a.py" in kept, kept
+    # the same path is in the main checkout too: the command goes to the item's tree by itself
+    fix = "ruff check --fix --exit-zero -- src/a.py && ruff format -- src/a.py"
+    assert "ci changed no file" in kept and f"cd {wt} && {fix}" in kept, kept
 
 
 def test_a_run_that_corrects_a_file_names_it_wherever_it_reports(repo, monkeypatch, tmp_path):

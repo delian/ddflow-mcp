@@ -142,8 +142,8 @@ def on_drift(repo: Path, cfg, it, res, *, write: bool) -> dict:
     if not (write and cfg.ci.ruff_autofix):
         run, names = shlex.join(ruff_bin(root) or ["ruff"]), shlex.join(files)
         line = (
-            f"ci changed no file. Correct yours in {root} and commit them: "
-            f"{run} check --fix -- {names}; {run} format -- {names}"
+            f"ci changed no file. Correct the item's and commit them: cd {shlex.quote(str(root))} && "
+            f"{run} check --fix --exit-zero -- {names} && {run} format -- {names}"
         )
     elif why := (got := auto_fix(root, files)).get("unavailable"):
         data["corrections_unavailable"] = why
