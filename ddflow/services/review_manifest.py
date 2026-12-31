@@ -58,25 +58,38 @@ def _names(paths: list[str], cap: int) -> str:
     return ", ".join(paths[:cap]) + more
 
 
+def _rows(rows: list[tuple[unidiff.FileDiff, str]], cap: int) -> list[str]:
+    """One line for each of the first ``cap`` files, then how many more."""
+    out = []
+    for fd, sec in rows[:cap]:
+        add, rem = _counts(sec)
+        out.append(f"- {fd.path} (+{add} -{rem}): {_summary(fd, sec)}")
+    if len(rows) > cap:
+        out.append(f"- ... and {len(rows) - cap} more file(s)")
+    return out
+
+
 def build(
     diff: str,
     excluded: list[str] | None = None,
     max_files: int = 40,
+    *,
+    followup: bool = False,
 ) -> str:
-    """The manifest text for ``diff`` (the whole change, as sent to the reviewers);
-    "" when it has no files. ``max_files`` caps the rows (0 = no manifest); the rest are
+    """The manifest text for ``diff`` (the whole change, as sent to the reviewers; of a
+    ``followup`` only what is new); "" when it has no files. ``max_files`` caps the rows (0 = no manifest); the rest are
     counted, never silently dropped."""
     if max_files <= 0:
         return ""
     rows = [(unidiff.parse_section(s), s) for s in unidiff.sections(diff)]
     if not rows:
         return ""
-    out = [f"Change: {len(rows)} file(s) in all, sent to you in separate parts."]
-    for fd, sec in rows[:max_files]:
-        add, rem = _counts(sec)
-        out.append(f"- {fd.path} (+{add} -{rem}): {_summary(fd, sec)}")
-    if len(rows) > max_files:
-        out.append(f"- ... and {len(rows) - max_files} more file(s)")
+    what = (
+        f"This follow-up: {len(rows)} file(s)"
+        if followup
+        else f"Change: {len(rows)} file(s) in all"
+    )
+    out = [f"{what}, sent to you in separate parts.", *_rows(rows, max_files)]
     new = [fd.path for fd, _s in rows if fd.old is None]
     out.append("New files: " + (_names(new, max_files) if new else "none"))
     if excluded:
@@ -84,7 +97,18 @@ def build(
     return "\n".join(out)
 
 
-def for_review(diff: str, skipped, cfg) -> str:
+def for_review(diff: str, skipped, cfg, *, followup: bool = False) -> str:
     """The manifest `ddflow review` sends: the diff, what [review].exclude_globs left
     out (``skipped``, a ``review_exclude.Excluded``) and [review].manifest_max_files."""
-    return build(diff, [p for p, _n in skipped.files], cfg.review.manifest_max_files)
+    left_out = [p for p, _n in skipped.files]
+    return build(diff, left_out, cfg.review.manifest_max_files, followup=followup)
+
+
+def reviewed_before(whole: str, diff: str, max_files: int) -> list[str]:
+    """The files of the ``whole`` change that a follow-up's ``diff`` does not hold as they are
+    there: how many, and up to ``max_files`` of them described as in the manifest."""
+    sent = set(unidiff.sections(diff))
+    rows = [(unidiff.parse_section(s), s) for s in unidiff.sections(whole) if s not in sent]
+    if not rows:
+        return []
+    return [f"Files reviewed before, {len(rows)} file(s) of the change:", *_rows(rows, max_files)]

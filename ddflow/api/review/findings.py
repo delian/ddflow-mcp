@@ -503,8 +503,14 @@ def _hold(outcome: str, reason: str, untriaged: int, say) -> tuple[str, str]:
     return "failed", why
 
 
-def _say_triage_scope(say: Callable[[str], None], results: list, best) -> None:
-    """With several reviewers each one's findings were numbered from #1, but only the
-    recorded reviewer's can be triaged: say whose (critic: another's #1 is not it)."""
-    if len(results) > 1 and best.findings:
-        say(f"triage addresses {best.reviewer}'s findings: #1..#{len(best.findings)}")
+def _say_triage_scope(say: Callable[[str], None], results: list, best, evidence: dict) -> None:
+    """With several reviewers each one's findings were numbered from #1, but triage counts in
+    the record: say where the named reviewer's stand there (a delta's come after the earlier
+    ones, B-review-summary-names-one-partial)."""
+    mine = {f.digest for f in best.findings if f.digest}
+    at = [n for n, d in enumerate(_digests(evidence["chunk_findings"]), 1) if d in mine]
+    if len(results) == 1 or not at:
+        return
+    row = at == list(range(at[0], at[-1] + 1))
+    said = f"#{at[0]}..#{at[-1]}" if row else ", ".join(f"#{n}" for n in at)
+    say(f"triage addresses {best.reviewer}'s findings: {said}")
