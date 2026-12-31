@@ -130,6 +130,27 @@ def _normalise(text: str, repo: Path) -> str:
     return re.sub(rf"(?<![\d.]){re.escape(ddflow.__version__)}(?!\.?\d)", "<VERSION>", text)
 
 
+_BYTES = re.compile(r'"bytes": \d+')
+
+
+def _sizes_are_true(out: str) -> None:
+    """An export's byte count is the one of its text. The recording cannot hold the number: the text
+    names ddflow's version, so a bump to a longer or shorter one changes it
+    (B-changelog-recording-follows-version-length)."""
+    if _BYTES.search(out):
+        for said in json.loads(out)["results"]:
+            assert said["truncated"] or said["bytes"] == len(said["text"].encode()), said
+
+
+def _as_recorded(got: list[list], want: list[list]) -> list[list]:
+    """``got``, a row that differs from the recorded one of its command by a byte count alone taken
+    from there."""
+    bare = lambda row: [row[0], row[1], *(_BYTES.sub("<bytes>", text) for text in row[2:])]  # noqa: E731
+    return [
+        w if bare(stable(g)) == bare(stable(w)) else g for g, w in zip(got, want, strict=False)
+    ] + got[len(want) :]
+
+
 #: The identity the pin was recorded under, standing in for whoever runs the test and
 #: wherever (B-pin-identity-leak): the OS user that `reviewers approve` stamps and the
 #: short host name that prefixes an event shard are the machine's, not ddflow's output.
@@ -190,6 +211,7 @@ def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[list]:
                 code = cli.main(["--repo", str(repo), "--agent", "tx", *argv])
             except SystemExit as exc:
                 code = exc.code if isinstance(exc.code, int) else 1
+        _sizes_are_true(out.getvalue())
         got.append(
             [list(argv), code, _normalise(out.getvalue(), repo), _normalise(err.getvalue(), repo)]
         )
@@ -200,6 +222,7 @@ def test_the_setup_and_operations_cli_transcript_is_unchanged(tmp_path, monkeypa
     update = bool(os.environ.get("DDFLOW_UPDATE_GOLDEN"))  # before `record` clears DDFLOW_*
     got = record(tmp_path, monkeypatch)
     want = json.loads(EXPECTED.read_text("utf-8"))
+    got = _as_recorded(got, want)
     if update:
         merged = rerecord(got, want)
         if merged != want:
@@ -212,3 +235,19 @@ def test_the_setup_and_operations_cli_transcript_is_unchanged(tmp_path, monkeypa
         if stable(g) != stable(w)
     ]
     assert not bad, "\n\n".join(bad[:5]) + f"\n({len(bad)} of {len(want)} differ)"
+
+
+def test_a_longer_version_does_not_change_the_recording():
+    row = [["export"], 0, '{"text": "v=<VERSION>", "bytes": 416}', ""]
+    longer = [["export"], 0, '{"text": "v=<VERSION>", "bytes": 415}', ""]
+    other = [["export"], 0, '{"text": "else", "bytes": 415}', ""]
+    assert _as_recorded([longer], [row]) == [row]
+    assert _as_recorded([other], [row]) == [other], "any other change is one"
+    assert _as_recorded([row, other], [row]) == [row, other], "a new command stays"
+
+
+def test_a_wrong_byte_count_is_found():
+    out = '{"results": [{"text": "four", "bytes": %d, "truncated": false}]}'
+    _sizes_are_true(out % 4)
+    with pytest.raises(AssertionError):
+        _sizes_are_true(out % 5)

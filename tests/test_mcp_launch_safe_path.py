@@ -25,6 +25,7 @@ import pytest
 from conftest import run_cli
 from helpers import upgrade_plan
 
+from ddflow.adapters import git as GIT
 from ddflow.api.reporting import mcpfresh as MF
 from ddflow.mcpshim import shim as SH
 from ddflow.services import adopt as A
@@ -380,20 +381,35 @@ def test_an_entry_somebody_wrote_or_extended_is_named_and_never_replaced(repo, e
     assert path.read_bytes() == before
 
 
+def _shipped(root: Path = ROOT) -> set[str]:
+    """The tracked files. What else lies in a checkout is its owner's: `ddflow doctor` names an unsafe
+    entry there (test_an_entry_somebody_wrote_or_extended_is_named_and_never_replaced)."""
+    return {str(path) for path in GIT.files(root, "tracked") or []}
+
+
 def test_this_repositorys_own_agent_files_are_safe():
     checked = 0
+    shipped = _shipped()
     for rel, entry in LA.mcp_entries(ROOT):
-        if entry is not None:
+        if entry is not None and rel in shipped:
             checked += 1
             assert not LA.runs_cwd_code(entry), rel
     assert checked, "opencode.json has an entry"
 
 
+def test_a_file_that_is_not_tracked_is_not_judged(repo):
+    before = _shipped(repo)
+    (repo / "local.md").write_text('args = ["-m", "ddflow"]')
+    assert before and _shipped(repo) == before
+
+
 def test_the_examples_people_copy_are_safe():
     for base in ("ddflow/templates/drivers/deltas", "docs/ddflow/drivers/deltas"):
-        for path in sorted((ROOT / base).glob("*.md")):
-            text = path.read_text(encoding="utf-8")
-            assert '"-m", "ddflow' not in text.replace('"-P", "-m", "ddflow', ""), path
+        pages = sorted(p for p in _shipped() if p.startswith(f"{base}/") and p.endswith(".md"))
+        assert pages, base
+        for page in pages:
+            text = (ROOT / page).read_text(encoding="utf-8")
+            assert '"-m", "ddflow' not in text.replace('"-P", "-m", "ddflow', ""), page
 
 
 KEYS = [k for k, t in A.AGENT_TARGETS.items() if t.config and t.shape != SHAPE_NONE]
