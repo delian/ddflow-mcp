@@ -676,7 +676,7 @@ def _guards(
         for raw in entries:
             yield partial(_listed_refusal, words, raw, lifted, lambda: is_primary_here(cmds, cwd))
         yield partial(config_refusal, words, cfg.root, places, lifted)
-        looks = PG.inert_lookup(words, _head(words), command, cmds)  # `command -v pytest`
+        looks = PG.inert_lookup(words, command, cmds, _head)  # `command -v pytest`
         yield from _data_guards(
             words, cwd, lifted | {"pytest"} if looks else lifted, env, places, adrift
         )

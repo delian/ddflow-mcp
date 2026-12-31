@@ -16,6 +16,7 @@ id. `.` is the project root, the same whole suite. A run that only collects or p
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 #: pytest options whose value is the NEXT word (`-k expr`, `-n 4`, `--timeout 420`), so that
 #: value is not mistaken for a target. An option missing here makes its value look like a
@@ -161,16 +162,24 @@ def whole_suite(args: list[str]) -> bool:
 
 #: What can execute or keep what a lookup printed: an expansion (`$?` is only a status), a command
 #: or process substitution, `eval`, or a redirect anywhere but to /dev/null or another stream.
-_USES_OUTPUT = re.compile(r"\$(?!\?)|`|[<>]\(|\beval\b|>(?!\s*(?:/dev/null|&\d))")
+_USES_OUTPUT = re.compile(
+    r"\$(?!\?)|`|[<>]\(|\beval\b|>(?![>|]?\s*/dev/null(?![\w/.-])|&\s*(?:\d|/dev/null(?![\w/.-])))"
+)
 #: Programs a pipe may feed on such a line: they only show what they read.
 _READERS = frozenset({"cat", "grep", "head", "tail", "wc"})
 
 
-def inert_lookup(words: list[str], head: list[str], line: str, commands: list[list[str]]) -> bool:
-    """Whether ``words`` (one command of ``line``; ``head`` is it without its wrappers) only LOOKS a
-    program up (`command -v pytest`) and nothing on the line can run what it printed. ``commands``
-    are all the line's commands: one fed by a pipe must be a reader."""
-    wrappers = words[: len(words) - len(head)]
+def inert_lookup(
+    words: list[str],
+    line: str,
+    commands: list[list[str]],
+    head_of: Callable[[list[str]], list[str]],
+) -> bool:
+    """Whether ``words`` (one command of ``line``) only LOOKS a program up (`command -v pytest`) and
+    nothing on the line can run what it printed. ``commands`` are all the line's commands: one fed
+    by a pipe must be a reader. ``head_of`` drops a command's wrappers."""
+    words = without_redirects(words)  # `>/dev/null command -v pytest` is the same lookup
+    wrappers = words[: len(words) - len(head_of(words))]
     for i, word in enumerate(wrappers):
         if word == "command":
             for flag in wrappers[i + 1 :]:
