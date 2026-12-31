@@ -127,11 +127,17 @@ def _finding(at: float, ev: Event) -> Finding:
     )
 
 
+def _span(facts: Facts, item: str) -> Span:
+    """The span of ``item``, made only the first time it is met."""
+    span = facts.spans.get(item)
+    if span is None:
+        span = facts.spans[item] = Span(item)
+    return span
+
+
 def _absorb(facts: Facts, at: float, ev: Event, held: dict[str, Lease]) -> None:
     kind, d = ev.kind, ev.data if isinstance(ev.data, dict) else {}
-    span = facts.spans.get(ev.subject)
-    if span is None:
-        span = facts.spans[ev.subject] = Span(ev.subject)
+    span = _span(facts, ev.subject)
     if kind in ("task.added", "phase.added"):
         span.added_at = span.added_at if span.added_at is not None else at
     elif kind in LEASE_KINDS:
