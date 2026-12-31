@@ -90,9 +90,11 @@ def next_lines(plan: Plan, shown: int) -> list[str]:
         head = "next: " + ", ".join(i.id for i in plan.ready[:shown])
         extra = len(plan.ready) - shown
         out = [head + (f" (+{extra} ready)" if extra > 0 else "")]
-    elif plan.capped:
-        out = [f"next, when a slot frees: {', '.join(plan.capped[:shown])} ({plan.cap_note})"]
     else:
-        out = ["next: nothing ready"]
+        out = [] if plan.capped else ["next: nothing ready"]
+    if plan.capped:
+        extra = len(plan.capped) - shown
+        more = f" +{extra} more" if extra > 0 else ""
+        out.append(f"when a slot frees: {', '.join(plan.capped[:shown])}{more} ({plan.cap_note})")
     why = held(plan)
     return out + ([f"held: {_held(why)}"] if why else [])

@@ -142,17 +142,17 @@ def estimate(
     if not path["available"]:
         return Estimate(reason=path["reason"], **base)
     wait = _files_wait(facts, cfg, len(set(chain) & set(contended)))
-    low = path["low_s"] + wait
+    alone = path["low_s"]
     high = max(path["high_s"], pace_s or 0.0) + wait
     doubt = ""
     if pace_s is None:
         doubt = f"one method only: pace unavailable ({speed.reason})"
-    elif max(low, pace_s) > cfg.digest.eta_disagree * max(min(low, pace_s), 1.0):
-        doubt = f"the methods disagree: chain {age(low)}, pace {age(pace_s)}"
+    elif max(alone, pace_s) > cfg.digest.eta_disagree * max(min(alone, pace_s), 1.0):
+        doubt = f"the methods disagree: chain {age(alone)}, pace {age(pace_s)}"
     chained = f"chain of {len(chain)}, {sum(path['samples'].values())} finished items"
     return Estimate(
         available=True,
-        low_s=low,
+        low_s=alone + wait,
         high_s=high,
         confidence="low" if doubt else "normal",
         doubt=doubt,

@@ -201,11 +201,13 @@ def test_a_chain_link_waiting_for_files_adds_the_usual_wait():
         log.add("lease.waiting", tid, "a2", NOW - 3 * H, at=NOW - 3 * H, on=[])
         log.claim("a2", tid, NOW - H, f"{tid}.py")
         log.complete("a2", tid, NOW - H / 2)
-    free, held = guess(log), guess(log, contended=["A", "T01"])
+    agree = {"digest.eta_disagree": 1.5}
+    free, held = guess(log, knobs=agree), guess(log, knobs=agree, contended=["A", "T01"])
     assert held.files_wait_s == pytest.approx(2 * H) and free.files_wait_s == 0
     assert held.low_s == pytest.approx(free.low_s + 2 * H)
     assert held.high_s == pytest.approx(free.high_s + 2 * H)
     assert "2h of it waiting for files" in ETA.line(held)
+    assert held.doubt == free.doubt, "a wait for files is no disagreement between the methods"
 
 
 def test_too_few_waits_on_record_add_nothing():

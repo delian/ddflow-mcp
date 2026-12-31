@@ -89,6 +89,19 @@ def test_next_names_the_first_ready_items_and_counts_the_held():
     ]
 
 
+@pytest.mark.parametrize("ready", [0, 1])
+def test_what_only_the_limit_holds_back_is_named_with_the_limit(ready):
+    _st, _cfg, plan = _seen(queue())
+    offered = [i.id for i in plan.ready]
+    plan.capped, plan.cap_note = offered[ready:], "limit 1"
+    plan.ready = plan.ready[:ready]
+    said = DP.next_lines(plan, 1)
+    assert said[:ready] == [f"next: {i}" for i in offered[:ready]]
+    more = len(plan.capped) - 1
+    tail = f" +{more} more" if more else ""
+    assert said[ready] == f"when a slot frees: {plan.capped[0]}{tail} (limit 1)"
+
+
 # --- the command -----------------------------------------------------------------------------------
 
 
