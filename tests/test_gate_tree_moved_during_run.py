@@ -21,7 +21,10 @@ from test_ci_selected_scope import _write, project, stubs  # noqa: F401 - fixtur
 
 from ddflow.api import cirun as A
 from ddflow.api import review as RA
+from ddflow.config import Config
 from ddflow.infra.log import EventLog
+from ddflow.services import gates as G
+from ddflow.services.gates import branch_held as BH
 from ddflow.services.gates import evidence as GE
 
 #: What stands in for someone editing while the gate's command runs.
@@ -65,12 +68,31 @@ def _merge(repo: Path) -> tuple[int, str]:
 
 
 @pytest.mark.parametrize("gate", ["unit_tests", "ci"])
-def test_an_edit_made_while_the_command_ran_is_not_counted_as_tested(repo, gate):
+@pytest.mark.parametrize("then", ["commit", "put back"])
+def test_an_edit_made_while_the_command_ran_is_not_counted_as_tested(repo, gate, then):
     _setup(repo, gate, EDIT)
-    outcome, ev = _run(repo, gate)
+    _outcome, ev = _run(repo, gate)
+    if then == "commit":
+        _commit_all(repo)
+    else:
+        (repo / "x.py").write_text("x = 1\n")
 
-    assert outcome == "unavailable", (outcome, ev)
-    assert ev["changed_during_run"] == ["x.py"] and ev["tree_sha"] == ev["started_tree_sha"]
+    code, text = _merge(repo)
+
+    assert ev["changed_during_run"] == ["x.py"] and ev["tree_sha"] == ev["started_tree_sha"], ev
+    assert code == 3 and "files changed while it ran (x.py)" in text, text
+
+
+def test_a_command_that_rewrites_a_file_passes_once_it_holds_still(repo):
+    _setup(repo, "unit_tests", EDIT)
+    _run(repo, "unit_tests")
+    _commit_all(repo)
+
+    outcome, ev = _run(repo, "unit_tests")
+    code, text = _merge(repo)
+
+    assert outcome == "passed" and "changed_during_run" not in ev, (outcome, ev)
+    assert code == 0, text
 
 
 def test_a_file_added_outside_the_items_globs_makes_the_pass_stale(repo):
@@ -91,14 +113,17 @@ def test_a_file_added_outside_the_items_globs_makes_the_pass_stale(repo):
         ("y = 0\n", "echo 'y = 1' > new.py"),  # there before the run, and edited under it
     ],
 )
-def test_an_untracked_file_of_the_item_written_during_the_run_is_not_a_pass(repo, before, script):
+def test_an_untracked_file_of_the_item_written_during_the_run_is_named(repo, before, script):
     _setup(repo, "unit_tests", script)
     if before is not None:
         (repo / "new.py").write_text(before)
 
     outcome, ev = _run(repo, "unit_tests")
 
-    assert outcome == "unavailable" and ev["changed_during_run"] == ["new.py"], (outcome, ev)
+    code, text = _merge(repo)
+
+    assert outcome == "passed" and ev["changed_during_run"] == ["new.py"], (outcome, ev)
+    assert code == 3 and "files changed while it ran" in text, text
 
 
 @pytest.mark.parametrize(
@@ -185,3 +210,36 @@ def test_an_edit_made_while_a_review_ran_is_not_counted_as_reviewed(repo, tmp_pa
     code, text = _merge(repo)
 
     assert code == 3 and "critic evidence is stale" in text, text
+
+
+def test_a_tracked_file_deleted_before_the_run_and_put_back_during_it_refuses_the_merge(repo):
+    _setup(repo, "unit_tests", "git show HEAD:README.md > README.md")
+    (repo / "README.md").unlink()
+
+    outcome, ev = _run(repo, "unit_tests")
+
+    code, text = _merge(repo)
+
+    assert outcome == "passed" and ev["changed_during_run"] == ["README.md"], (outcome, ev)
+    assert code == 3 and "files changed while it ran" in text, text
+
+
+def test_a_run_judged_by_other_globs_is_not_the_same_run(repo):
+    """A cached or shared verdict was held to one item's files."""
+    _setup(repo, "unit_tests", "true")
+    gate = G.load_gates(repo, Config.load(repo))["unit_tests"]
+
+    keys = [G.run_command_gate(gate, repo, work=work)[1]["cache_key"] for work in ([], ["*.py"])]
+
+    assert keys[0] != keys[1], keys
+
+
+def test_an_index_with_no_files_tracks_none(tmp_path):
+    """An empty listing is an answer, not a listing that failed."""
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "commit", "-qm", "empty", "--allow-empty")
+    (tmp_path / "scratch").write_text("a\n")
+    started = BH.tree_at_start(tmp_path, _git(tmp_path, "rev-parse", "HEAD").strip())
+    (tmp_path / "scratch").write_text("b\n")
+
+    assert started.tracked == frozenset() and BH._moved(tmp_path, started, []) == []

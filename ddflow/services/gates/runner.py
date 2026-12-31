@@ -341,9 +341,8 @@ def run_command_gate(  # noqa: PLR0913 -- one keyword per facet of a run
         return "unavailable", {"reason": f"working directory {cwd} does not exist"}
 
     conf = cfg if cfg is not None else Config.load(cwd)
-    rc_key = RC.key(
-        gdef.id, f"{gdef.command}\0timeout={gdef.timeout_s}", cwd, conf
-    )  # a shorter limit may fail
+    said = "".join((f"{gdef.command}\0timeout={gdef.timeout_s}", *(f"\0{g}" for g in work)))
+    rc_key = RC.key(gdef.id, said, cwd, conf)  # a shorter limit, or other globs, may judge it so
     if (hit := RC.lookup(cwd, rc_key, conf)) is not None:  # same tree, command, environment
         return hit["outcome"], {
             **RC.hit_evidence(hit, rc_key or ""),
@@ -457,11 +456,12 @@ def _run_command_gate_uncached(  # noqa: PLR0913, PLR0917 -- `run_command_gate`,
         # Only a FAILURE is worth the git calls: a pass or an unavailable stands under drift.
         outcome = _account_for_drift(gdef, cwd, p.code, out, ev)
     outcome = hold_ci_run(cwd, head, outcome, ev)  # Bci-tested-base: before the cache keeps it
-    outcome = hold_tree(cwd, started, outcome, ev, work)  # likewise: the tree it tested
+    hold_tree(cwd, started, ev, work)  # likewise: name the tree it tested
     _keep_cut_failing_ids(gdef, cwd, out, ev)
     if rc_key:
         ev["cache_key"] = rc_key[:16]  # which code, command and environment this result is about
-    RC.store(cwd, rc_key, outcome, ev, conf)  # only passed and failed are kept
+    if "changed_during_run" not in ev:  # a re-run must run: a kept one would repeat the refusal
+        RC.store(cwd, rc_key, outcome, ev, conf)  # only passed and failed are kept
     return outcome, ev
 
 

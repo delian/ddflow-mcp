@@ -72,20 +72,20 @@ class Started(NamedTuple):
     head: str
     #: Every file as it was, when the tree was not clean; a clean one is ``head``'s.
     entries: TreeEntries | None
-    untracked: frozenset[str]
+    #: The index's paths then, one deleted on disk included; None for ``head``'s own files.
+    tracked: frozenset[str] | None
 
 
 def tree_at_start(cwd: Path, head: str) -> Started:
     identity = tree_identity(cwd)
     if identity.endswith("+clean"):
-        return Started(identity, head, None, frozenset())
+        return Started(identity, head, None, None)
     entries = worktree_entries(cwd)
-    seen = G.run(cwd, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", ":/")
+    seen = G.run(cwd, "ls-files", "-z", "--cached", "--full-name", ":/")
     if entries is None or not seen.ok:
-        return Started(identity, head, None, frozenset())
-    if identity.partition("+")[2].startswith("st:"):
-        # one read for the name and the files, so no edit falls between them
-        identity = f"{head[:12]}+{content_id(entries)}"
+        return Started(identity, head, None, None)
+    # one read for the name and the files, so no edit falls between them
+    identity = f"{head[:12]}+{content_id(entries)}"
     return Started(identity, head, entries, frozenset(seen.out.split("\0")) - {""})
 
 
@@ -99,7 +99,7 @@ def _moved(cwd: Path, started: Started, work: Sequence[str]) -> list[str] | None
     now = worktree_entries(cwd) if before is not None else None
     if before is None or now is None:
         return None
-    tracked = before.keys() - started.untracked
+    tracked = before.keys() if started.tracked is None else started.tracked
     return sorted(
         p
         for p in before.keys() | now.keys()
@@ -107,39 +107,29 @@ def _moved(cwd: Path, started: Started, work: Sequence[str]) -> list[str] | None
     )
 
 
-def hold_tree(
-    cwd: Path, started: Started, outcome: str, ev: dict[str, Any], work: Sequence[str] = ()
-) -> str:
-    """Make ``ev["tree_sha"]`` name the tree that was TESTED, not the one the run left behind,
-    and return the outcome that tree supports.
+def hold_tree(cwd: Path, started: Started, ev: dict[str, Any], work: Sequence[str] = ()) -> None:
+    """Make ``ev["tree_sha"]`` name the tree that was TESTED, not the one the run left behind.
 
     A run that reports a `ci run` tested an export of the commit: that commit is its tree,
     whatever the working tree holds. Any other command read the working tree: its evidence
     names the tree it started on, so what appeared meanwhile is not counted as tested. When a
-    file git tracked, or one inside ``work``, changed during the run, the command saw part of
-    each version and the run is ``unavailable``. Other files a run adds, ignored ones and
-    `.ddflow/` do not do that. A file changed and put back before the run ends is not seen."""
+    file git tracked, or one inside ``work``, changed during the run, ``changed_during_run``
+    names it: the command may have seen part of each version, so `merge` refuses the pass
+    (`stale_head`). The outcome stands, because a command may write the tree it tests. Other
+    files a run adds, ignored ones and `.ddflow/` are not listed. A file changed and put
+    back before the run ends is not seen."""
     after = ev.get("tree_sha", "")
     exported = bool(ev.get("ci_run")) and bool(started.head)
     tested = f"{started.head[:12]}+clean" if exported else started.identity
     if not tested or after == tested:
-        return outcome
+        return
     ev["tree_sha"] = tested
     if exported or after == started.identity:
-        return outcome
+        return
     ev["tree_sha_end"] = after
-    changed = _moved(cwd, started, work)
-    if not changed:  # None: which files moved cannot be told; the start identity is what is kept
-        return outcome
-    ev["changed_during_run"] = changed[:_NAMED]
-    if outcome not in ("passed", "partial"):
-        return outcome
-    ev["reason"] = (
-        f"{len(changed)} file(s) of the item or tracked by git changed while the command ran "
-        f"({', '.join(changed[:5])}), so it tested neither version: run the gate again when they "
-        "hold still (a file the command rewrites itself belongs in .gitignore)"
-    )
-    return "unavailable"
+    # None: which files moved cannot be told; the start identity is what is kept
+    if changed := _moved(cwd, started, work):
+        ev["changed_during_run"] = changed[:_NAMED]
 
 
 #: How many changed paths the evidence names.
