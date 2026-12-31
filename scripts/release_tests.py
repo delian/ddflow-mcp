@@ -99,9 +99,7 @@ def check(repo: Path, pytest_words: str, tests: str, most: int, log: Path) -> in
                 return 1
             print(f"\n== {len(failed)} failed test(s), run once more alone")
             words = " ".join(shlex.quote(i) for i in failed)
-            code, said, again = _suite(
-                f"{pytest_words} -n 0 {words}", repo, log, scratch / "again"
-            )
+            code, said, again = _suite(f"{pytest_words} -n 0 {words}", repo, log, scratch / "again")
     return _second_verdict(code, said, failed, again)
 
 
