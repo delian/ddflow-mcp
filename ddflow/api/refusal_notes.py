@@ -33,9 +33,21 @@ ENDINGS = frozenset({"stop", "session end", "complete"})
 SHOWS = frozenset({"show", "list", "status", "search", "log", "why", "similar", "recall", "report"})
 #: Options with which any command only looks.
 LOOKS = frozenset({"--check", "--dry-run", "check=true", "dry_run=true"})
+#: How a line begins that ddflow prints beside the reason of a refusal, never as one.
+_ASIDE = re.compile(r"\s*(?:(?:NOTE|RECALL|ddflow: warning):|ddflow: waiting for the events lock)")
 _FILED = re.compile(r"\bapproval Q\w+ requested for\b")
 
-__all__ = ["CHARS", "ENDINGS", "FAILED", "REFUSED", "at_the_end", "edit", "keep", "note"]
+__all__ = [
+    "CHARS",
+    "ENDINGS",
+    "FAILED",
+    "REFUSED",
+    "at_the_end",
+    "edit",
+    "keep",
+    "note",
+    "reason_in",
+]
 
 
 def keep(root: Path) -> None:
@@ -54,10 +66,9 @@ def at_the_end(root: Path, agent: str, command: str) -> str:
     return ""
 
 
-def _why(said: str) -> str:
-    """The reason without the notes that some commands print before it."""
-    lines = [x for x in said.splitlines() if not x.lstrip().startswith(("NOTE:", "RECALL:"))]
-    return " ".join(" ".join(lines).split()) or " ".join(said.split())
+def reason_in(said: str) -> str:
+    """What is said without the lines ddflow prints beside a reason, "" when that was all."""
+    return " ".join(" ".join(x for x in said.splitlines() if not _ASIDE.match(x)).split())
 
 
 def _answered(command: str, reason: str, outcome: str) -> bool:
@@ -96,12 +107,13 @@ def note(
         cfg = Config.load(root)
         name = agent if isinstance(agent, str) else agent().id
         clean = redactor("log", cfg)
+        said = clean.text(reason).text
         RF.store(root).add(
             RF.Refusal(
                 now_iso(),
                 name or ID.resolve(root, cfg, "").id,
                 " ".join(clean.text(command).text.split())[:CHARS],
-                _why(clean.text(reason).text)[:CHARS],
+                (reason_in(said) or " ".join(said.split()))[:CHARS],
                 outcome,
             )
         )
