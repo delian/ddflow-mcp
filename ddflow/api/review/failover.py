@@ -115,6 +115,7 @@ def run_reviewers(
     evidence["failover"] = {**out.evidence, "chain": [r.name for r in chain]}
     by_name = {r.name: r for r in chain}
     answer = out.answer
+    RP.keep_findings(answer, out.results)
     if retry is not None and rc.retry_unreviewed and answer.status == RV.PARTIAL:
         tried = {a.get("reviewer") for a in out.evidence.get("attempts", ())}
         tried.add(answer.reviewer)
