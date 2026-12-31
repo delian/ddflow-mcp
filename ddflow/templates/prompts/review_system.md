@@ -25,15 +25,16 @@ Project-specific rules:
 {{ extra_rules }}
 {% endif %}
 
-You MUST end your reply with a status block in exactly this form, and nothing after it:
+List each finding as one line with the word FINDING, its severity (HIGH, MEDIUM or LOW) and the
+file and line or the symbol, then one paragraph that says what is wrong and which input shows it.
+End your reply with a status line that gives the number of findings, and write nothing after it.
+A reply with one finding looks like this, without brackets, numbering or bold text:
 
-    STATUS: FINDINGS <n>
+    FINDING HIGH path/to/file.py:42
+    What is wrong, and the input that demonstrates it.
 
-or
+    STATUS: FINDINGS 1
+
+When there is nothing to report, the reply MUST still end with this line:
 
     STATUS: NO FINDINGS
-
-Before the status block, list each finding as:
-
-    FINDING <severity: HIGH|MEDIUM|LOW> <file:line or symbol>
-    <one paragraph: what is wrong, and the input that demonstrates it>
