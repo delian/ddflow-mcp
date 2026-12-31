@@ -107,14 +107,19 @@ def _delta_cut(repo, cfg, it, a: dict[str, Any]) -> tuple[str, str, str] | None:
 _SUBJECTS = 10
 
 
-def is_followup(how: str) -> bool:
-    """Whether the diff described by ``how`` is a delta, or a `--chunk` cut from one."""
-    return how.startswith((_DELTA_HOW, _DELTA_CUT_HOW))
+def is_followup(it, how: str) -> bool:
+    """Whether the diff described by ``how`` is a delta of ``it``, or a `--chunk` cut from one."""
+    return it is not None and how.startswith((_DELTA_HOW, _DELTA_CUT_HOW))
 
 
-def with_earlier_work(context: str, repo: Path, cfg, st, it, a: dict[str, Any], diff: str) -> str:
+def with_earlier_work(
+    context: str, repo: Path, cfg, st, it, a: dict[str, Any], how: str, diff: str
+) -> str:
     """``context`` plus what the item did before the head a delta starts from: shown the delta
-    alone, a reviewer reports the earlier code and tests as missing (Be9f860d946)."""
+    alone, a reviewer reports the earlier code and tests as missing (Be9f860d946). Any other diff is no
+    follow-up and adds nothing."""
+    if not is_followup(it, how):
+        return context
     gate = a["gate"]
     head = _last_head(it, gate)
     if a["chunks"]:

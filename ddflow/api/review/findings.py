@@ -508,7 +508,10 @@ def _say_triage_scope(say: Callable[[str], None], results: list, best, evidence:
     the record: say where the named reviewer's stand there (a delta's come after the earlier
     ones, B-review-summary-names-one-partial)."""
     mine = {f.digest for f in best.findings if f.digest}
-    at = [n for n, d in enumerate(_digests(evidence["chunk_findings"]), 1) if d in mine]
+    first: dict[str, int] = {}  # a claim two reviewers made has one verdict: name it once
+    for n, f in enumerate(evidence["chunk_findings"], 1):
+        first.setdefault(str(f.get("digest")), n)
+    at = sorted(n for d, n in first.items() if d in mine)
     if len(results) == 1 or not at:
         return
     row = at == list(range(at[0], at[-1] + 1))

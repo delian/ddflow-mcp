@@ -507,7 +507,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     intent = LENS.asked(intent, gate, gates.get(gate), extra_evidence)
 
     revs, prior, only = _announce_rerun(rerun, revs, item, gate, say)
-    delta_kept, followup = _delta_kept(it, gate, kind), it is not None and is_followup(how)
+    delta_kept, followup = _delta_kept(it, gate, kind), is_followup(it, how)
     context = dispatch.pack(
         context,
         [
@@ -524,7 +524,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
                 fix=fix,
                 floor=_floor_for(cfg, kind, fix),
             ),
-            lambda c: with_earlier_work(c, repo, cfg, st, it, sargs, diff) if followup else c,
+            lambda c: with_earlier_work(c, repo, cfg, st, it, sargs, how, diff),
             lambda c: _with_guidance(c, cfg, st, item, gate, say),
             lambda c: skipped.with_pins(c, cfg),
         ],
