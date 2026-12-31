@@ -1,0 +1,2 @@
+bytes = 2341
+reason = "a lookup of pytest is no run, and a redirect no longer hides a whole-suite run"
