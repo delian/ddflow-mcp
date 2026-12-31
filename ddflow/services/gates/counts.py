@@ -6,7 +6,6 @@ command runner; which runner a project uses is read by `testrunner` (its config 
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
@@ -17,14 +16,11 @@ from ..testrunner.pyproject import uses_pytest
 from .deferred_outcome import settle_deferred
 from .defs import GateDef
 
-#: pytest asked for the ids only.
-_COLLECTS = re.compile(r"(?:^|\s)--(?:co|collect-only)(?:\s|$)")
-
 
 def _test_runner(gdef: GateDef, cfg: Any, cwd: Path) -> str:
     """What the gate's command runs its tests with, for `tally.judge`: "pytest", "other", "" for a
-    gate that need not run any: a `ci` run judges its own stages, a probe only asks for the ids."""
-    if gdef.id == "ci" or (gdef.id != "unit_tests" and _COLLECTS.search(gdef.command)):
+    gate that need not run any (a `ci` run judges its own stages)."""
+    if gdef.id == "ci":
         return ""
     runner = resolve(gdef.command, cfg, cwd)
     if runner is PYTEST or (gdef.id == "unit_tests" and runner is None and uses_pytest(cwd)):
@@ -35,7 +31,7 @@ def _test_runner(gdef: GateDef, cfg: Any, cwd: Path) -> str:
 def _count_tests(gdef: GateDef, cfg: Any, cwd: Path, out: str, ev: dict[str, Any], judged):
     """``judged`` (outcome, reason), or unavailable for a pass whose tests are missing or not shown;
     the numbers go into ``ev`` whatever the outcome (B0bfa32c361)."""
-    tests, missing = TL.judge(out, _test_runner(gdef, cfg, cwd))
+    tests, missing = TL.judge(out, _test_runner(gdef, cfg, cwd), probe=gdef.id != "unit_tests")
     if tests:
         ev["tests"] = tests
     if gdef.id == "ci":  # a deferred run's pass awaits the scheduled whole-suite run

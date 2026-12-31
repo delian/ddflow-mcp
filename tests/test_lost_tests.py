@@ -191,9 +191,10 @@ def test_pytest_is_read_whatever_started_it(repo):
 
 def test_a_gate_that_only_asks_which_tests_there_are_claims_none_ran(repo):
     (repo / "test_y.py").write_text("def test_a(): pass\n")
-    for only in ("--collect-only", "--co"):
-        outcome, ev = _run(repo, f"python -m pytest -q {only} test_y.py", gate="probe")
-        assert outcome == "passed" and "tests" not in ev
+    asked = "python -m pytest -p no:cacheprovider test_y.py"
+    for only in ("-q --collect-only", "-q --co", "-qq --co", "'--co'", "--co; echo done"):
+        outcome, ev = _run(repo, f"{asked} {only}", gate="probe")
+        assert outcome == "passed" and "tests" not in ev, ev.get("reason")
 
 
 def test_a_gate_that_runs_no_tests_says_nothing_of_them(repo):
@@ -297,8 +298,12 @@ def test_a_hook_is_known_by_its_whole_name(repo):
         "repos:\n  - repo: local\n    hooks:\n"
         "      - id: test\n        entry: go test ./...\n"
         '      - id: pytest\n        name: "pytest"\n        entry: pytest tests/\n'
-        "      - entry: pytest tests/unit\n        id: unit\n        name: unit tests  # quick\n"
+        "      - entry: >-\n          env A=1\n          uv run pytest\n          tests/unit\n"
+        "        id: unit\n        name: unit tests  # quick\n"
+        "      - id: go\n        entry: go test -run=pytest ./...\n"
+        "      - id: other\n        entry: make test\n        files: ^pytest/\n"
     )
+    assert not PC._runs_pytest(repo, ["go"]) and not PC._runs_pytest(repo, ["other"])
     assert not PC._runs_pytest(repo, ["test"])
     assert PC._runs_pytest(repo, ["pytest"]) and PC._runs_pytest(repo, ["unit tests"])
     assert not PC._runs_pytest(repo, ["unit"]), "the report says the name, not the id"

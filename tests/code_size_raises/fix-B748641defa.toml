@@ -1,2 +1,2 @@
-bytes = 10973
+bytes = 11763
 reason = "a run that lost tests is no pass, and every run keeps its test numbers"

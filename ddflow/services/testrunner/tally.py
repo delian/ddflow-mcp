@@ -86,15 +86,20 @@ def lost(numbers: dict[str, Any]) -> str:
 _DISPLAYS = ((re.compile(r"^Results \([\d.]+s\):", re.M), "pytest-sugar", "-p no:sugar"),)
 
 
-def judge(output: str, runner: str) -> tuple[dict[str, Any], str]:
+#: pytest that was asked which tests there are: `1 test collected in 0.01s`, under `-qq` `a.py: 1`.
+_ONLY_ASKED = re.compile(r"\btests? collected\b.* in \d|^no tests collected\b|^\S+\.py: \d+$", re.M)
+
+
+def judge(output: str, runner: str, *, probe: bool = False) -> tuple[dict[str, Any], str]:
     """(the `tally` numbers of ``output``, why its run is no pass or ""). ``runner``: "pytest" when
     the command is known to run it, "other" for tests some other runner ran, "" for a command that
     need not run any. What pytest itself says of missing tests counts whatever started it (`make`).
-    Tests that were not counted are said so: `not_counted`."""
+    Tests that were not counted are said so: `not_counted`. A ``probe`` may only ask pytest which
+    tests there are: that claims none ran."""
     numbers = tally(output)
     if why := lost(numbers):
         return numbers, why
-    if not runner or "counted" in numbers:
+    if not runner or "counted" in numbers or (probe and _ONLY_ASKED.search(output)):
         return numbers, ""
     numbers = {"not_counted": True}
     if runner != "pytest" or _PROGRESS.search(output):

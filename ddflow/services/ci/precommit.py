@@ -18,6 +18,7 @@ from pathlib import Path
 
 from ...config import Config
 from ..cmdrunner import CommandRun
+from ..testrunner.pytest_runner import runs_pytest
 
 PRE_COMMIT_CONFIG = ".pre-commit-config.yaml"
 #: The pre-push run every derived default command is recognised by; the all-files arg is the
@@ -40,7 +41,7 @@ _REPO_START = re.compile(r"^\s*-\s+repo:")
 _HOOKS_KEY = re.compile(r"^(?P<ind>\s*)hooks:\s*(#.*)?$")
 _HOOK_ID = re.compile(r"^\s*(?:-\s+)?id:\s*[\"']?(?P<id>[^\s\"'#]+)")
 _HOOK_NAME = re.compile(r"^\s*(?:-\s+)?name:\s*(?P<q>[\"']?)(?P<name>.+?)(?P=q)\s*(?:(?<=\s)#.*)?$")
-_HOOK_TITLE = re.compile(r"^\s*(?:-\s+)?(?:name|id|description|#)")
+_HOOK_ENTRY = re.compile(r"^(?P<ind>\s*(?:-\s+)?)entry:\s*(?P<entry>.*)$")
 _FAIL_LANGUAGE = re.compile(r"^\s*(?:-\s+)?language:\s*[\"']?fail[\"']?\s*(#.*)?$")
 _LIST_ITEM = re.compile(r"^\s*-\s*[\"']?(?P<v>[\w-]+)[\"']?\s*(#.*)?$")
 #: The names pre-commit gives the pre-push stage (the old and the new).
@@ -230,7 +231,8 @@ def _blocks(output: str) -> Iterator[list[str]]:
 
 
 def _runs_pytest(tree: Path, names: list[str]) -> bool:
-    """Whether a hook the report calls by one of ``names`` (its name, else its id) runs pytest."""
+    """Whether a hook the report calls by one of ``names`` (its name, else its id) runs pytest. One
+    whose command its own repository holds is not known to."""
     try:
         lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -238,9 +240,25 @@ def _runs_pytest(tree: Path, names: list[str]) -> bool:
     for body in _hook_blocks(lines):
         name = next((m["name"] for ln in body if (m := _HOOK_NAME.match(ln))), "")
         called = name or next((m["id"] for ln in body if (m := _HOOK_ID.match(ln))), "")
-        if called in names and any("pytest" in ln and not _HOOK_TITLE.match(ln) for ln in body):
+        if called in names and runs_pytest(_entry(body)):
             return True
     return False
+
+
+def _entry(body: list[str]) -> str:
+    """The command of a hook: its `entry:` line and what is folded below it."""
+    words: list[str] = []
+    key = -1  # how far in the key stands, once it was seen
+    for line in body:
+        if key < 0:
+            if m := _HOOK_ENTRY.match(line):
+                key = len(m["ind"])
+                words = [m["entry"].strip("\"'>|- ")]
+        elif len(line) - len(line.lstrip()) > key:
+            words.append(line.strip())
+        else:
+            break
+    return " ".join(words)
 
 
 def _loud_hook_ids(config: Path) -> frozenset[str]:
