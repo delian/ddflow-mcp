@@ -63,6 +63,14 @@ why = "opencode 2.4.1 takes the effort in the model id (provider/model#variant);
 [[difference]]
 family = "opencode-process"
 kind = "descriptor"
+field = "headless.ran_anyway_errors"
+verdict = "intended"
+values = { kilo = "", opencode = "{\"opencode-pty request timed out\": \"B-opencode-pty-5s-request-limit\"}" }
+why = "opencode 2.x runs shell calls through its own daemon with a 5 s request limit; Kilo's binary was not read to have it (fix-Bbca8f4dec9)."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
 field = "headless.lane_end_argv"
 verdict = "intended"
 values = { kilo = "", opencode = "[\"opencode\", \"service\", \"stop\"]" }
