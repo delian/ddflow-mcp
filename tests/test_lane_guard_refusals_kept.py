@@ -190,3 +190,25 @@ def test_a_helper_that_ended_unavailable_is_under_not_done(repo):
     assert "job J1 (uv run python -m ddflow.services.roborev_branch) ended unavailable" in not_done
     assert "no review enqueued" in not_done
     assert "J2" not in not_done and "J3" not in not_done
+
+
+def test_the_helpers_are_found_in_events_that_can_be_read_only_once(repo):
+    from ddflow.services import report_closing as RC
+
+    _job(repo, "J1", "roborev_branch", 2)
+    events = EventLog(repo, LANE).read_all()
+
+    def inside(_at, agent):
+        return agent == LANE
+
+    assert RC.helpers_out(iter(events), "T1", inside) == [
+        "job J1 (roborev_branch) ended unavailable"
+    ]
+
+
+def test_a_draft_that_is_not_kept_here_is_not_said_to_be():
+    from ddflow.services import refusals_open as RO
+    from ddflow.services import report_closing as RC
+
+    row = RO.Refused("RF1", "", "a draft", "", kept_here=False, draft=True)
+    assert RC.number([row]) == ""

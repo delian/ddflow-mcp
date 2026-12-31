@@ -152,7 +152,7 @@ def commands(rows: Iterable[RO.Refused]) -> int:
 def number(rows: list[RO.Refused]) -> str:
     """What a report that goes into the log says of the refusals kept on the machine."""
     here = [r for r in rows if r.kept_here and not r.draft]
-    drafts = sum(r.times for r in rows if r.draft and not r.settled)
+    drafts = sum(r.times for r in rows if r.kept_here and r.draft and not r.settled)
     said = []
     if here:
         many, still = sum(r.times for r in here), sum(r.times for r in here if not r.settled)
@@ -166,9 +166,11 @@ def number(rows: list[RO.Refused]) -> str:
 def helpers_out(events: Iterable[Any], item_id: str, inside: RO.Inside) -> list[str]:
     """The jobs of the run that ended with exit 2: a helper that could not do its work. A ddflow
     command says so itself, as the outcome of its gate."""
-    started = {e.subject: e.data for e in events if e.kind == "job.started"}
+    started: dict[str, Any] = {}
     out = []
     for ev in events:
+        if ev.kind == "job.started":
+            started[ev.subject] = ev.data
         data = started.get(ev.subject, {}) if ev.kind == "job.ended" else {}
         command = " ".join(str(data.get("command") or "").split())
         mine = data.get("item") == item_id and inside(ev.ts, ev.agent)
