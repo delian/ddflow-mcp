@@ -153,6 +153,11 @@ def test_a_check_the_config_makes_loud_is_told_whole(tmp_path):
     (tmp_path / ".pre-commit-config.yaml").write_text(CONFIG)
     loud = HS._loud_hook_ids(tmp_path)
     assert loud == {"ruff-check"} and not HS._loud_hook_ids(tmp_path / "none")
+    other = tmp_path / "it's another.yaml"
+    other.write_text(CONFIG.replace("verbose: true", "verbose: false"))
+    named = PRE_PUSH.replace("run ", f"run -c {shlex.quote(str(other))} ")
+    assert not HS._loud_hook_ids(tmp_path, named), "the config the call names decides"
+    assert HS._loud_hook_ids(tmp_path, "make test") == loud
     got, seconds = HS._run_steps(PRE_PUSH, 60, lambda *_: CommandRun("ran", out=REPORT), loud)
     assert "- duration: 0.21s\n\nAll checks passed!" in got.out and "9 passed" not in got.out
     assert seconds["ruff-check"] == 0.21

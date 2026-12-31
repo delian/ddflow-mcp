@@ -173,7 +173,8 @@ def with_slow_tier(repo: Path, cfg: Config, command: str) -> str:
 #: The step that runs the pre-push stage, and the only one of a command that is not taken apart.
 FIRST = "hooks"
 #: The calls ddflow itself writes (`DEFAULT_COMMAND`, `with_slow_tier`, `shell.scope_to_diff`,
-#: `runner_stages.localize_hooks`), and no other: whatever else somebody wrote is run as written.
+#: `runner_stages.localize_hooks`). One of the same form that somebody else wrote runs the same way:
+#: once, with the output it would have; a command of any other form is run as written.
 _OWN = re.compile(
     r"pre-commit run (?:-c (?P<config>[\w./@%+=:,-]+|'[^']*'(?:\"'\"'[^']*')*) )?"
     r"(?:--hook-stage pre-push (?:--all-files|--from-ref \w+ --to-ref HEAD)"
@@ -221,15 +222,21 @@ def _blocks(output: str) -> Iterator[list[str]]:
     yield block
 
 
-def _loud_hook_ids(tree: Path) -> frozenset[str]:
-    """The hooks whose config says `verbose: true`: pre-commit always prints what they say. (The file
-    a call names with ``-c`` is ddflow's copy of the same config, but for the worker count.)"""
-    try:
-        lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return frozenset()
-    loud = [body for body in _hook_blocks(lines) if any(_LOUD.match(ln) for ln in body)]
-    return frozenset(m["id"] for body in loud for ln in body if (m := _HOOK_ID.match(ln)))
+def _loud_hook_ids(tree: Path, command: str = "") -> frozenset[str]:
+    """The hooks whose config says `verbose: true`: pre-commit always prints what they say. The config
+    is the file the calls of ``command`` name with ``-c``, else the one of the ``tree``."""
+    calls = [m for call in command.split(" && ") if (m := _own(call))]
+    named = {"".join(shlex.split(m["config"] or PRE_COMMIT_CONFIG)) for m in calls}
+    loud: set[str] = set()
+    for name in named or {PRE_COMMIT_CONFIG}:
+        try:
+            lines = (Path(tree) / name).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for body in _hook_blocks(lines):
+            if any(_LOUD.match(ln) for ln in body):
+                loud |= {m["id"] for ln in body if (m := _HOOK_ID.match(ln))}
+    return frozenset(loud)
 
 
 def _read_verbose(output: str, loud: frozenset[str] = frozenset()) -> tuple[str, dict[str, float]]:
