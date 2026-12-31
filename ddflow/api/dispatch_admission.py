@@ -162,7 +162,6 @@ def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> 
     if not foreign:
         return {}
     blocks = {}
-    owners, mine = OW.latest(log.read_all()), OS.me(log, RTR.current_harness(cfg))
     for rec in L.scan(log, cfg, repo, state=st, now=now, view=True):
         if rec.kind != "expired_lease" or rec.item not in foreign or rec.holder == controller:
             continue
@@ -183,12 +182,19 @@ def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> 
                 "salvage them before requesting approval. No automatic retry is running."
             )
         # A lapsed lease proves no death: the same owner check as the automatic pass.
-        elif why := OS.refusal(owners.get(rec.holder), st.items[rec.item].lease, cfg, mine):
+        elif why := _owner_refusal(log, cfg, st, rec):
             blocks[rec.item] = (
                 f"Recovery will not take {rec.holder}'s claim over by itself: {why}. "
                 "No automatic retry is running."
             )
     return blocks
+
+
+def _owner_refusal(log, cfg, st, rec) -> str:
+    """The automatic pass's answer for this claim: a lapsed lease proves no death."""
+    owner = OW.latest(log.read_all()).get(rec.holder)
+    mine = OS.me(log, RTR.current_harness(cfg))
+    return OS.refusal(owner, st.items[rec.item].lease, cfg, mine)
 
 
 def _admitted_start_items(actions: list[dict]) -> set[str]:
