@@ -53,6 +53,7 @@ def test_by_default_only_what_a_person_must_answer_is_listed(proj):
 def test_all_lists_what_a_lead_can_do_as_well(proj):
     code, out, _e = _digest(proj, "--all")
     assert code == 0 and DECISION in out and "phase_close:P9" in out
+    assert out.startswith("# 1 waiting for you"), "a lead's work is not the operator's"
 
 
 def test_the_machine_view_is_the_same_rows(proj):
@@ -131,7 +132,7 @@ def test_an_id_that_is_not_there_is_named(proj):
 
 def test_asking_writes_nothing(proj):
     before = len(EventLog(proj, "probe").read_all())
-    _digest(proj, "--ask", DECISION)
+    assert _digest(proj, "--ask", DECISION)[0] == 0
     assert len(EventLog(proj, "probe").read_all()) == before
 
 
