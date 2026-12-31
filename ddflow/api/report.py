@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
+from importlib import import_module
 from pathlib import Path
 
 from ..core import outcome as O
 from ..services import prompts as P
 from ..services import report as R
-from ..services import report_brief as RB
-from ..services import report_render as RT
 from ..services import session_note_report as FNR
 from ._base import _load
 
@@ -29,10 +28,14 @@ def item_report(
     data = R.collect(repo, log.read_all(), st, cfg, item, by_agent, local=local)
     if data is None:
         return O.failed("report", f"no item {item!r}: `ddflow list` shows the ids", text="")
+    # Loaded here, not at the top: every start loads this file, few write a report.
     if brief:
-        return O.ok("report", text=RB.render(data, cfg.session.report_brief_chars), **data)
+        short = import_module("ddflow.services.report_brief").render(
+            data, cfg.session.report_brief_chars
+        )
+        return O.ok("report", text=short, **data)
     try:
-        text = RT.render(
+        text = import_module("ddflow.services.report_render").render(
             P.resolve("agent_report", repo, P.overrides_from(cfg)),
             data,
             cfg.session.report_test_files,
