@@ -111,10 +111,15 @@ def _repeat(st, item: str, command: str, where: Path) -> O.Outcome | None:
     """The answer for a `job run` that repeats a job of this item (same command and folder, this
     host): one still running, or one that exited 0 within `REPEAT_WINDOW_S` of its start. A job
     that failed, was killed or was ended by hand is no repeat, nor is a detached review."""
-    for job in sorted(st.jobs.values(), key=lambda j: j.started_at, reverse=True):
-        if (job.item, job.command, job.cwd, job.role) != (item, command, str(where), ""):
-            continue
-        s = J.status(job)
+    same = [
+        (job, J.status(job))
+        for job in sorted(st.jobs.values(), key=lambda j: j.started_at, reverse=True)
+        if (job.item, job.command, job.cwd, job.role) == (item, command, str(where), "")
+    ]
+    # A running copy answers first; else only the newest counts, so that an older success
+    # never hides a newer failure.
+    running = [(job, s) for job, s in same if s.state == "running"]
+    for job, s in running[:1] or same[:1]:
         if s.state != "running" and not (s.state == "exited" and s.exit_code == 0):
             continue
         ago = int(clock.age_s(job.started_at))
@@ -185,10 +190,9 @@ def job_run(
     if why := FR.refused(command, cfg, agent=agent, cwd=where, log=log):
         return O.refused("job.started", why, id="")
     with fsio.file_lock(repo / JOB_LOG_DIR / f"{item}.run.lock", _RUN_LOCK_WAIT_S):
-        if not again:
-            _log, _cfg, st = _load(repo, agent)  # what a call that held the lock recorded
-            if repeated := _repeat(st, item, command, where):
-                return repeated
+        _log, _cfg, st = _load(repo, agent)  # what a call that held the lock recorded
+        if not again and (repeated := _repeat(st, item, command, where)):
+            return repeated
         # The log path is chosen BEFORE the id exists, so it is named for the item and a
         # stamp; the id then records it.
         # A token, not the time alone: two launches for one item in the same second shared a

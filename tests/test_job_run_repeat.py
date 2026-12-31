@@ -92,6 +92,35 @@ def test_a_failed_job_may_be_run_again_at_once(project):
     assert _run(project, "false")["id"] != first["id"]
 
 
+def test_an_older_success_does_not_hide_a_newer_failure(project, tmp_path):
+    flag = tmp_path / "fail"
+    command = f"test ! -e {shlex.quote(str(flag))}"
+    first = _run(project, command)
+    _exited(first)
+    flag.touch()
+    second = _run(project, command, again=True)
+    _exited(second)
+    third = _run(project, command)
+    assert third["id"] not in (first["id"], second["id"]) and "already" not in third
+
+
+def test_a_running_job_answers_although_a_newer_copy_has_ended(project, tmp_path):
+    flag = tmp_path / "quick"
+    held = tmp_path / "held"
+    held.touch()
+    command = (
+        f"test -e {shlex.quote(str(flag))} && exit 1; "
+        f"for i in $(seq 36000); do [ -e {shlex.quote(str(held))} ] || break; sleep 0.1; done"
+    )
+    try:
+        first = _run(project, command)
+        flag.touch()
+        _exited(_run(project, command, again=True))
+        assert _run(project, command)["id"] == first["id"]
+    finally:
+        held.unlink()
+
+
 def test_another_command_item_or_folder_is_not_a_repeat(project, held, tmp_path):
     first = _run(project, held)
     other = [
