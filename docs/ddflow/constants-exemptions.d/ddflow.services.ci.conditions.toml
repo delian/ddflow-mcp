@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/services/ci/conditions.py:MAX_MEASURES" = "part of the documented `ddflow-measure:` line format (docs/guide/ci-selection.md): how many lines of a stage are read; a bound on a record's size"
+"ddflow/services/ci/conditions.py:MEASURE_CHARS" = "part of the documented `ddflow-measure:` line format (docs/guide/ci-selection.md): the longest line; a bound on a record's size"
