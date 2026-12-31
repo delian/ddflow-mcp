@@ -171,13 +171,7 @@ def _reviewer_fams(
             unapproved.append((gname, who))
             continue
         if pieces := pieces_of(rec.evidence, str(rec.evidence.get("reviewer") or "")):
-            # others completed this review: all of them stand for it, not the one it names
-            if who := next(filter(None, (_unapproved_reviewer(state, p) for p in pieces)), ""):
-                unapproved.append((gname, who))
-            elif fam := _families_in(pieces, cfg):
-                fams.append((gname, fam))
-            else:
-                anonymous.append(f"{gname}={', '.join(str(p.get('model')) for p in pieces)}")
+            _judge_shared(state, cfg, gname, pieces, (fams, anonymous, unapproved))
             fams += [
                 (gname, f) for f in _panel_families(state, rec.evidence, omit_identifying=True)
             ]
@@ -230,6 +224,25 @@ def _families_in(pieces: list[dict[str, Any]], cfg: Config) -> str:
         for p in pieces
     }
     return "" if fams & {"", "unknown"} else _AND.join(sorted(fams))
+
+
+def _judge_shared(state: State, cfg: Config, gate: str, pieces: list, into: tuple) -> None:
+    """Put a review that others completed where it belongs of (fams, anonymous, unapproved) in
+    ``into``: all of its reviewers stand for it, not the one the record names."""
+    fams, anonymous, unapproved = into
+    if who := next(filter(None, (_unapproved_reviewer(state, p) for p in pieces)), ""):
+        unapproved.append((gate, who))
+    elif fam := _families_in(pieces, cfg):
+        fams.append((gate, fam))
+    else:
+        anonymous.append(f"{gate}={', '.join(str(p.get('model')) for p in pieces)}")
+
+
+def _some_outside(families: set[str]) -> bool:
+    """Whether some review is outside the author's one family, whichever of ``families`` that is."""
+    if len(families) < _CROSS_FAMILY_PANEL:
+        return False
+    return not set.intersection(*(set(f.split(_AND)) for f in families))
 
 
 def _panel_member_families(state: State, panel: list, exclude: str | None) -> list[str]:
@@ -438,9 +451,7 @@ def independence_tier(
         # family cannot be named (bug B1a30dc3303). A router author (`routed` is not None)
         # is a SET of families and is exempt: it may overlap every reviewer's family.
         families = {f for _g, f in fams}
-        shared = set.intersection(*(set(f.split(_AND)) for f in families)) if families else set()
-        # whichever family the author is, some review has no piece of it
-        if routed is None and len(families) >= _CROSS_FAMILY_PANEL and not shared:
+        if routed is None and _some_outside(families):
             return (
                 "family",
                 f"reviewers from {len(families)} families ({', '.join(sorted(families))}) "
