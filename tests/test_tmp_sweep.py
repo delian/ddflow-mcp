@@ -146,7 +146,7 @@ def test_a_run_without_an_owner_that_began_again_during_the_look_stays(root, whe
     run, asked = _run(root, "old", mark=None), []
     (run / "popen-gw0").mkdir()
     quiet_since = TR.CLOCK.wall() + 0.05
-    while TR.CLOCK.wall() <= quiet_since:  # what is made from here on is a change
+    while TR.CLOCK.wall() <= quiet_since + 0.05:  # a file is dated some milliseconds behind
         pass
 
     def live() -> dict[str, str]:
