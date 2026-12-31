@@ -203,6 +203,19 @@ def test_the_answer_is_the_one_of_the_rule(repo, seed):
         assert got is not None and got == _commits(repo, *rng), rng
 
 
+@pytest.mark.parametrize("seed", range(12))
+def test_ranges_asked_together_are_each_cleared(repo, seed):
+    """Two ranges with tips of their own, and one beside a ``...``, which leaves out no side."""
+    _history(repo, seed)
+    rnd = random.Random(seed)
+    every = git(repo, "rev-list", "--all").split()
+    for _ in range(8):
+        a, b, c, d = rnd.sample(every, 4)
+        for rng in [(f"{a}..{b}", f"{c}..{d}"), (f"{a}..{b}", f"{c}...{d}"), (f"{a}...{b}",)]:
+            got = D._commits(repo, *rng)
+            assert got is not None and got == _commits(repo, *rng), rng
+
+
 def test_a_conflict_solved_as_the_other_side_solved_it_brings_nothing(repo):
     """Two old commits merged again, elsewhere: what differs from both but not from ``neg`` is there."""
     for name, text in (("a", "1\n"), ("b", "2\n")):
@@ -272,6 +285,14 @@ def test_only_a_branch_older_than_the_range_costs_a_call_of_its_own(repo, monkey
             D._commits(repo, f"{neg}..{tip}")
             own = [c for c in calls if c[0] == "merge-base"]
             assert len(calls) - len(own) <= 4 and len(own) == len(set(own)), calls
+            at = git(repo, "rev-parse", neg)
+            for _name, one, other in own:
+                assert _older(repo, one, at) or _older(repo, other, at), (neg, tip, one, other)
+
+
+def _older(repo, sha: str, neg: str) -> bool:
+    """Whether ``sha`` is in ``neg`` or forked off before it: ``neg`` is not among its ancestors."""
+    return git_proc(repo, "merge-base", "--is-ancestor", neg, sha).returncode != 0
 
 
 def _more(repo, n: int) -> None:

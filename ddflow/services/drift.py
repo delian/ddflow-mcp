@@ -141,28 +141,32 @@ def base_of(repo: Path, tree: Path, cfg: Config | None = None) -> str:
     return W.default_branch(repo)
 
 
-def _ranges(rng: tuple[str, ...]) -> list[tuple[str, str]]:
-    """(an excluded side, the listed side) for each side a range leaves out: ``X..Y`` (``HEAD`` for
-    one left out), or ``Y ^X ^Z``."""
+def _ranges(rng: tuple[str, ...]) -> tuple[list[str], tuple[str, ...]]:
+    """(each side a range leaves out, every tip it lists): ``X..Y`` (``HEAD`` for one left out),
+    several of them, ``Y ^X ^Z``. ``X...Y`` lists both its ends and names no side."""
     tips, out = [], []
     for arg in rng:
         if arg.startswith("^"):
             out.append(arg[1:])
-        elif ".." in arg and "..." not in arg:
+        elif "..." in arg:
+            tips += [end or "HEAD" for end in arg.split("...", 1)]
+        elif ".." in arg:
             old, new = arg.split("..", 1)
             out.append(old or "HEAD")
             tips.append(new or "HEAD")
         else:
             tips.append(arg)
-    return [(old, tips[-1]) for old in dict.fromkeys(out)] if tips else []
+    return list(dict.fromkeys(out)), tuple(tips)
 
 
 class _Range:
-    """The commits of ``neg..tip`` as one listing gave them, and what that answers without a git call
+    """The commits ``tips`` hold and ``neg`` does not, as one listing gave them, and what that answers without a git call
     for each merge (Bc1a9604023): only a parent that forked before ``neg`` costs one of its own. ``neg`` is a full commit id. None from a method: git could not say."""
 
-    def __init__(self, tree: Path, neg: str, tip: str, listed: Collection[str]) -> None:
-        self.tree, self.neg, self.tip, self.listed = tree, neg, tip, listed
+    def __init__(
+        self, tree: Path, neg: str, tips: tuple[str, ...], listed: Collection[str]
+    ) -> None:
+        self.tree, self.neg, self.tips, self.listed = tree, neg, tips, listed
         self._bases: dict[tuple[str, str], str | None] = {}
         self._above: frozenset[str] | None = None
 
@@ -176,7 +180,7 @@ class _Range:
         if self.held(sha):
             return sha
         if self._above is None:
-            on = git(self.tree, "rev-list", "--ancestry-path", f"{self.neg}..{self.tip}")
+            on = git(self.tree, "rev-list", "--ancestry-path", f"^{self.neg}", *self.tips)
             if not on.ok:
                 return None
             self._above = frozenset(on.out.split())
@@ -272,24 +276,24 @@ def _listed(
 def _without_echoes(
     tree: Path,
     neg: str,
-    tip: str,
+    tips: tuple[str, ...],
     commits: list[Commit],
     merges: dict[str, tuple[str, ...]],
     *,
     alone: bool,
 ) -> list[Commit] | None:
     """``commits``, each of ``merges`` with the paths it brought to ``neg``; ``alone``: they are all
-    of ``neg..tip``, no other side is left out."""
+    that ``tips`` hold and ``neg`` does not."""
     at = git(tree, "rev-parse", "--verify", f"{neg}^{{commit}}")
     if not at.ok:
         return None
     listed = {c.sha for c in commits}
     if not alone:  # the listing leaves out more than ``neg`` holds
-        own = git(tree, "rev-list", f"{at.out.strip()}..{tip}")
+        own = git(tree, "rev-list", f"^{at.out.strip()}", *tips)
         if not own.ok:
             return None
         listed = set(own.out.split())
-    held = _Range(tree, at.out.strip(), tip, listed)
+    held = _Range(tree, at.out.strip(), tips, listed)
     asked: dict[str, _Merge] = {}
     for sha, parents in merges.items():
         if (question := _question(held, sha, parents)) is None:
@@ -317,9 +321,10 @@ def _commits(tree: Path, *rng: str, only: Iterable[str] = ()) -> tuple[Commit, .
         for c in commits
         if len(parents_of[c.sha]) > 1 and c.paths and (not globs or _touches(c, globs))
     }
-    sides = _ranges(rng) if merges else []
-    for neg, tip in sides:
-        cleared = _without_echoes(tree, neg, tip, commits, merges, alone=len(sides) == 1)
+    sides, tips = _ranges(rng)
+    alone = len(sides) == 1 and not any("..." in arg for arg in rng)
+    for neg in sides if merges else ():
+        cleared = _without_echoes(tree, neg, tips, commits, merges, alone=alone)
         if cleared is None:
             return None
         commits = cleared

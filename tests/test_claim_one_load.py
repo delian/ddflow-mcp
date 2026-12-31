@@ -201,6 +201,17 @@ def test_a_slow_refusal_says_it_too(proj, monkeypatch):
     assert code == 3 and "slow:" in err and "lease" in err
 
 
+def test_a_claim_slow_only_in_its_approval_says_it_too(proj, monkeypatch):
+    """The step after a refusal is timed by the same clock and held to the same limit."""
+    (proj / ".ddflow" / "config.toml").open("a").write("\n[log]\nlock_wait_notice_s = 1\n")
+    EventLog(proj, "lane-b").append("item.completed", "T1", {})
+    asked = CL._claim_by_approval
+    monkeypatch.setattr(CL, "_claim_by_approval", lambda *a: time.sleep(1.2) or asked(*a))
+    out = CL.claim(proj, "T1", no_worktree=True, agent=ME)
+    assert out.exit == 3 and "took" in out.data, (out.reason, out.data)
+    assert out.data["took"]["steps"]["answer"] >= 1.2
+
+
 def test_the_log_counts_what_a_write_waited_for(proj):
     log, other = EventLog(proj, ME), EventLog(proj, "lane-b")
     wrote = []
