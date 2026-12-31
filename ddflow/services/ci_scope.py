@@ -21,7 +21,7 @@ from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core.bookkeeping import is_state
 from ..core.globs import match as globs_match
-from .ci.failed_first import owed_files
+from .ci import failed_first as FF
 from .ci.tree_guards import digest
 from .gates import deferred_outcome as DO
 from .suite_judge import no_later_run
@@ -77,6 +77,8 @@ class Plan:
     reached: int = 0
     #: why no test was chosen for this change (only what runs on every change does); "" when one was
     unchosen: str = ""
+    #: why the tests of this run are a choice among many more (`ci.failed_first`); "" when they are not
+    narrowed: str = ""
     #: the reached tests over the budget that a whole-tree check of this run takes anyway
     guarded: list[str] = field(default_factory=list)
     #: the files of failed tests no run has judged since (`_with_owed`): {} when there are none
@@ -107,6 +109,8 @@ class Plan:
                 ev["deferred"] = True
             if self.unchosen:
                 ev["unchosen"] = self.unchosen
+            if self.narrowed:
+                ev["narrowed"] = self.narrowed
         if self.owed:
             ev["after_failure"] = self.owed
         if self.first_s:
@@ -203,11 +207,11 @@ def _owed_here(owed: Iterable[str], tree: Path, base: str) -> tuple[list[str], l
 
 
 def _with_owed(scope: Plan, tree: Path, base: str, entry: str) -> Plan:
-    """``scope`` with every file of `owed_files`, the failed tests no run has judged since: before
+    """``scope`` with every file of `FF.owed_files`, the failed tests no run has judged since: before
     any budget, so a rerun answers for them (B-partial-after-failure-skips-failed-tests). A file
     that a guard or a runnable whole-tree check of this run takes is not added again. What the run
     still cannot take is named (`left_out`): then it clears no failure."""
-    owed = owed_files()
+    owed = FF.owed_files()
     if not owed or scope.scope != "selected":
         return scope
     here, gone = _owed_here(owed, tree, base)
@@ -268,6 +272,22 @@ def _no_test_reaches(entry: str, tree: Path, always: list[str], tier=None, tree_
     )
 
 
+def _hub_part(
+    cfg: Config, tree: Path, entry: str, sel, runs_anyway: set[str]
+) -> tuple[list[str], str, list[str], int]:
+    """What a change of which only the whole suite would say enough runs of the files ``sel`` found:
+    (the tests `failed_first.choose` takes, their command, the reached files left out, how many it
+    reaches). No tests when there are none or the command cannot be narrowed."""
+    if sel is None:
+        return [], "", [], 0
+    most = cfg.gates.unit_tests_max_files
+    chosen = FF.choose(sel, FF.failed_before(), FF.added_lately(tree, most or 1), most, runs_anyway)
+    cmd = run_command(entry, chosen, tree) if chosen else ""
+    ran = {*runs_anyway, *(chosen if cmd else ())}
+    reached = [t.path for t in (*sel.tests, *sel.cut)]
+    return chosen if cmd else [], cmd, [t for t in reached if t not in ran], len(reached)
+
+
 def _deferred_or_full(
     cfg: Config, tree: Path, entry: str, why: str, tier=None, tree_checks=(), sel=None
 ) -> Plan:
@@ -275,7 +295,7 @@ def _deferred_or_full(
     configuration, an unknown file type, a hub): the whole suite while there is no deferral, else
     the guards run now and the suite is left to the scheduled run (`services.deferred`). Never
     deferred without a guard to run in its place (a gate that ran nothing proves nothing). What
-    ``sel`` found is not run, and counted as such (B-partial-hides-that-no-related-test-ran)."""
+    ``sel`` found is too much to run: `failed_first.choose` chooses, and the rest is counted as left out."""
     full = Plan("full", f"{why}: only the whole suite keeps recall")
     if blocked := no_later_run(cfg, tree):
         return Plan("full", f"{full.why} (no scheduled run would take it: {blocked})")
@@ -283,24 +303,25 @@ def _deferred_or_full(
     cmd = run_command(entry, guards, tree) if guards else ""
     if not cmd and not _guarded(tree_checks):
         return full
-    reached = [t.path for t in (*sel.tests, *sel.cut)] if sel is not None else []
     run = {*guards, *(f for c in tree_checks if c.command and not c.problem for f in c.files)}
-    left = [t for t in reached if t not in run]
+    chosen, tests_cmd, left, reached = _hub_part(cfg, tree, entry, sel, run)
     return Plan(
         "selected",
         f"{why}: the whole suite is deferred to the scheduled run, {len(guards)} always-run "
-        f"guard file(s) run now, {len(reached)} test file(s) reached: none chosen, {len(left)} not run",
-        "",
+        f"guard file(s) run now, {reached} test file(s) reached: {len(chosen) or 'none'} chosen, "
+        f"{len(left)} not run",
+        tests_cmd,
         TESTS_HOOKS,
-        [],
+        chosen,
         left,
         [],
-        list(guards),
+        [g for g in guards if g not in chosen],
         cmd,
         guard_tier=tier.evidence() if tier is not None else {},
         deferred=True,
-        reached=len(reached),
-        unchosen=why,
+        reached=reached,
+        unchosen="" if chosen else why,
+        narrowed=why if chosen else "",
     )
 
 
