@@ -111,9 +111,11 @@ def test_an_edit_while_another_item_is_held_is_not_of_this_one(two):
     _claim(two, "T0")
     _kept(two, "Write z2.py", "outside the lease")
     _kept(two, "Write .ddflow/worktrees/T1/a.py", "outside the lease")
+    _kept(two, "Write notworktrees/T1/a.py", "outside the lease")
     _claim(two, "T1")
     text = _text(two)
-    assert "z2.py" not in text and f"{EARLY}Write .ddflow/worktrees/T1/a.py`" in text
+    assert "z2.py" not in text and "notworktrees" not in text
+    assert f"{EARLY}Write .ddflow/worktrees/T1/a.py`" in text
 
 
 def test_a_blocked_edit_in_the_worktree_of_another_item_is_not_of_this_one(two):
