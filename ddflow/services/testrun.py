@@ -35,6 +35,7 @@ from . import testselect as TS
 from .flakes import failed_tests
 from .gates.defs import GateDef, load_gates
 from .gates.runner import run_command_gate
+from .gates.testcmd import suggested_test_command
 from .testscope import limits
 
 PASSED = "passed"
@@ -94,6 +95,21 @@ def configured(repo: Path, cfg: Config) -> tuple[str, int]:
     gate = load_gates(repo, cfg).get("unit_tests")
     command = cfg.test.command.strip() or (gate.command.strip() if gate else "")
     return command, cfg.test.timeout_s or (gate.timeout_s if gate else GateDef(id="").timeout_s)
+
+
+def one_test(repo: Path, cfg: Config, tree: Path) -> str:
+    """The command that runs one test in ``tree`` as the project runs its suite, TEST_FILE.py and
+    TEST_NAME standing for it; "" when no runner says how. Never an error: it only informs."""
+    try:
+        command = configured(repo, cfg)[0] or suggested_test_command(tree)
+        if not command:
+            return ""
+        runner = TRN.resolve(command, cfg, tree)
+        named = "TEST_FILE.py::TEST_NAME" if runner in (None, TRN.PYTEST) else "TEST_NAME"
+        found = TS.run_command(command, [named], tree, cfg)
+    except (ValueError, OSError):
+        return ""
+    return found.replace(" -n {workers}", "").replace("{workers}", "1")  # one test, one worker
 
 
 def plan(cfg: Config, tree: Path, base: str, command: str) -> Plan:

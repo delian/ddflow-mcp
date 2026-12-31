@@ -55,6 +55,7 @@ class Facts:
     ask_wait_s: int = 90  # `agent.ask_wait_s`: the `--timeout` of a lane's wait for an answer
     lean_note: str = ""  # the closing line of a LEAN brief (services.launchbrief)
     test_advise: bool = True  # `test.advise`: name `ddflow tests --run` as the way to test
+    one_test: str = ""  # the command for one named test (services.testrun.one_test)
 
 
 def split(text: str) -> list[tuple[str, str]]:
@@ -90,6 +91,7 @@ def _variables(f: Facts, n_dec: int, n_les: int, lesson_note: str = "") -> dict[
         "heartbeat_s": f.heartbeat_s,
         "ask_wait_s": f.ask_wait_s,
         "test_advise": f.test_advise,
+        "one_test": f.one_test,
         "note": f.note,
         "extra": f.extra,
         "rules_text": "\n".join(f.rules),
