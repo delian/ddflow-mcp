@@ -521,7 +521,7 @@ class _RehearsalSteps:
         a, b = self.opt.agents
         repo = self.clone("agents")
         up = self.apply_in(repo, "none", a)
-        require_no_check(repo)
+        require_no_check(repo, self.opt.work)
         self.commit_all(repo, "applied")
         problems: list[str] = (
             [] if up.returncode in (O.OK, O.REFUSED) else [f"apply exited {up.returncode}"]

@@ -20,6 +20,7 @@ from upgrade_dry_run_support import (
 from ddflow.config import Config
 from ddflow.services import upgrade_dryrun as DR
 from ddflow.services.upgrade_dryrun import _read as _DR_READ
+from ddflow.services.upgrade_dryrun._support import require_no_check
 
 # -- the lines the mutation sample found surviving (U4, 2026-10-10) --------------------
 
@@ -94,7 +95,8 @@ def test_the_gates_step_names_the_exit_and_the_stderr_of_a_failed_merge(
     failed = DR.P.Captured(returncode=4, stderr="nothing to merge here\n")
     root = project(tmp_path, confirm_free=True)
     rehearsal = DR.Rehearsal(options(tmp_path, root))
-    rehearsal.clone = lambda which: root
+    git(tmp_path, "clone", "-q", str(root), str(rehearsal.opt.work / "agents"))
+    rehearsal.clone = lambda which: rehearsal.opt.work / which
     monkeypatch.setattr(DR.Rehearsal, "apply_in", lambda *a, **k: ok)
 
     def answer(self, cmd, repo, *args, **k):
@@ -118,7 +120,7 @@ def test_the_rehearsal_merge_needs_no_check_in_its_clone_alone(
     ok = DR.P.Captured(returncode=0)
     root = project(tmp_path, confirm_free=True)
     rehearsal = DR.Rehearsal(options(tmp_path, root))
-    clone = tmp_path / "the-clone"
+    clone = rehearsal.opt.work / "the-clone"
     git(tmp_path, "clone", "-q", str(root), str(clone))
     rehearsal.clone = lambda which: clone
     monkeypatch.setattr(DR.Rehearsal, "apply_in", lambda *a, **k: ok)
@@ -129,6 +131,11 @@ def test_the_rehearsal_merge_needs_no_check_in_its_clone_alone(
     assert Config.load(clone).merge.checks == []
     assert Config.load(root).merge.checks == ["ci", "unit_tests"]
 
+    before = (root / ".ddflow" / "config.toml").read_text()
+    with pytest.raises(DR.CouldNotRun, match="is no clone of this rehearsal"):
+        require_no_check(root, rehearsal.opt.work)
+    assert (root / ".ddflow" / "config.toml").read_text() == before
+
 
 def test_the_agents_step_names_an_agent_whose_author_declaration_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -137,7 +144,8 @@ def test_the_agents_step_names_an_agent_whose_author_declaration_failed(
     ok = DR.P.Captured(returncode=0)
     root = project(tmp_path, confirm_free=True)
     rehearsal = DR.Rehearsal(options(tmp_path, root))
-    rehearsal.clone = lambda which: root
+    git(tmp_path, "clone", "-q", str(root), str(rehearsal.opt.work / "agents"))
+    rehearsal.clone = lambda which: rehearsal.opt.work / which
     monkeypatch.setattr(DR.Rehearsal, "apply_in", lambda *a, **k: ok)
     b = rehearsal.opt.agents[1]
 
