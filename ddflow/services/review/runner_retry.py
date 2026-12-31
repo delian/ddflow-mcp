@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ...adapters.entropy import DEFAULT as ENTROPY
+from ...adapters.reviewer_clients import EMPTY
 from ...core import unidiff
 from .engine import parse
 from .model import Reviewer
@@ -43,7 +44,11 @@ def _retry_empty(
     answered nothing at all is asked once more only."""
     out = list(results)
     for n in range(1, _EMPTY_RETRIES + 1):
-        lost = [i for i, (content, err) in enumerate(out) if not content and not err]
+        lost = [
+            i
+            for i, (content, err) in enumerate(out)
+            if not content and (not err or err.startswith(EMPTY))
+        ]
         if not lost or (n > 1 and len(lost) == len(out)):
             break
         again = sys.modules[__package__]._race(
