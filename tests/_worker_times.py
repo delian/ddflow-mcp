@@ -23,12 +23,11 @@ END = "end of the run: "
 UNLISTED = "long tests not in long_tests.txt: "
 #: A test with a case of this many seconds belongs to the list a whole run starts with.
 LONG_S = 40.0
-#: The controller hears of a test's end this much later than its worker saw it, at most.
-HEARD_S = 1.0
 #: So many tests are named in a line.
 NAMED = 20
 _STARTED = "worker_times_started"
 _TOLD = "worker_times"
+_TESTS = "worker_times_tests"
 
 
 def split(workers: list[dict[str, float]], wall: float) -> dict[str, float]:
@@ -53,7 +52,7 @@ def split(workers: list[dict[str, float]], wall: float) -> dict[str, float]:
     }
 
 
-#: Test id -> (its seconds, when it ended).
+#: Test id -> (its seconds, when it ended), by the clock of its worker as all that is compared here.
 Tests = Mapping[str, tuple[float, float]]
 
 
@@ -67,7 +66,7 @@ def end(workers: list[dict[str, float]], tests: Tests, wall: float) -> dict[str,
     done = [w["last"] for w in workers if w["last"]]
     if not done:
         return {}
-    late = {one: seconds for one, (seconds, at) in tests.items() if at > min(done) + HEARD_S}
+    late = {one: seconds for one, (seconds, at) in tests.items() if at > min(done)}
     return {
         "first_worker_done_s": min(done),
         "last_test_ended_s": max(done),
@@ -105,6 +104,8 @@ class WorkerTimes:
         #: What a run of ``whole`` tests or more starts with; () = held to no list.
         self.listed, self.whole = tuple(listed), whole
         self.tests: dict[str, tuple[float, float]] = {}
+        #: In the controller: the tests of all workers that came to their end.
+        self.all: dict[str, tuple[float, float]] = {}
         self.output = getattr(config, "workeroutput", None)  # None in the controller
         began = getattr(config, "workerinput", {}).get(_STARTED)
         self.began = _clock() if began is None else began
@@ -125,13 +126,13 @@ class WorkerTimes:
     def pytest_runtest_logreport(self, report: Any) -> None:
         self.at["busy"] += report.duration
         self.at["last"] = self._now()
-        if self.output is None:  # the controller hears of the tests of all workers
-            before = self.tests.get(report.nodeid, (0.0, 0.0))[0]
-            self.tests[report.nodeid] = (before + report.duration, self.at["last"])
+        before = self.tests.get(report.nodeid, (0.0, 0.0))[0]
+        self.tests[report.nodeid] = (before + report.duration, self.at["last"])
 
     def pytest_sessionfinish(self) -> None:
         if self.output is not None:
             self.output[_TOLD] = self.at
+            self.output[_TESTS] = {one: list(it) for one, it in self.tests.items()}
 
     # -- the controller
 
@@ -141,16 +142,18 @@ class WorkerTimes:
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_testnodedown(self, node: Any) -> None:
-        if told := getattr(node, "workeroutput", {}).get(_TOLD):
+        output = getattr(node, "workeroutput", {})
+        if told := output.get(_TOLD):
             self.workers.append(told)
+            self.all |= {one: (took, at) for one, (took, at) in output[_TESTS].items()}
 
     def pytest_terminal_summary(self, terminalreporter: Any) -> None:
         wall = self._now()
-        held = self.listed and len(self.tests) >= self.whole
-        missing = unlisted(self.tests, self.listed) if held else {}
+        held = self.listed and len(self.all) >= self.whole
+        missing = unlisted(self.all, self.listed) if held else {}
         for mark, got in (
             (MARK, split(self.workers, wall)),
-            (END, end(self.workers, self.tests, wall)),
+            (END, end(self.workers, self.all, wall)),
             (UNLISTED, missing and {"tests": len(missing), "longest": _longest(missing)}),
         ):
             if got:

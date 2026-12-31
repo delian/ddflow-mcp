@@ -43,13 +43,18 @@ def test_the_end_of_a_run_names_the_tests_the_others_waited_for():
     """The mean time after a worker's last test does not say whether the others waited for a long
     test or everyone for the clean-up."""
     workers = [_worker(1, 2, 50, 40), _worker(1, 2, 90, 80), _worker(1, 0, 0, 0)]
-    tests = {"a.py::its_last": (45.0, 50.2), "a.py::t[1]": (60.0, 90.0), "a.py::t[2]": (3.0, 55.0)}
+    tests = {
+        "a.py::its_last": (45.0, 50.0),
+        "a.py::just_after": (0.2, 50.1),
+        "a.py::t[1]": (60.0, 90.0),
+        "a.py::t[2]": (3.0, 55.0),
+    }
     assert WT.end(workers, tests, wall=104) == {
         "first_worker_done_s": 50,
         "last_test_ended_s": 90,
         "after_it_s": 14,
-        "ended_since": 2,
-        "longest_of_them": {"a.py::t[1]": 60.0, "a.py::t[2]": 3.0},
+        "ended_since": 3,
+        "longest_of_them": {"a.py::t[1]": 60.0, "a.py::t[2]": 3.0, "a.py::just_after": 0.2},
     }
     assert WT.end([_worker(1, 0, 0, 0)], {}, wall=5) == {}, "no worker ran a test"
 
@@ -58,6 +63,8 @@ def test_a_long_case_the_list_does_not_name_is_told_with_its_time():
     """By the case: the sum of 174 short ones is no long test."""
     tests = {
         "a.py::long": (41.0, 0),
+        "a.py::edge": (40.0, 0),
+        "a.py::under": (39.9, 0),
         "a.py::listed[x]": (90.0, 0),
         "a.py::many[x]": (39.0, 0),
         "a.py::many[y]": (39.0, 0),
@@ -67,6 +74,7 @@ def test_a_long_case_the_list_does_not_name_is_told_with_its_time():
     assert WT.unlisted(tests, ["a.py::listed", "a.py::gone"]) == {
         "a.py::one": 70.0,
         "a.py::long": 41.0,
+        "a.py::edge": 40.0,
     }
 
 
@@ -101,11 +109,21 @@ def test_a_run_on_workers_reports_the_split(run):
 
 
 def test_a_run_names_the_tests_of_its_end(pytester, run):
-    pytester.makepyfile(test_long="import time\ndef test_one(): time.sleep(2)\n")
-    got = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2")
+    """The last test of the order ends a second after all others are done, however slow they are."""
+    pytester.makepyfile(
+        test_a="import pathlib, pytest\n@pytest.mark.parametrize('n', range(4))\n"
+        "def test_a(n): pathlib.Path(f'done{n}').touch()\n",
+        test_z="import pathlib, time\ndef test_one():\n"
+        "    while len(list(pathlib.Path().glob('done*'))) < 4: time.sleep(0.05)\n"
+        "    time.sleep(1)\n",
+    )
+    got = pytester.runpytest_subprocess(
+        "-p", "no:cacheprovider", "-n", "2", "test_a.py", "test_z.py"
+    )
+    got.assert_outcomes(passed=5)
     (line,) = [one for one in got.outlines if one.startswith(WT.END)]
     told = json.loads(line.removeprefix(WT.END))
-    assert told["longest_of_them"]["test_long.py::test_one"] >= 2
+    assert told["longest_of_them"]["test_z.py::test_one"] >= 1
     assert told["first_worker_done_s"] < told["last_test_ended_s"]
     assert not [one for one in got.outlines if one.startswith(WT.UNLISTED)], "no list was given"
 
@@ -120,6 +138,7 @@ def test_only_a_whole_run_names_what_its_list_misses(pytester, run, whole, told)
     )
     pytester.makepyfile(test_long="import time\ndef test_one(): time.sleep(1.2)\n")
     got = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2")
+    got.assert_outcomes(passed=5)
     lines = [one for one in got.outlines if one.startswith(WT.UNLISTED)]
     assert bool(lines) is told
     if told:
