@@ -131,8 +131,24 @@ def _line_deltas(line: str) -> tuple[int, int]:
     return 1, 1
 
 
+def _cut_at(lines: list[str], room: int) -> int:
+    """How many of ``lines`` the piece keeps; the last of them no longer fits. Best is the last
+    line after a blank one with the least indentation, where a function usually begins: a reviewer
+    who sees half of one reports that the other half is missing (B345c5d7bbf). A place in the first
+    half of ``room`` is not taken, so that a file does not become many small requests."""
+    best, used, indent = len(lines) - 1, 0, sys.maxsize
+    for k, ln in enumerate(lines):
+        code = ln[1:].rstrip()  # the first character is the diff's own
+        if k and 2 * used >= room and code and not lines[k - 1][1:].strip():
+            deep = len(code) - len(code.lstrip())
+            if deep <= indent:
+                best, indent = k, deep
+        used += len(ln)
+    return best
+
+
 def _split_hunk(hunk: str, budget: int) -> list[str]:
-    """One hunk (its ``@@`` header line first) split at line boundaries into sub-hunks no
+    """One hunk (its ``@@`` header line first) split between lines (`_cut_at`) into sub-hunks no
     longer than ``budget`` chars, each carrying a recomputed ``@@`` range. A hunk whose
     header is not a git range comes back whole: there is no correct way to renumber it.
 
@@ -156,9 +172,11 @@ def _split_hunk(hunk: str, budget: int) -> list[str]:
     groups: list[list[str]] = [[]]
     size = 0
     for ln in lines:
-        if groups[-1] and size + len(ln) > room:
-            groups.append([])
-            size = 0
+        while groups[-1] and size + len(ln) > room:
+            keep = _cut_at([*groups[-1], ln], room)
+            groups.append(groups[-1][keep:])
+            del groups[-2][keep:]
+            size = sum(map(len, groups[-1]))
         groups[-1].append(ln)
         size += len(ln)
     if len(groups) == 1:
@@ -244,6 +262,21 @@ def split_diff(diff: str, max_chars: int) -> list[str]:
         else:
             packed.append(piece)
     return packed
+
+
+def cut_note(chunks: list[str], n: int, sent: str) -> str:
+    """What part ``n`` (1-based) of ``chunks`` says of a file it holds only a part of, "" when its
+    files are whole. ``sent`` is the text that goes out: a half of the part when it is retried."""
+    if sent != chunks[n - 1]:
+        return "This part was cut again to fit: it can begin or end inside a function."
+    files, said = chunk_files(sent), []
+    before = chunk_files(chunks[n - 2]) if n > 1 else []
+    after = chunk_files(chunks[n]) if n < len(chunks) else []
+    if files and before[-1:] == files[:1]:
+        said.append(f"{files[0]} goes on from part {n - 1}")
+    if files and after[:1] == files[-1:]:
+        said.append(f"{files[-1]} goes on in part {n + 1}")
+    return f"{'; '.join(said)}." if said else ""
 
 
 def _chunk_budget(rev: Reviewer) -> int:
