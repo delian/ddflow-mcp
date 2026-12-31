@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
 from ..api._base import load_scope, missing_item_hint, read_memo
@@ -55,6 +56,15 @@ def _call(cmd: Command, args: dict[str, Any], ctx: Any) -> Any:
     if policy is not None and policy.call_kwargs is not None:
         more.update(policy.call_kwargs(ctx))
     return cmd.call(ctx.repo, args, ctx.requested_agent, **more)
+
+
+def _one_load(cmd: Command) -> AbstractContextManager[None]:
+    """The scope a `CliPolicy.one_load` command runs in; no other start imports it."""
+    if cmd.cli is None or not cmd.cli.one_load:
+        return nullcontext()
+    from ..api.surf_context import log_view
+
+    return log_view()
 
 
 def _run_policy(cmd: Command, args: dict[str, Any], out: Any, ctx: Any) -> int:
@@ -99,7 +109,8 @@ def run(cmd: Command, ns: argparse.Namespace, ctx: Any) -> int:
     with a ``cli`` policy prints as that says instead (`_run_policy`)."""
     args = arguments(cmd, ns)
     with read_memo(), load_scope():  # one validated State per command (B38f7effd99)
-        out = _call(cmd, args, ctx)
+        with _one_load(cmd):
+            out = _call(cmd, args, ctx)
     if out.exit == FAIL and out.reason:
         out.reason = missing_item_hint(out.reason, ctx.repo)
     if cmd.cli is not None:

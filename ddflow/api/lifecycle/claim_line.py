@@ -5,9 +5,14 @@ Part of `ddflow.api.lifecycle`; split from `claim` to keep that module under its
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
+from ...infra.log import contention
 from ...services import leases as L
 from ...services import waits as WT
 
@@ -46,10 +51,9 @@ def _with_notes(out: O.Outcome, notes: list) -> O.Outcome:
     return out
 
 
-def _prior_lease(st, cfg, item: str, me: str):
-    """(the item's lease as folded, whether it is a LIVE one of ``me``'s). A holder
+def _prior_lease(it, cfg, me: str):
+    """(the lease of ``it``, the item as folded, whether it is a LIVE one of ``me``'s). A holder
     re-claiming its own live lease only renews it."""
-    it = st.items.get(item)
     prior = it.lease if it is not None else None
     live = bool(prior and prior.holder == me and prior.live(time.time(), cfg.lease.grace_s))
     return prior, live
@@ -63,3 +67,51 @@ def _blocking_items(st, cfg, item: str, want, me: str) -> list[str]:
     now = time.time()
     clash = L.glob_clash(st, cfg, it, me, list(want if want is not None else it.globs), now)
     return [clash[0]] if clash else [item]
+
+
+# -- where the time of a slow claim went (B71603d3742: one took five minutes, nothing told why) --
+
+
+class _Took:
+    """The seconds of each step of one claim, and what the log made it wait for."""
+
+    def __init__(self, waits: dict[str, float]) -> None:
+        self._from = self._last = CLOCK.monotonic()
+        self._waits = waits
+        self.steps: dict[str, float] = {}
+
+    def step(self, name: str) -> None:
+        """``name`` ends here."""
+        now = CLOCK.monotonic()
+        self.steps[name] = self.steps.get(name, 0.0) + now - self._last
+        self._last = now
+
+    def slow(self, over_s: float) -> dict[str, Any]:
+        """The record of a claim that took ``over_s`` seconds or more, else {}."""
+        total = CLOCK.monotonic() - self._from
+        if total < over_s:
+            return {}
+        took = {
+            "total_s": round(total, 1),
+            "steps": {name: round(s, 1) for name, s in self.steps.items()},
+            "lock_wait_s": round(self._waits["wait_s"], 1),
+            "read_again": int(self._waits["again"]),
+        }
+        return {**took, "said": _slow_line(took)}
+
+
+@contextmanager
+def _timed() -> Iterator[_Took]:
+    with contention() as waits:
+        yield _Took(waits)
+
+
+def _slow_line(took: dict[str, Any]) -> str:
+    """``took`` in one line, the dearest step first."""
+    steps = sorted(took["steps"].items(), key=lambda kv: -kv[1])
+    parts = ", ".join(f"{name} {s:g} s" for name, s in steps if s)
+    return (
+        f"slow: this claim took {took['total_s']:g} s ({parts}); of that {took['lock_wait_s']:g} s "
+        f"waiting for the events lock, and the log was read again {took['read_again']} time(s) "
+        "because others wrote meanwhile"
+    )

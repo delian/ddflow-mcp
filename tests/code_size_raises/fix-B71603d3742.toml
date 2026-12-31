@@ -1,0 +1,2 @@
+bytes = 7424
+reason = "a claim loads the log once, says where a slow one spent its time, and asks git once for a range"

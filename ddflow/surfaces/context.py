@@ -194,7 +194,7 @@ class Ctx:
         """
         if self._where is None:
             self.tree_owner = surf.foreign_tree_owner(
-                self.repo, self._start, self.log.agent_id, self.log.read_all()
+                self.repo, self._start, self.log.agent_id, surf.view_events(self.log)
             )
             self._where = self.repo if self.tree_owner else self._start
         return self._where

@@ -44,7 +44,9 @@ class CliPolicy:
       the tree the caller stands in) that ``render(out, args)`` is not given; ``None``
       prints nothing;
     * ``call_kwargs(ctx)``: more keyword arguments for ``call``, which only the CLI knows (the
-      directory the caller's shell stands in).
+      directory the caller's shell stands in);
+    * ``one_load``: everything of the command, from working out where its caller stands, reads the
+      event log once and then follows it (`services.logview.log_view`).
     """
 
     shown: tuple[int, ...] | Callable[[Any], bool] | None = None
@@ -54,6 +56,7 @@ class CliPolicy:
     body: Callable[..., Any] | None = None
     human: Callable[..., str] | None = None
     call_kwargs: Callable[..., Mapping[str, Any]] | None = None
+    one_load: bool = False
 
 
 @dataclass(frozen=True)
