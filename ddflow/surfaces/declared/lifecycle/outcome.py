@@ -316,8 +316,8 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "force",
                 type="boolean",
-                help="Land although unit_tests failed or a check never ran, or gates are unsettled that [merge].require_gates holds; recorded as merge.forced. An agent also needs `approval`.",
-                cli_help="land although unit_tests failed or a check never ran, or gates are unsettled that [merge].require_gates holds (recorded as merge.forced). An agent also passes --approval",
+                help="Land although unit_tests failed or a check has no result, or gates are unsettled that [merge].require_gates holds; recorded as merge.forced. An agent also needs `approval`.",
+                cli_help="land although unit_tests failed or a check has no result, or gates are unsettled that [merge].require_gates holds (recorded as merge.forced). An agent also passes --approval",
             ),
             Param(
                 "approval",
