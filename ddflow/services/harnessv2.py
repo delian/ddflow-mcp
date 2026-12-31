@@ -132,6 +132,9 @@ class Headless:
     #: Fixed, NON-secret values a route lane sets (copilot COPILOT_PROVIDER_TYPE = openai).
     lane_env: dict[str, str] = field(default_factory=dict)
     exit_codes: dict[str, str] = field(default_factory=dict)  #: code -> meaning
+    #: Tool error text -> the known ddflow bug: a call that fails with it MAY STILL HAVE RUN, so the
+    #: lane's brief says to check first and its result counts such calls.
+    ran_anyway_errors: dict[str, str] = field(default_factory=dict)
     #: Flag giving a run a PRIVATE server that ends with it, where the agent otherwise uses a
     #: shared background service that outlives the run; absent = no such service.
     standalone_flag: str = ""

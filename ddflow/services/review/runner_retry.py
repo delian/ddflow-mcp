@@ -60,7 +60,7 @@ def _retry_empty(
 
 
 def _halves(piece: str) -> list[str]:
-    """``piece`` in two (by file, then by hunk, as `split_diff` always does), or [] when it
+    """``piece`` in two or three (by file, then by hunk, as `split_diff` always does), or [] when it
     does not split into parts that together carry every file header: halves missing a file
     would let the chunk count as reviewed without it (split_diff no longer drops a hunkless
     section, B779270c994; this stays as the invariant check, not as a workaround). No header at
