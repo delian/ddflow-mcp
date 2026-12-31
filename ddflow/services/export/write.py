@@ -433,11 +433,12 @@ def append_entries(
     return WriteResult(result.path, result.rel, result.action, result.code, result.diff, registered)
 
 
-def register_append_only(repo: Path | str, rel: str) -> bool:
+def register_append_only(repo: Path | str, rel: str, tree: Path | None = None) -> bool:
     """Add ``rel`` to the committed ``[lease].append_only_globs`` (and its ``merge=union``
-    line). True if it was added, False if already there."""
+    line). True if it was added, False if already there. ``tree``: the checkout whose
+    committed file is read and written (`files_tree`), by default ``repo``."""
 
-    have = committed_append_only(Path(repo))
+    have = committed_append_only(Path(tree or repo))
     if rel in have:
         return False
     # The committed write also brings `.gitattributes` up to date (`merge=union`).
@@ -445,6 +446,7 @@ def register_append_only(repo: Path | str, rel: str) -> bool:
         Path(repo),
         SetPairs([("lease.append_only_globs", [*have, rel])]),
         guards=Guards(workflow=False),
+        tree=tree,
     )
     if res.error:
         raise ExportError(
