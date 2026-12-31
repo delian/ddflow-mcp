@@ -108,11 +108,12 @@ def _drive(tmp_path: Path, plugin: Path, door: str, commands: list[str]) -> dict
 @pytest.mark.parametrize("door", DOORS)
 @pytest.mark.parametrize("kind", KINDS)
 def test_five_parallel_calls_take_about_as_long_as_one(tmp_path, kind, door):
-    plugin = _plugin(tmp_path, kind, _python(_CHECK, "2"))
+    plugin = _plugin(tmp_path, kind, _python(_CHECK, "3"))
     one = _drive(tmp_path, plugin, door, ["ls"])
     five = _drive(tmp_path, plugin, door, ["ls"] * 5)
     assert all(c["started"] for c in five["done"])
-    assert one["seconds"] >= 2 and five["seconds"] < 3 * one["seconds"], (one, five)
+    # one after another they cannot take under 15 s, whatever the load: under 13 s they overlapped
+    assert one["seconds"] >= 3 and five["seconds"] < 13, (one, five)
 
 
 @pytest.mark.parametrize("door", DOORS)
@@ -131,7 +132,7 @@ def test_a_refusal_arrives_before_its_call_starts(tmp_path, kind, door):
 def test_the_timeout_holds_and_the_call_is_allowed(tmp_path, kind, check):
     plugin = _plugin(tmp_path, kind, _python(check), timeout_s=1)
     got = _drive(tmp_path, plugin, "server", ["ls"])
-    assert got["done"][0]["started"] and got["seconds"] < scaled(8), got
+    assert got["done"][0]["started"] and 1 <= got["seconds"] < scaled(8), got
     if kind == "lane":
         assert "no answer from the check within 1 s" in got["said"][0]
 
@@ -159,16 +160,26 @@ def _two_launchers(tmp_path: Path, first: list[str], timeout_s: int) -> Path:
     return p
 
 
-def test_the_next_launcher_answers_when_the_first_cannot_start(tmp_path):
-    plugin = _two_launchers(tmp_path, [str(tmp_path / "no-such-program")], 60)
+@pytest.mark.parametrize("first", ["cannot-start", "hangs"])
+def test_the_next_launcher_is_asked_as_before(tmp_path, first):
+    """A first launcher that could not start, or timed out, is no verdict: the next one is asked,
+    and its refusal stands."""
+    argv = [str(tmp_path / "no-such-program")] if first == "cannot-start" else _python(_DEAF)
+    plugin = _two_launchers(tmp_path, argv, 1)
     got = _drive(tmp_path, plugin, "server", ["forbidden"])
     assert not got["done"][0]["started"]
+    assert got["done"][0]["error"] == "ddflow: refused: forbidden"  # the second one's own words
 
 
-def test_after_a_timeout_no_second_launcher_waits_again(tmp_path):
-    plugin = _two_launchers(tmp_path, _python(_DEAF), 1)
-    got = _drive(tmp_path, plugin, "server", ["forbidden"])
-    assert got["done"][0]["started"]  # not judged: the time the person set was already spent
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_refusal_survives_much_output_on_both_streams(tmp_path, kind):
+    """The blocking call allowed a megabyte on EACH stream."""
+    loud = (
+        "import sys\nsys.stdin.read()\nsys.stdout.write('o' * 700_000)\n"
+        "sys.stderr.write('e' * 700_000)\nsys.exit(2)\n"
+    )
+    got = _drive(tmp_path, _plugin(tmp_path, kind, _python(loud)), "server", ["ls"])
+    assert not got["done"][0]["started"] and got["done"][0]["error"] == "e" * 700_000
 
 
 def test_only_the_tool_check_is_asynchronous():

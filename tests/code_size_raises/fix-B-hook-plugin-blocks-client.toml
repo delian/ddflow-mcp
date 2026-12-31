@@ -1,2 +1,2 @@
-bytes = 2761
+bytes = 2779
 reason = "the plugins ask their pre-tool check without blocking the client; one shared copy of the helper"

@@ -9,19 +9,20 @@ from __future__ import annotations
 ASK = """// Runs argv with `input` on stdin without blocking the client; the caller awaits the answer. It
 // resolves as the blocking call did: {status, stdout, stderr, error}. Past TIMEOUT_MS the process is
 // killed outright and error.code is ETIMEDOUT, also when a child of it still holds the pipes.
-const MAX_OUTPUT = 1024 * 1024;
+const MAX_OUTPUT = 1024 * 1024; // bytes, on each stream
 
 function ask(argv, input, env) {
   return new Promise((resolve) => {
     let child;
     let timer;
     let settled = false;
-    let stdout = "";
-    let stderr = "";
+    const out = [[], []]; // stdout and stderr, as the bytes came
+    const size = [0, 0];
     const done = (status, code) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      const [stdout, stderr] = out.map((chunks) => Buffer.concat(chunks).toString("utf8"));
       resolve({ status, stdout, stderr, error: code ? { code } : undefined });
     };
     const giveUp = (code) => {
@@ -30,9 +31,10 @@ function ask(argv, input, env) {
       child.unref();
       done(null, code);
     };
-    const keep = (text) => {
-      if (stdout.length + stderr.length + text.length > MAX_OUTPUT) giveUp("ENOBUFS");
-      return text;
+    const keep = (stream) => (bytes) => {
+      size[stream] += bytes.length;
+      if (size[stream] > MAX_OUTPUT) return giveUp("ENOBUFS");
+      out[stream].push(bytes);
     };
     try {
       child = spawn(argv[0], argv.slice(1), { env });
@@ -42,8 +44,8 @@ function ask(argv, input, env) {
     child.on("error", (e) => done(null, e.code || "EUNKNOWN"));
     child.on("close", (status) => done(status));
     if (!child.stdin || !child.stdout || !child.stderr) return; // the error event follows
-    child.stdout.setEncoding("utf8").on("data", (text) => (stdout += keep(text)));
-    child.stderr.setEncoding("utf8").on("data", (text) => (stderr += keep(text)));
+    child.stdout.on("data", keep(0));
+    child.stderr.on("data", keep(1));
     child.stdin.on("error", () => {}); // a check that exits without reading its input
     timer = setTimeout(() => giveUp("ETIMEDOUT"), TIMEOUT_MS);
     child.stdin.end(input);

@@ -94,7 +94,6 @@ function launch(event, payload) {
         killSignal: "SIGKILL", // a hook that ignores SIGTERM would hold the client all the same
         env: { ...process.env, ...(c.env || {}) },
       });
-      if (r.error && r.error.code === "ETIMEDOUT") return null; // the wait is spent: no second one
       if (r.error) continue;
       return r;
     } catch (e) {}
@@ -118,7 +117,7 @@ async function guard(sessionID, tool, args, cwd) {
   for (const c of LAUNCH) {
     const argv = [...c.argv, "pre_tool", "--harness", HARNESS];
     const r = await ask(argv, input, { ...process.env, ...(c.env || {}) });
-    if (r.error && r.error.code !== "ETIMEDOUT") continue; // it could not run: the next one
+    if (r.error) continue; // it could not run or gave no answer in time: the next one, as before
     if (r.status === 2) throw new Error((r.stderr || "").trim() || "ddflow: refused");
     return;
   }
