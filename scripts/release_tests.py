@@ -17,12 +17,11 @@ import argparse
 import json
 import re
 import shlex
-import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
+from ddflow.adapters import fsio, proc
 from ddflow.config import Config
 from ddflow.services import suitelock as SL
 from ddflow.services import workers as WK
@@ -46,15 +45,14 @@ def _run(command: str, repo: Path, log: Path) -> tuple[int, list[str]]:
     with log.open("a", encoding="utf-8") as kept:
         kept.write(f"$ {command}\n")
         sys.stdout.write(f"$ {command}\n")
-        with subprocess.Popen(
-            command, shell=True, cwd=repo, text=True, errors="replace",
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        ) as proc:  # fmt: skip
-            for line in proc.stdout:
+        with proc.popen(
+            f"{command} 2>&1", shell=True, cwd=repo, text=True, errors="replace", stdout=proc.PIPE
+        ) as child:
+            for line in child.stdout:
                 sys.stdout.write(line)
                 kept.write(line)
                 lines.append(line)
-    return proc.returncode, lines
+    return child.returncode, lines
 
 
 def _suite(command: str, repo: Path, log: Path, cache: Path) -> tuple[int, list[str], list[str]]:
@@ -86,13 +84,13 @@ def _no_second_run(code: int, lines: list[str], failed: list[str], most: int) ->
 
 
 def check(repo: Path, pytest_words: str, tests: str, most: int, log: Path) -> int:
-    with tempfile.TemporaryDirectory(prefix="ddflow-release-") as scratch:
+    with fsio.scratch_dir("ddflow-release-") as scratch:
         cfg = Config.load(repo)
         with SL.hold(cfg, "release check", scope="unit_tests"):
             command, _ = WK.settle(
                 f"{pytest_words} {tests} -n {WK.PLACEHOLDER}", cfg, holding_suite=True
             )
-            code, lines, failed = _suite(command, repo, log, Path(scratch) / "first")
+            code, lines, failed = _suite(command, repo, log, scratch / "first")
             if code == 0:
                 return 0
             if why := _no_second_run(code, lines, failed, most):
@@ -102,7 +100,7 @@ def check(repo: Path, pytest_words: str, tests: str, most: int, log: Path) -> in
             print(f"\n== {len(failed)} failed test(s), run once more alone")
             words = " ".join(shlex.quote(i) for i in failed)
             code, said, again = _suite(
-                f"{pytest_words} -n 0 {words}", repo, log, Path(scratch) / "again"
+                f"{pytest_words} -n 0 {words}", repo, log, scratch / "again"
             )
     return _second_verdict(code, said, failed, again)
 
