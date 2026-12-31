@@ -7,6 +7,9 @@ only: `ddflow config --explain` has what each one means. The `default-toml` pin 
 current; rewrite them with
 
     uv run python -m ddflow.views.default_toml          (--check: exit 1 when one is stale)
+
+Ports and adapters: no new port. Reading goes through `config_sections/_layers` (the TOML port), writing
+through `infra.fsio.atomic_write`.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Iterable
 from dataclasses import fields
+from pathlib import Path
 
 from ..config import Config
 from ..config_sections._layers import PACKAGED_DIR, dropin_files
@@ -79,15 +83,21 @@ def files() -> dict[str, str]:
 
 
 def on_disk() -> dict[str, str]:
-    """File name -> its text as it is, `{}` when the folder cannot be read; what is no regular file (a
-    read could block on it) counts as missing. Undecodable bytes are replaced, so a damaged file reads
-    as stale and the write that repairs it can still run."""
+    """File name -> its text as it is, `{}` when the folder cannot be listed; what is no regular file (a
+    read could block on it) counts as missing. Undecodable bytes are replaced and an unreadable file
+    is empty, so a damaged one reads as stale, hides no other, and the write that repairs it can run."""
     try:
-        return {
-            p.name: p.read_bytes().decode("utf-8", "replace") for p in dropin_files(PACKAGED_DIR)
-        }
+        found = dropin_files(PACKAGED_DIR)
     except (OSError, RuntimeError):  # a permission error or a symlink loop: as good as missing
         return {}
+    return {p.name: _text(p) for p in found}
+
+
+def _text(path: Path) -> str:
+    try:
+        return path.read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return ""
 
 
 def current() -> str:

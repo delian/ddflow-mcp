@@ -260,6 +260,39 @@ def dropin_files(directory: Path) -> list[Path]:
     return sorted(p for p in root.glob("*.toml") if p.is_file())
 
 
+def read_joined(found: list[Path]) -> dict[str, Any]:
+    """The tables of ``found`` parsed as ONE text: every command loads them, and a parser started once
+    per file took twice as long. `{}` when that would not surely read as file by file (a file that does
+    not begin with a table or whose table is not in the result, conflict markers, a table in two files,
+    a file that cannot be read, bad TOML): `read_dropin_dir` then reads them one at a time and names the file at fault."""
+    try:
+        texts = [_layer_text(p).lstrip() for p in found]
+    except (OSError, ValueError):  # unreadable, or no UTF-8
+        return {}
+    tables = []
+    for text in texts:
+        first = next((ln for ln in text.splitlines() if ln and not ln.startswith("#")), "").strip()
+        if not (first.startswith("[") and first.endswith("]")):
+            return {}
+        tables.append(first.strip("[]").split("."))
+    whole = "\n".join(texts)
+    if has_conflict_markers(whole):
+        return {}
+    try:
+        read = TomlLibIo().loads(whole)
+    except ValueError:
+        return {}
+    return read if all(_holds(read, path) for path in tables) else {}
+
+
+def _holds(read: dict[str, Any], path: list[str]) -> bool:
+    """Whether the table ``path`` is there: a string left open in one file would swallow the next."""
+    at: Any = read
+    for name in path:
+        at = at.get(name) if isinstance(at, dict) else None
+    return isinstance(at, dict)
+
+
 def read_dropin_dir(directory: Path, *, same_table: str = "error") -> dict[str, Any]:
     """The merged tables of every `*.toml` in ``directory``, read in name order (the systemd
     `.d` model: the directory is the unit of ownership, the name orders it). A directory that

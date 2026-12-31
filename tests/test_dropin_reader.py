@@ -425,3 +425,12 @@ def test_an_open_string_never_swallows_the_file_after_it(tmp_path, layout, capsy
     layout(tmp_path / "default.toml", d)
     assert _packaged.packaged() == {}
     assert "agent.toml" in capsys.readouterr().err
+
+
+def test_a_file_that_is_no_text_is_named(tmp_path, layout, capsys):
+    d = tmp_path / "default.d"
+    _put(d, "agent.toml", '[agent]\nid = ""\n')
+    (d / "lease.toml").write_bytes(b'[lease]\nnote = "\xff"\n')
+    layout(tmp_path / "default.toml", d)
+    assert _packaged.packaged() == {}
+    assert "lease.toml" in capsys.readouterr().err

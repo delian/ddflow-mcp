@@ -175,12 +175,27 @@ def test_a_file_no_section_owns_is_stale_and_goes(generated, capsys):
     assert not (generated / "no-such-section.toml").exists()
 
 
+def test_one_unreadable_file_hides_no_other(generated, monkeypatch):
+    extra = generated / "no-such-section.toml"
+    extra.write_text("[no-such-section]\n", "utf-8")
+    real = Path.read_bytes
+
+    def read(self):
+        if self == extra:
+            raise PermissionError(13, "denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    assert DT.stale() == ["no-such-section.toml"]
+    assert DT.write() is True and not extra.exists() and DT.stale() == []
+
+
 def test_a_write_touches_only_the_files_that_changed(generated):
     before = {p.name: p.stat().st_ino for p in generated.iterdir()}
     (generated / "lease.toml").write_text("stale\n", "utf-8")
     DT.write()
     after = {p.name: p.stat().st_ino for p in generated.iterdir()}
-    assert {n for n in after if after[n] != before[n]} <= {"lease.toml"} and set(after) == set(
+    assert {n for n in after if after[n] != before[n]} == {"lease.toml"} and set(after) == set(
         before
     )
 
