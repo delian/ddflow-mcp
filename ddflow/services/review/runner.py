@@ -60,6 +60,7 @@ from .runner_race import (  # noqa: F401  (the names this module's callers and t
     _retryable,
 )
 from .runner_retry import (  # noqa: F401  (the names this module's callers and tests still read here)
+    _MOST_EXTRA,
     _answered,
     _answered_too_few,
     _halves,
@@ -460,11 +461,13 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
         progress.round_started = time.time()
         partial: dict[int, list[str]] = {}
         dropped = _answered_too_few(first, retry_min_answered)
-        if dropped:
+        if dropped and len(retried) > rev.halve_up_to:
             results = _not_retried(first, dropped, progress._say, rev.name)
         else:
+            # few lost chunks say little of the reviewer: they get one round, within hard bounds
+            few = {"rounds": 1, "most": _MOST_EXTRA} if dropped else {"rounds": split_rounds}
             results = _retry_truncated(
-                rev,
+                dataclasses.replace(rev, hedge=1) if dropped else rev,
                 system,
                 [chunks[n - 1] for n in wanted],
                 first,
@@ -473,7 +476,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
                 on_tick=lambda _parts: progress.tick(retried, " on retry"),
                 tree=tree,
                 tick_s=tick_s,
-                rounds=split_rounds,
+                **few,
                 partial=partial,
                 secret_patterns=secret_patterns,
                 origin=res.origin,

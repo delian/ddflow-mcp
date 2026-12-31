@@ -19,6 +19,10 @@ from .runner_race import _retryable
 #: How often a chunk that came back empty is asked again.
 _EMPTY_RETRIES = 2
 
+#: The most requests the halving of a few lost chunks may add to a round that answered too few
+#: (`Reviewer.halve_up_to`): 3 parts for each of 8.
+_MOST_EXTRA = 24
+
 
 def _marked(user: str, n: int) -> str:
     """``user`` with a line that makes the request a new one and asks for nothing: an endpoint that
@@ -88,6 +92,7 @@ def _retry_truncated(
     started: float,
     *,
     rounds: int = 1,
+    most: int = 0,
     partial: dict[int, list[str]] | None = None,
     **race_kw: Any,
 ) -> list[tuple[str, str]]:
@@ -106,6 +111,7 @@ def _retry_truncated(
     unchanged. A chunk some parts of which never came back is unreviewed with the reason
     and how many parts did; the replies of the parts that did are put in ``partial[i]`` so
     their findings are kept (bug B587e607ad9: a ~4.5k-char chunk looped for 1800 s twice).
+    ``most`` (> 0) bounds the requests of a round: a chunk whose parts no longer fit stays lost.
     """
     lost = [i for i, (_c, err) in enumerate(results) if _retryable(err)]
     if not lost:
@@ -114,7 +120,7 @@ def _retry_truncated(
     parts: dict[int, list[list[str]]] = {i: [[chunks[i], *results[i]]] for i in lost}
     tried: set[int] = set()
     for _rnd in range(max(1, rounds)):  # below 1 is read as 1: a lost chunk gets one go
-        todo, grown = _halve_lost(lost, parts)
+        todo, grown = _halve_lost(lost, parts, most)
         if not todo:
             break
         parts = grown
@@ -127,7 +133,7 @@ def _retry_truncated(
             parts[i][k][1:] = [content, err]
         if not any(_answered(content, err) for content, err in again):
             break  # nothing came back: a further halving round would pay for the same wall
-    return _joined(results, lost, parts, tried, partial)
+    return _joined(results, lost, parts, tried, partial, most)
 
 
 def _answered(content: str, err: str) -> bool:
@@ -136,17 +142,18 @@ def _answered(content: str, err: str) -> bool:
 
 
 def _halve_lost(
-    lost: list[int], parts: dict[int, list[list[str]]]
+    lost: list[int], parts: dict[int, list[list[str]]], most: int = 0
 ) -> tuple[list[tuple[int, int]], dict[int, list[list[str]]]]:
     """(the (chunk, part) pairs to send, every lost chunk's parts after halving): each part
-    lost to size is replaced by its halves; one that does not split stays as it was."""
+    lost to size is replaced by its halves; one that does not split, or whose halves would make
+    more than ``most`` (> 0) requests, stays as it was."""
     todo: list[tuple[int, int]] = []
     grown: dict[int, list[list[str]]] = {}
     for i in lost:
         cur: list[list[str]] = []
         for piece, content, err in parts[i]:
             pieces = _halves(piece) if _retryable(err) else []
-            if not pieces:
+            if not pieces or 0 < most < len(todo) + len(pieces):
                 cur.append([piece, content, err])
                 continue
             for sub in pieces:
@@ -156,7 +163,7 @@ def _halve_lost(
     return todo, grown
 
 
-def _joined(results, lost, parts, tried, partial) -> list[tuple[str, str]]:
+def _joined(results, lost, parts, tried, partial, most=0) -> list[tuple[str, str]]:
     """Each lost chunk's parts joined back into one reply, or its error with what the retry
     did; the replies of the parts that did come back go to ``partial``."""
     out = list(results)
@@ -171,7 +178,11 @@ def _joined(results, lost, parts, tried, partial) -> list[tuple[str, str]]:
         # An empty or off-contract part has no error of its own: report the original failure.
         why = err or results[i][1]
         if i not in tried:
-            note = "not retried: the chunk does not split"
+            fits = not _halves(mine[0][0]) or not most
+            why_not = (
+                "the chunk does not split" if fits else "the requests of this retry are used up"
+            )
+            note = f"not retried: {why_not}"
         elif len(mine) > 1 or good:
             note = f"retried in {len(mine)} part(s), {len(good)} reviewed; the rest is unreviewed"
         else:
