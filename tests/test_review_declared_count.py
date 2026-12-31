@@ -53,6 +53,8 @@ def _reply(*heads: str, declared: int | None = None) -> str:
         # lan-kimi-gates
         ("FINDING: LOW tests/test_harness_session.py:575", "LOW", "tests/test_harness_session.py:575"),
         ("FINDING 1 HIGH **ddflow/x.py:12**", "HIGH", "ddflow/x.py:12"),
+        ("FINDING 1 HIGH __init__.py:42", "HIGH", "__init__.py:42"),
+        ("**FINDING LOW ddflow/a.py:__init__**", "LOW", "ddflow/a.py:__init__"),
         # the exact form, of all
         ("FINDING HIGH ddflow/a.py:1", "HIGH", "ddflow/a.py:1"),
     ],

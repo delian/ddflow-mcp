@@ -73,7 +73,7 @@ def _near(start: str) -> re.Pattern[str]:
     """A finding's line as models also write it, after ``start``: numbered, in bold, as a heading or
     a list item, with dashes, and with the severity in brackets, as the prompt itself once showed it
     (B-review-declared-findings-unparsed). In capitals only: prose says "finding" too."""
-    head = rf"^{start}(?:#{{1,6}}[ \t]+|[-*][ \t]+)?(?:\*\*|__)?FINDING\b"
+    head = rf"^{start}(?:#{{1,6}}[ \t]+|[-*][ \t]+)?(?:\*\*)?FINDING\b"
     severity = (
         r"[<\[(*]*(?:severity:[ \t]*)?(HIGH|MEDIUM|LOW)\b(?:\|(?:HIGH|MEDIUM|LOW)\b)*[>\])*]*"
     )
@@ -552,7 +552,7 @@ def _chat_openai(rev: Reviewer, system: str, user: str, timeout_s: float) -> tup
 def _place(said: str) -> str:
     """The location without the marks around it (`<a.py:1>`, `[a.py:1]`, the end of a bold line), and
     a rule's id that stands before it put behind."""
-    said = re.sub(r"^(?:\*\*|__)|(?:\*\*|__)[ \t]*$", "", said.strip()).strip()
+    said = re.sub(r"^\*\*|\*\*$", "", said.strip()).strip()
     said = re.sub(r"^(\[[\w-]+\])[ \t]+(\S.*)$", r"\2 \1", said)
     return re.sub(r"^(?:<([^<>\n]+)>|\[([^\[\]\n]*[./][^\[\]\n]*)\])", r"\1\2", said).strip()
 
