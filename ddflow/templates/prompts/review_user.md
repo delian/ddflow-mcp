@@ -29,6 +29,11 @@ Verify absence in the reviewed revision before claiming that any of these is mis
 When the surrounding source is unavailable, report defects supported by the evidence shown.
 
 ## Diff (part {{ chunk_index }} of {{ chunk_total }})
+{% if cut %}
+
+{{ cut }} Do not report that a file, function or test ends, begins or lacks something at such a
+cut: the rest of it is in the other part.
+{% endif %}
 
 {{ fence }}diff
 {{ diff }}
