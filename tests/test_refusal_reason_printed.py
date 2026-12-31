@@ -29,7 +29,8 @@ def _report(repo: Path) -> str:
 
 def test_the_reason_of_a_refusal_that_is_printed_as_the_answer_is_kept(repo):
     """`ddflow job run` says why on stdout; the closing report had an empty reason."""
-    assert run_cli(repo, "job", "run", "T1", "true", agent="lane-b")[0] == 3
+    code, out, err = run_cli(repo, "job", "run", "T1", "true", agent="lane-b")
+    assert code == 3 and "held by lane-a" in out and "held by" not in err
     (row,) = RF.store(repo).read().rows
     assert "held by lane-a" in row.reason
 
@@ -49,4 +50,5 @@ def test_a_reviewer_that_is_not_signed_in_is_under_not_done(repo):
     evidence = {"review_unanswered": [{"reviewer": "gemini", "reason": "not signed in"}]}
     gate = {"gate": "standards", "by": LANE, "evidence": evidence, "reason": ""}
     EventLog(repo, LANE).append("gate.passed", "T1", gate)
-    assert "reviewer gemini gave no answer (not signed in)" in _report(repo).split("## Not done")[1]
+    not_done = _report(repo).partition("\n## Not done\n")[2].partition("\n## ")[0]
+    assert "reviewer gemini gave no answer (not signed in)" in not_done
