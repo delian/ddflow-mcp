@@ -83,6 +83,7 @@ def _cut(got: list[str], workers: int, groups: list[list[str]]) -> list[list[str
         (6, 2, [[4, 5]]),
         (40, 4, [[3, 9, 12, 20], [5, 6], [7, 30, 31, 32, 33, 34], [38, 39]]),
         (12, 3, [[0, 5], [1, 6], [2, 7, 8, 9]]),
+        (10, 2, [[0, 1, 2, 3], [4, 5, 6], [7, 8]]),  # the third goes to the next block
     ],
 )
 def test_no_listed_group_is_cut_while_a_block_has_room(tests, workers, groups):
