@@ -2488,7 +2488,7 @@
     --allow-dirty
     --allow-empty        land a branch with no commits ahead of its target (refused by default: it
                          would record the item merged with nothing landed)
-    --force              land although unit_tests failed or a check never ran, or gates are
+    --force              land although unit_tests failed or a check has no result, or gates are
                          unsettled that [merge].require_gates holds (recorded as merge.forced). An
                          agent also passes --approval
     --approval APPROVAL  an agent: 'request' files an approval request for forcing this merge (the
