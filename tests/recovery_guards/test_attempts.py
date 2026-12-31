@@ -14,6 +14,7 @@ from ddflow.core.events import Event
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import recovery as SR
+from ddflow.services import recovery_guards as GUARDS
 from ddflow.services.leases.common import record_expiry_attempt
 
 
@@ -330,3 +331,29 @@ def test_after_effects_run_only_in_safe_mode(repo, auto, expected):
     cfg = _recover_cfg(repo, auto=auto)
     SR.apply(repo, log, "recovery-test", [], cfg, after_effects=lambda: calls.append(1))
     assert len(calls) == expected
+
+
+def test_one_plan_folds_the_log_once_for_its_guards(repo, monkeypatch):
+    """The plan `delta` and `digest` read asks for attempts three times (B508bbe50f6): the kill
+    switch, the counts and the operator plan. One fold serves them."""
+    log = _pg(repo)
+    _resume(log, "T1", "first", 100)
+    state = fold(log.read_all())
+    folds = []
+    real = GUARDS.fold
+    monkeypatch.setattr(GUARDS, "fold", lambda *a, **k: folds.append(1) or real(*a, **k))
+
+    facts, _recoveries, _actions = REPORTING.plan_actions(
+        repo, log, _recover_cfg(repo), state, "reader"
+    )
+
+    assert facts.attempts == {"T1": 1}
+    assert len(folds) == 1, f"{len(folds)} folds for one plan"
+
+
+def test_shared_guard_evidence_is_read_again_once_the_log_grows(repo):
+    log = _pg(repo)
+    _resume(log, "T1", "first", 100)
+    assert SR.attempt_counts(log) == {"T1": 1}
+    EventLog(repo, "another").append("recovery.resumed", "T2", {"lease": "second", "at": _iso(110)})
+    assert SR.attempt_counts(log) == {"T1": 1, "T2": 1}

@@ -19,6 +19,7 @@ from ..core.handlers.recovery import merge_legacy_attempts, resumed_at
 from ..core.model import fold
 from ..core.records import GATE_OUTCOMES
 from ..services.leases.common import _wall_now
+from .logview import view_events
 
 
 def _config(repo: Path, cfg):
@@ -32,9 +33,22 @@ def _attempts(events) -> dict[str, dict[str, float | None]]:
     return merge_legacy_attempts(fold(events, strict=False), events)
 
 
+def _guard_evidence(log):
+    """(attempts, progress), one fold for every guard of a pass (B508bbe50f6). Cached by the
+    log's mark, never a time-sensitive stop or health verdict."""
+    mark = log.mark()
+    cached = getattr(log, "_recovery_guard_evidence", None)
+    if cached is not None and cached[0] == mark:
+        return cached[1]
+    events = view_events(log)
+    evidence = (_attempts(events), _progress_index(events))
+    log._recovery_guard_evidence = (mark, evidence)
+    return evidence
+
+
 def attempt_counts(log) -> dict[str, int]:
     """item -> unique recovery effects. Unrelated jobs and duplicate applies count zero."""
-    return {item: len(events) for item, events in _attempts(log.read_all()).items()}
+    return {item: len(events) for item, events in _guard_evidence(log)[0].items()}
 
 
 def _check_guard_evidence(evidence) -> None:
@@ -181,7 +195,7 @@ def operator_plan(actions, log, cfg, agent: str, *, state=None, clock: Clock | N
         getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
     )
     if attempt_evidence is None:
-        attempt_evidence = _attempts(log.read_all())
+        attempt_evidence = _guard_evidence(log)[0]
     out = []
     for action in actions:
         is_cap = action.evidence.get("effect") == "block" and "cap" in action.evidence

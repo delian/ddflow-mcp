@@ -50,6 +50,7 @@ from ..services.logview import log_view, view_events
 # Keep the established facade while guard evaluation lives in its cohesive module.
 _attempt_stop = _guards._attempt_stop
 _attempts = _guards._attempts
+_guard_evidence = _guards._guard_evidence
 _config = _guards._config
 _has_progress = _guards._has_progress
 _progress_index = _guards._progress_index
@@ -120,18 +121,6 @@ def kill_switch(repo: Path, cfg=None, log=None, *, clock: Clock | None = None) -
 def record_resume(log, item: str, lease_event: str, *, clock: Clock | None = None) -> bool:
     """Record one recovery effect through the caller's clock port, or the default."""
     return _record_resume(log, item, lease_event, clock=clock)
-
-
-def _guard_evidence(log):
-    """Cache parsed evidence by log mark, never a time-sensitive stop/health verdict."""
-    mark = log.mark()
-    cached = getattr(log, "_recovery_guard_evidence", None)
-    if cached is not None and cached[0] == mark:
-        return cached[1]
-    events = view_events(log)
-    evidence = (_attempts(events), _progress_index(events))
-    log._recovery_guard_evidence = (mark, evidence)
-    return evidence
 
 
 def constrain_actions(actions, cfg, repo):
