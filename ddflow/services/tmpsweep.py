@@ -222,25 +222,27 @@ class _Pass:
         lane.measured = self.got.whole = False
 
     def take(self, folder: Path, left: TL.Left, lane: LaneLeft) -> None:
-        """Remove ``left``, unless the time is over or it, or its lane, has come to life since the look. The
-        slow question first: the answers to the others are to be fresh."""
+        """Remove ``left``, unless the time is over or it, or its lane, has come to life since the look."""
+        if self.over():
+            return self.later(left, lane)
+        # once nobody could tell who lives, nothing more goes in this pass
+        if why := self.got.unknown or self.alive(folder.name) or TL.in_use(left):
+            lane.kept.append({"name": left.name, "why": why})
+            return None
         try:
-            self.each()
-            # once nobody could tell who lives, nothing more goes in this pass
-            why = self.got.unknown or TL.changed_since(left, self.each)
+            self.each()  # those questions may have taken the rest of the time
+            stays = remove(self.repo, folder, left, self.scratch, self.each)
         except TooMuch:
             return self.later(left, lane)
-        if why := why or self.alive(folder.name) or TL.in_use(left):
-            lane.kept.append({"name": left.name, "why": why})
-        elif self.over():  # those questions took the rest of the time
-            self.later(left, lane)
-        elif stays := remove(self.repo, folder, left, self.scratch):
-            lane.goes.append(stays)
-            lane.measured = False
-            lane.kept.append({"name": stays, "why": TL.NOT_REMOVED})
-            self.got.failed += 1
-        else:
+        if stays is None:
             self.got.removed.append(f"{folder.name}/{left.name}")
+            return None
+        lane.kept.append({"name": stays.name, "why": stays.why})
+        if stays.why == TL.NOT_REMOVED:
+            lane.goes.append(stays.name)
+            lane.measured = False
+            self.got.failed += 1
+        return None
 
 
 def live_lanes(

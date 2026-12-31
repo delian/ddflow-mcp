@@ -32,7 +32,10 @@ from .tmproot_usage import (
 #: What a run is renamed to, in its lane's folder, before it is removed: a removal that was cut short is
 #: known by it, and the next clean finishes it.
 GONE = "ddflow-gone."
-_GONE_NAME = re.compile(re.escape(GONE) + r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+#: What it is called before that, while it is out of reach and judged for the last time (`_taken`).
+HELD = "ddflow-held."
+_ID = r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+_GONE_NAME, _HELD_NAME = (re.compile(re.escape(name) + _ID) for name in (GONE, HELD))
 
 
 #: Why something stays that nobody could judge.
@@ -75,6 +78,10 @@ def list_lane(lane: Path, scratch: ScratchRule, each: Callable[[], None] = lambd
     trees, half = [], []
     try:
         for d in sorted(counted(lane.iterdir(), each)):
+            if _HELD_NAME.fullmatch(d.name) and is_folder(d):
+                runs.append(
+                    d
+                )  # a pass ended before it had judged this run: it is one like any other
             to = trees if d.name.startswith(scratch.prefix) else half
             if (to is trees or _GONE_NAME.fullmatch(d.name)) and is_folder(d):
                 to.append(d)
@@ -155,62 +162,100 @@ def size_of(left: Left, each: Callable[[], None]) -> int | None:
         return None
 
 
-def changed_since(left: Left, each: Callable[[], None] = lambda: None) -> str:
-    """Why a run without an owner, which might go when it was judged, stays now: the look through its files
-    can take minutes, and one of them may have changed meanwhile, so they are looked through again before
-    it is removed. "" when it may go. ``each`` as in `leftovers`."""
-    if left.size is None:  # its owner is gone, or it is no run
-        return ""
-    try:
-        quiet = look(left.path, left.quiet_since, CLOCK.wall(), each) is not None
-        return "" if quiet else RECENT
-    except OSError:
-        return UNREADABLE if _there(left.path) else ""
-
-
 def in_use(left: Left) -> str:
-    """The last question before a run is removed, and a quick one: has an owner come since the folder was
-    listed, or has one without an owner begun again since `changed_since`? That shows in the run's folder
-    or in one directly in it, where a new test has its own. "" when it may go."""
-    if not _RUN_DIR.fullmatch(left.path.name):
+    """Why a run stays that might go when it was judged: an owner has come since the folder was listed. A
+    quick question, asked before the run is touched at all. "" when it may go."""
+    if not _is_run(left.path):
         return ""  # a scratch tree is judged at its turn, what is half removed has no owner
     marks = _marks(left.path, lambda: None)
     if marks is None:
         return UNREADABLE if _there(left.path) else ""
-    if run_in_progress(left.path, marks):
-        return OWNED
-    try:
-        top = [] if marks else [left.path, *left.path.iterdir()]
-        return RECENT if any(p.lstat().st_ctime > left.quiet_since for p in top) else ""
-    except OSError:  # something in it went or came at this moment
-        return RECENT if _there(left.path) else ""
+    return OWNED if run_in_progress(left.path, marks) else ""
 
 
-def remove(repo: Path, lane: Path, left: Left, scratch: ScratchRule) -> str:
-    """Remove ``left``; "" when it is really gone (a removal can fail silently), else the name of what is
-    left of it. A run gets another name first, in one step: half removed under its own it would count as
-    changed a moment ago."""
+def remove(
+    repo: Path,
+    lane: Path,
+    left: Left,
+    scratch: ScratchRule,
+    each: Callable[[], None] = lambda: None,
+) -> Left | None:
+    """Remove ``left``: None when it is really gone (a removal can fail silently), else what is there now,
+    under the name it has now, with why. ``each`` as in `leftovers`; what it raises leaves the run where
+    it was."""
     d = left.path
     if d.parent == lane and d.name.startswith(scratch.prefix):
         _W.git(repo, "worktree", "remove", "--force", str(d))  # registered or not
         IFS.rmtree_owned(d)
         if _there(d):
-            return left.name
+            return Left(d, left.name, NOT_REMOVED)
         # the tree is gone: an owner file that stays is about nothing
         with contextlib.suppress(OSError):
             scratch.marker(d).unlink(missing_ok=True)
-        return ""
+        return None
     if not _GONE_NAME.fullmatch(d.name):
         gone = lane / f"{GONE}{ENTROPY.uuid4()}"
         try:
-            fs.DEFAULT.replace_path(d, gone)
+            if stays := _taken(lane, left, gone, each):
+                return stays
         except FileNotFoundError:  # another clean took it
-            return ""
+            return None
         except OSError:
-            return left.name
+            return Left(d, left.name, NOT_REMOVED)
         d = gone
     IFS.rmtree_owned(d)
-    return d.name if _there(d) else ""
+    return Left(d, d.name, NOT_REMOVED) if _there(d) else None
+
+
+def _taken(lane: Path, left: Left, gone: Path, each: Callable[[], None]) -> Left | None:
+    """Move the run ``left`` to ``gone``, unless it is in use after all: then what stays.
+
+    A look and a removal after it always leave a moment between them, and the look through a million files
+    takes minutes. So the run is first moved out of everybody's reach, in one step, and then judged:
+    what is seen now cannot change any more. One that has changed since the first look goes back to its
+    place. Until that is decided it is called `HELD`: whatever ends this pass, the next one judges it
+    like any run, and nothing is lost."""
+    held = lane / f"{HELD}{ENTROPY.uuid4()}"
+    fs.DEFAULT.replace_path(left.path, held)
+    try:
+        why = _why_stays(held, left, each)
+        if not why:
+            fs.DEFAULT.replace_path(held, gone)
+            return None
+    except BaseException:
+        _put_back(held, left.path)
+        raise
+    at = _put_back(held, left.path)
+    return Left(at, left.name if at == left.path else at.name, why)
+
+
+def _why_stays(held: Path, left: Left, each: Callable[[], None]) -> str:
+    marks = _marks(held, each)
+    if marks is None:
+        return UNREADABLE
+    if run_in_progress(held, marks):
+        return OWNED
+    if left.size is None:  # its owner is gone: what it holds need not be asked
+        return ""
+    try:
+        return RECENT if look(held, left.quiet_since, CLOCK.wall(), each) is None else ""
+    except OSError:
+        return UNREADABLE
+
+
+def _put_back(held: Path, place: Path) -> Path:
+    """Where the run is after that: its ``place``, or still ``held`` when that has been taken meanwhile."""
+    try:
+        if not _there(place):
+            fs.DEFAULT.replace_path(held, place)
+            return place
+    except OSError:
+        pass  # it stays under a name that is judged like any run
+    return held
+
+
+def _is_run(d: Path) -> bool:
+    return bool(_RUN_DIR.fullmatch(d.name) or _HELD_NAME.fullmatch(d.name))
 
 
 def _there(d: Path) -> bool:
@@ -231,10 +276,10 @@ def clean_lane(
     if not lane.is_dir():
         return removed, kept
     for left in leftovers(lane, scratch, now=now, quiet_after_s=quiet_after_s):
-        if why := left.why or changed_since(left) or in_use(left):
+        if why := left.why or in_use(left):
             kept.append({"name": left.name, "why": why})
         elif stays := remove(repo, lane, left, scratch):
-            kept.append({"name": stays, "why": NOT_REMOVED})
+            kept.append({"name": stays.name, "why": stays.why})
         else:
             removed.append(left.name)
     _W.git(repo, "worktree", "prune")

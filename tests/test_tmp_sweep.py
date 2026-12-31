@@ -169,6 +169,77 @@ def test_a_run_without_an_owner_that_changed_during_the_look_stays(
     assert looks[0] is not None and run.exists() and "changed recently" in whys
 
 
+def _at_the_last_look(monkeypatch, do) -> None:
+    """``do`` is called with the folder as the last look at it begins."""
+    real, looks = TL.look, []
+
+    def look(d: Path, *a) -> int | None:
+        looks.append(d)
+        if len(looks) == 2:
+            do(d)
+        return real(d, *a)
+
+    monkeypatch.setattr(TL, "look", look)
+
+
+@needs_proc
+def test_nobody_reaches_a_run_while_it_is_looked_at_for_the_last_time(root, monkeypatch):
+    """So what that look says still holds when the run goes: a look and then a removal never could."""
+    run, reached = _run(root, "old", mark=None), []
+
+    def write(held: Path) -> None:
+        reached.append((run.exists(), held.exists()))
+
+    _at_the_last_look(monkeypatch, write)
+    got = _sweep(root, apply=True)
+    assert reached == [(False, True)] and got.removed == ["old/pytest-of-me/pytest-0"]
+
+
+@needs_proc
+@pytest.mark.parametrize("end", [KeyboardInterrupt, TL.TooMuch])
+def test_a_pass_that_ends_during_the_last_look_puts_the_run_back(root, monkeypatch, end):
+    run = _run(root, "old", mark=None)
+
+    def stop(_held: Path) -> None:
+        raise end
+
+    _at_the_last_look(monkeypatch, stop)
+    if end is KeyboardInterrupt:
+        with pytest.raises(KeyboardInterrupt):
+            _sweep(root, apply=True)
+    else:
+        assert not _sweep(root, apply=True).whole
+    assert (run / "deep" / "f").exists() and [p.name for p in (root / "old").iterdir()] == [
+        "pytest-of-me"
+    ]
+
+
+@needs_proc
+def test_a_run_whose_place_was_taken_meanwhile_is_kept_and_named(root, monkeypatch):
+    run, quiet_since = _quiet_run(root)
+
+    def begin_again(held: Path) -> None:
+        (held / "deep" / "f").write_text("changed", encoding="utf-8")
+        run.mkdir()
+
+    _at_the_last_look(monkeypatch, begin_again)
+    now = TR.CLOCK.wall()
+    got = _sweep(root, apply=True, now=now, quiet_after_s=now - quiet_since)
+    [kept] = got.lanes[0].kept
+    assert (root / "old" / kept["name"] / "deep" / "f").read_text() == "changed"
+    assert kept["name"].startswith(TL.HELD) and kept["why"] == TL.RECENT and not got.removed
+
+
+@needs_proc
+@pytest.mark.parametrize("quiet", [True, False])
+def test_what_a_killed_pass_held_is_judged_like_any_run(root, quiet):
+    run = _run(root, "old", mark=None)
+    held = root / "old" / f"{TL.HELD}01234567-89ab-cdef-0123-456789abcdef"
+    run.rename(held)
+    got = _sweep(root, apply=True, now=LATER if quiet else TR.CLOCK.wall())
+    assert held.exists() is not quiet and bool(got.removed) is quiet
+
+
 @needs_proc
 @pytest.mark.parametrize("where", ["test_new", "popen-gw0/test_new"])
 def test_a_run_without_an_owner_that_began_again_at_the_last_question_stays(root, where):
@@ -349,8 +420,9 @@ def test_a_pass_that_ran_out_of_time_says_so_and_the_next_goes_on(root, monkeypa
     real = SW.remove
 
     def slow(*a, **k):
+        stays = real(*a, **k)
         at[0] += 40.0
-        return real(*a, **k)
+        return stays
 
     monkeypatch.setattr(SW, "remove", slow)
     got = _sweep(root, apply=True, limit_s=60.0)

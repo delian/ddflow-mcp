@@ -86,6 +86,9 @@ A lane cleans its own folder. What an ended lane left stays until someone asks:
   is named in the command of one, or wrote to the event log within `keep_failed_hours`; so does your own. This is
   asked again right before each removal. When it cannot be told, nothing more is removed, the list says why and the
   exit code is 2. Not seen: a process that hides its working directory (ssh-agent does) and names no lane folder.
+* **Moved first, then judged.** A run is renamed to `ddflow-held.<id>` in its lane's folder, so that nobody reaches it,
+  and looked through once more. If it changed after all it goes back to its place, else it becomes
+  `ddflow-gone.<id>` and is deleted. A held one that an interrupted pass left is judged like any run by the next.
 * **It ends.** The list takes at most about `[lease].acquire_timeout_s`; a run there was no time to look through
   stays and is named, a size there was no time to count is "at least". A removal pass starts nothing new after
   `[ci].timeout_s`. Run it again to go on; a pass that was cut short leaves nothing in doubt.
