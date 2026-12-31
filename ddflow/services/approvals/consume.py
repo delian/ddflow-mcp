@@ -95,6 +95,8 @@ def _problem(
     # Not owner-gated: the digest binds the ACTION (verb, item, target, args, state), not the
     # actor, and `judge` below re-verifies the answer. A successor lane re-running the same act
     # may spend a predecessor's granted answer, so a dead agent does not orphan it (B86be969daf).
+    if said := row.get("denied_since"):
+        return f"the person has denied this act since ({said}): request a new approval"
     if row["state"] != ANSWERED:
         state = E.status(row, now)
         return f"{ask_id} is {state}" + (
@@ -146,8 +148,13 @@ def _looked_up(log, ask_id: str) -> dict | None:
     is NOT read here: it depends on a file outside the log, which the log's mark cannot vouch
     for, so `_judged` reads it where the verdict is made."""
     with log_view():
-        row = asks_of(view_state(log)).get(ask_id)
-    return dict(row) if row is not None else None  # a copy: an outer view moves its State
+        state = view_state(log)
+        row = asks_of(state).get(ask_id)
+        if row is None:
+            return None
+        said = E.denial(state, row["subject"])
+    # a copy: an outer view moves its State
+    return {**row, **({"denied_since": said["id"]} if said and said["id"] != ask_id else {})}
 
 
 def _judged(
@@ -264,8 +271,13 @@ def operator_gate(
     # `--approval request` is the agent deciding to ask a person: a standing auto-approval
     # must not answer for it, window or not (Bef8d328af3). Only when the agent has NOT named
     # "request" may a standing rule supply the person's stand-in stamp.
-    if approval_id != REQUEST and (
-        stamp := PO.apply(log, cfg, state, canon, reason=reason, consume=not defer, facts=facts)
+    said = E.denial(state, canon.subject())  # a person's no beats every standing rule
+    if (
+        approval_id != REQUEST
+        and not said
+        and (
+            stamp := PO.apply(log, cfg, state, canon, reason=reason, consume=not defer, facts=facts)
+        )
     ):
         return Decision(True, stamp=stamp, ask_id=stamp["ask"])
     if not approval_id and not auto:
@@ -296,6 +308,12 @@ def operator_gate(
             f"refusing: '{canon.verb}' is the operator's act; file a request with "
             "`ddflow approvals request`, have them approve it, then re-run with --approval ID.",
         )
+    no = (
+        f" The person denied this on {said['answered_at'][:10]} ({said['id']}): no standing rule "
+        "answers it until they approve it."
+        if said
+        else ""
+    )
     return Decision(
         False,
         "refusing: "
@@ -306,6 +324,7 @@ def operator_gate(
             chat=H.chat_t3(cfg),
             repo=_route_repo(log),
         )
-        + PO.pins_identity_note(state, cfg, canon),
+        + PO.pins_identity_note(state, cfg, canon)
+        + no,
         ask_id=filed.id,
     )

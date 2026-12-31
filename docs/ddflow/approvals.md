@@ -103,6 +103,14 @@ every pending) request from the transcript, records the person's answer as their
 (`to AGENT: request ID answered by the operator: 'ANSWER'; spend it at once, usable for 1 h.`, the time left of the window recorded on the request, from `[approvals].use_ttl_s` when it was filed). It refuses a request that was not answered by a person, never approves anything, and an
 answer already recorded (by an earlier settle) is messaged again but not recorded twice.
 
+## Your no ends the matter
+
+When you deny a request, or revoke an approval, no standing rule, no retry count, no away window
+and no automatic baseline-red acceptance answers that act again: the same command, item and target
+(a gate inside a list of gates counts), whatever state of the tree the next request is of. An
+older approval of it that was not spent yet is refused too. It lasts until you approve a later
+request of the same act; the agent may still file one, and is told you said no.
+
 ## Standing rules (off by default, but one)
 
 `[approvals].policy` lists rules you switch on. One ships on: `skip_exhausted_rounds_triaged`
