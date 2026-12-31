@@ -70,3 +70,21 @@ def test_a_run_on_workers_reports_the_split(run):
 
 def test_a_run_without_workers_says_nothing(run):
     assert run("-p", "no:xdist") == []
+
+
+def test_a_test_that_patches_the_clock_does_not_stop_its_worker(pytester, run):
+    """Its patch still holds when its result is reported (B3dee13fc00). The worker ended there: the
+    run lost tests, and could exit 0 all the same."""
+    pytester.makepyfile(
+        test_clock="import time\n"
+        "def no_clock(): raise AssertionError('the clock was read')\n"
+        "def test_raises(monkeypatch): monkeypatch.setattr(time, 'time', no_clock)\n"
+        "def test_stands(monkeypatch): monkeypatch.setattr(time, 'time', lambda: 0.0)\n"
+    )
+    got = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2")
+    got.assert_outcomes(passed=6)
+    got.stdout.no_fnmatch_line("*INTERNALERROR*")
+    (line,) = [one for one in got.outlines if one.startswith(WT.MARK)]
+    split = WT.read(line)
+    parts = [seconds for part, seconds in split.items() if part not in ("workers", "wall_s")]
+    assert split["workers"] == 2 and min(parts) >= 0 and abs(sum(parts) - split["wall_s"]) < 0.5
