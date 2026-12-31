@@ -1,2 +1,2 @@
-bytes = 4407
-reason = "A rerun takes the failed tests nobody has judged, and says which it could not take."
+bytes = 5860
+reason = "A rerun takes the failed tests nobody has judged; a typed pass and an unapproved skip count for nothing at a merge."
