@@ -12,6 +12,7 @@ from ..adapters import fsio
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.entropy import DEFAULT as ENTROPY
 from ..core.records.content import STOPPED_FAILING
+from ..infra import worktree as W
 from ..services import deferred as D
 from ..services import repro_facts as RF
 from ..services.ci import bug_passes as BP
@@ -40,6 +41,14 @@ SEARCH_S = 600
 def open_failures(st: Any) -> dict[str, dict[str, str]]:
     """Each open bug's last failure, by bug id (`SuiteRun.before`)."""
     return {b.id: b.failure for b in st.bugs.values() if b.open}
+
+
+def tested_head(repo: Path, store: D.Store, tip: str) -> tuple[str, dict[str, Any]]:
+    """The commit a run judges, and the run that tested it already: one that ended and is not on
+    record is recorded now, as long as main holds its commit; else main's ``tip`` is tested."""
+    saved = store.finished()
+    held = saved and tip and W.git(repo, "merge-base", "--is-ancestor", saved["head"], tip).ok
+    return (saved["head"], saved) if held else (tip, {})
 
 
 @dataclass
@@ -108,6 +117,19 @@ class SuiteRun:
             }
         )  # fmt: skip
         self.say(store, "its result is being recorded")
+
+    def kept(self, store: D.Store, run: D.Execute) -> D.Execute:
+        """``run``, with its outcome kept as soon as it is there; the ``saved`` one instead."""
+
+        def execute(command: str, env: Any) -> tuple[str, dict, str]:
+            if self.saved:
+                return self.take_up(store)
+            began = CLOCK.monotonic()
+            got = run(command, env)
+            self.ended(store, got, CLOCK.monotonic() - began)
+            return got
+
+        return execute
 
     def say(self, store: D.Store, doing: str) -> None:
         """Main's status line while this run is at work after its suite ended."""
@@ -246,6 +268,7 @@ class SuiteRun:
         """Record a sighting on the open bug of each failing file that already has one
         (B20cd96b7d1), reopening the one closed as stopped failing (Bab89950626), and return the
         ids of the files that have neither."""
+        failing = [i for i in failing if i not in self.repaired]  # no bug of what main has fixed
         by_file: dict[str, list[str]] = {}
         for test_id in failing:
             by_file.setdefault(self.runner.file_of(test_id), []).append(test_id)

@@ -41,6 +41,7 @@ from .cirun_deferred import (  # noqa: F401 -- record_deferred_outcome: re-expor
     open_failures,
     record_deferred_outcome,
     record_unavailable,
+    tested_head,
 )
 from .cirun_marker import in_flight
 from .cirun_marker import suite_class as _suite_class
@@ -475,14 +476,8 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     suite = DR.suite_of(repo, cfg)
     command, gdef, runner = suite.command, suite.gate, suite.runner
     tip = lambda: W.rev(repo, MW.base_branch(repo, cfg))  # noqa: E731
-    within = lambda sha, of: W.git(repo, "merge-base", "--is-ancestor", sha, of).ok  # noqa: E731
-    head = tip()
-    saved = store.finished()  # a run that ended and was not recorded: recorded now, not run again
-    if saved and head and within(saved["head"], head):
-        head = saved["head"]
-    else:
-        saved = {}
-    is_ancestor = lambda sha: within(sha, head)  # noqa: E731
+    head, saved = tested_head(repo, store, tip())
+    is_ancestor = lambda sha: W.git(repo, "merge-base", "--is-ancestor", sha, head).ok  # noqa: E731
     if not command or not head:
         return O.nothing("ci.deferred", "no unit_tests command or no base branch to test", **info)
     if not SS._runs_whole_suite(gdef):  # a narrowed command would settle merges on a partial run
@@ -492,9 +487,6 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     suite_run = SuiteRun(repo, cfg, head, runner, before=open_failures(_st), saved=saved)
 
     def execute(cmd: str, env):
-        if saved:
-            return suite_run.take_up(store)
-        began = CLOCK.monotonic()
         with merge_tree(repo, head, "") as (tree, why):
             if tree is None:
                 return "unavailable", {"reason": str(why)}, ""
@@ -504,9 +496,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             if runner is not None and _ignores_paths(gate, tree, runner):
                 # the head's config leaves tests out: a pass would settle merges on a partial run
                 return "unavailable", {"reason": "the test config of the head ignores tests"}, ""
-            got = suite_run.execute(gate, tree)
-        suite_run.ended(store, got, CLOCK.monotonic() - began)
-        return got
+            return suite_run.execute(gate, tree)
 
     covered = D.covered(pending, is_ancestor)
     record_item = item_recorder(repo, head, [*pending, *covered], agent)
@@ -524,16 +514,14 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             env=suite.env,
             runner=runner,
             is_ancestor=is_ancestor,
-            execute=execute,
+            execute=suite_run.kept(store, execute),
             search=suite_run.history_search(suite, covered, tip, store),
             rerun=suite_run.flaky_rerun(suite),
             touched=lambda ids: suite_run.touched(ids, covered),
             file_flaky=lambda ids: suite_run.file_flaky(ids, agent),
             record=record_item,
             file_bug=lambda plan: suite_run.file_bug(plan, agent),
-            absorb=lambda failing, suspects: suite_run.absorb(
-                [i for i in failing if i not in suite_run.repaired], suspects, agent
-            ),
+            absorb=lambda failing, suspects: suite_run.absorb(failing, suspects, agent),
             bug_cap=cfg.ci.full_suite_bug_max,
             force=run,
             backoff_s=cfg.ci.full_suite_backoff_s,

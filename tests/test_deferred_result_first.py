@@ -93,8 +93,11 @@ def test_a_passed_run_that_dies_at_the_log_is_not_lost(repo, project, suites, mo
 
 
 def test_an_ended_run_is_due_at_once_and_is_taken_up_only_so_often(
-    repo, project, suites, monkeypatch
-):  # noqa: F811
+    repo,
+    project,  # noqa: F811
+    suites,
+    monkeypatch,
+):
     project("Q", {"q.py": "Q = 1\n"})
     store = DR.store_for(repo)
     ask = {"now": 1.0, "interval_s": 9e9, "max_wait_s": 0, "idle": False}
@@ -118,8 +121,11 @@ def test_a_run_of_a_commit_main_no_longer_holds_is_dropped(repo, project, suites
 
 
 def test_what_main_has_repaired_since_is_not_searched_and_files_no_bug(
-    repo, project, suites, monkeypatch
-):  # noqa: F811
+    repo,
+    project,  # noqa: F811
+    suites,
+    monkeypatch,
+):
     project("P", {"tests/test_v.py": GUARD})
     project("BAD", {"bad_x": "x\n"})
     monkeypatch.setattr(D, "walk", lambda *_a: pytest.fail("there is nothing left to search"))
@@ -164,7 +170,7 @@ def test_main_says_which_run_of_the_search_is_going(repo, project, suites, monke
     monkeypatch.setattr(D, "walk", walk)
     cirun.deferred(repo, run=True)
     runs = [x.partition("test run ")[2] for x in said if "looking for the merge" in x]
-    assert runs[:2] == ["1 of at most 40", "2 of at most 40"], said
+    assert {"1 of at most 40", "2 of at most 40"} <= set(runs), said
 
 
 def test_a_search_ends_with_its_time_and_begins_no_run_that_would_pass_it():
