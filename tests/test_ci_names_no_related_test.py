@@ -8,6 +8,7 @@ import pytest
 from test_deferred_gates import _cfg, _plan, _write, branch, stubs  # noqa: F401
 
 from ddflow.services import ci_scope as CS
+from ddflow.services.ci import failed_first as FF
 from ddflow.services.gates import deferred_outcome as DO
 
 
@@ -18,6 +19,12 @@ def _hub(repo, monkeypatch):
     test = "from pkg import mod\n\ndef test_b():\n    assert mod.A\n"
     _write(repo, {"tests/test_b.py": test, "tests/test_guard.py": "def test_g():\n    pass\n"})
     _write(repo, {"pkg/mod.py": "A = 2\n"})
+
+
+@pytest.fixture(autouse=True)
+def _nothing_can_be_chosen(monkeypatch):
+    """What a run says then; which tests it does choose is `test_ci_hub_deferral.py`."""
+    monkeypatch.setattr(FF, "choose", lambda *_a: [])
 
 
 def _said(plan) -> str:
