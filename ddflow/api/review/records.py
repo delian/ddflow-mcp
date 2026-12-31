@@ -176,20 +176,19 @@ def _reviewer_panel_of(results, digest_of: Callable[[str], str]) -> list[dict[st
 
 
 def _reviewed_findings(results) -> list[dict[str, Any]]:
-    """The `chunk_findings` of every reviewer that was heard, in venue order. The gate blocks
+    """The `chunk_findings` of every reviewer, in venue order. The gate blocks
     on a finding from ANY of them (`_gate_outcome`), so the record keeps them all: recording
     ``best``'s alone left a failed round whose finding count named a finding the record
     did not show (bug B0419c114ef). A PARTIAL reviewer was heard too: what its finished
     chunks raised is real, and leaving it out let the `--chunk` re-run of the lost chunk
     pass over it (bug B-main-red-review-records). Each reviewer's `evidence()` builds the
-    dicts with the detail truncation `_merge_delta` and triage already read.
+    dicts with the detail truncation `_merge_delta` and triage already read. What a reviewer found
+    before it could go on is kept too, the gate `unavailable` all the same.
 
     Each finding carries its reviewer's ``reviewer`` and ``family``: the same-family
     discount of bug B7dbf432caa reads a confirmed finding's family from the record."""
     out: list[dict[str, Any]] = []
     for r in results or []:
-        if r.status not in _HEARD:
-            continue
         for fd in r.evidence()["chunk_findings"]:
             # `evidence()` names the reviewer on each finding: `_stamp_raised_by` stamps the
             # one a reviewer raised, and `merge_rerun` carries a peer's (or an old record's
@@ -222,8 +221,6 @@ def _finding_rows(results) -> list[dict[str, str]]:
     while the record blocked on one (bug B-review-drops-a-reviewers-finding)."""
     rows: list[dict[str, str]] = []
     for r in results or []:
-        if r.status not in _HEARD:
-            continue
         rows.extend(
             {
                 "severity": f.severity,
