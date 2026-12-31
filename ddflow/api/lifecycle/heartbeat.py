@@ -133,7 +133,7 @@ def _last_lease_event(log, item: str, events=None) -> str:
     """The kind of the newest lease event on ``item`` (waiting notices are not the lease's)."""
     kinds = [
         e.kind
-        for e in (log.read_all() if events is None else events)
+        for e in (view_events(log) if events is None else events)
         if e.subject == item and e.kind.startswith("lease.") and e.kind != "lease.waiting"
     ]
     return kinds[-1] if kinds else ""
@@ -142,7 +142,7 @@ def _last_lease_event(log, item: str, events=None) -> str:
 def _is_released(log, gone, item: str, events) -> bool:
     if gone is None or gone.terminal or gone.lease is not None or gone.removed:
         return False
-    loaded = log.read_all() if events is None else events
+    loaded = view_events(log) if events is None else events
     return _last_lease_event(log, item, loaded) == "lease.released" and not [
         n for n in LB.broken_notices(loaded, log.agent_id) if n["item"] == item
     ]
