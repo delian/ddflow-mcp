@@ -169,7 +169,7 @@ def require_no_check(clone: Path, work: Path) -> None:
     """The rehearsal skips its gates, and a skipped check lands nothing: its scratch ``clone`` asks
     for none (`[merge].checks`). Only a file in ``work``, the folder the rehearsal makes and deletes,
     where its links lead: a project's own checks are never switched off here."""
-    cfg = (Path(clone) / ".ddflow" / "config.toml").resolve()
+    cfg = TC.layer_path(Path(clone), "file").resolve()
     if not cfg.is_relative_to(Path(work).resolve()):
         raise CouldNotRun(
             f"{cfg} is not of this rehearsal: the checks it asks for stay as they are"
