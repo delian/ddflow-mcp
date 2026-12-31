@@ -23,6 +23,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from ..adapters.registry import Lazy
 from ..core import outcome as O
 from ..core.model import fold
 from ..core.plain import plain
@@ -55,6 +56,15 @@ from .cleanup_procs import reap_pass
 from .lifecycle.claim import _tree_of
 from .pin_files import pins_document, pins_no_document, pins_regenerate  # noqa: F401 -- `pins`' sibling: the MCP tool calls it here
 from .schedule_run import record_run
+
+#: `cleanup --tmp` is loaded when it is asked for: no other start needs it (tests/import_budget_baseline.toml).
+_TMP_SWEEP = Lazy("ddflow.api.cleanup_tmp:sweep")
+_TMP_TEXT = Lazy("ddflow.api.cleanup_tmp:text")
+
+
+def tmp_text(data: dict[str, Any], applied: bool) -> str:
+    """The answer of `cleanup` with `tmp` in words."""
+    return _TMP_TEXT.resolve()(data, applied)
 
 
 def _cleanup_finished(
@@ -90,6 +100,7 @@ def cleanup(
     item: str | None = None,
     force: bool = False,
     approval: str = "",
+    tmp: bool = False,
     called_from: Path | None = None,
     agent: str = "",
 ) -> O.Outcome:
@@ -99,9 +110,19 @@ def cleanup(
     `force` moves it whole into the salvage folder (`api.cleanup_force`): by itself for a
     finished item's tree, with the operator's `approval` for any other. A tree a live lease
     or a live process holds stays. The salvage folders are listed with their age, and `apply`
-    removes one older than `[worktree].salvage_keep_days`.
+    removes one older than `[worktree].salvage_keep_days`. `tmp` asks for the temp folders of
+    ended lanes instead: listed, and with `apply` emptied of what nothing owns any more; `item` then names one such folder.
     """
 
+    if tmp:
+        if force or approval:
+            return O.refused(
+                "cleanup",
+                "--tmp is about the temp folders of ended lanes and takes only --apply "
+                "and --item <lane folder>: --force and --approval are about worktrees.",
+                performed=[],
+            )
+        return _TMP_SWEEP.resolve()(repo, apply=apply, agent=agent, only=item)
     if force and apply:
         return O.refused(
             "cleanup",
