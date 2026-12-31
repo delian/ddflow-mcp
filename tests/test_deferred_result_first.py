@@ -336,3 +336,21 @@ def test_a_flaky_tests_bug_closed_before_the_run_is_taken_up_again_stays_closed(
     cirun.deferred(repo, run=True)
     assert _outcome(repo, "AFTER") == "passed"
     assert _bugs(repo) == [] and len(_events(repo, "bug.found")) == 1
+
+
+def test_an_old_bug_that_names_no_test_ids_is_sighted_once_by_a_run(
+    repo,
+    project,  # noqa: F811
+    suites,
+    monkeypatch,
+):
+    title = f"{D.BUG_TITLE}tests/test_n.py fails (1 test(s))"
+    EventLog(repo).append("bug.found", "BOLD", {"title": title, "summary": title})
+    project("BAD", {"tests/test_n.py": BAD.format("n")})
+    with monkeypatch.context() as broken:
+        broken.setattr(CD, "record", lambda *_a, **_kw: (_ for _ in ()).throw(Died()))
+        with pytest.raises(Died):
+            cirun.deferred(repo, run=True)
+    assert len(_events(repo, "bug.found")) == 2
+    cirun.deferred(repo, run=True)
+    assert [b.id for b in _bugs(repo)] == ["BOLD"] and len(_events(repo, "bug.found")) == 2

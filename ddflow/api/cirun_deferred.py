@@ -283,8 +283,9 @@ class SuiteRun:
         since, nor those this very run told before it died, whatever became of their bug."""
         told = [b for b in bugs if b.failed_run == self.run_id]
         self.sighted += [b.id for b in told if b.open]
-        known = {*self.repaired, *(i for b in told for i in b.test_ids)}
-        left = [i for i in failing if i not in known]
+        # a bug filed before the ids were a field names its file only
+        known = {*self.repaired, *(i for b in told for i in b.test_ids or [BP.file_named(b)])}
+        left = [i for i in failing if known.isdisjoint((i, self.runner.file_of(i)))]
         by_file: dict[str, list[str]] = {}
         for test_id in left:
             by_file.setdefault(self.runner.file_of(test_id), []).append(test_id)
