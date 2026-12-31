@@ -188,50 +188,6 @@ def test_no_plan_no_session(tmp_path):
         assert sess.outcome() == {}
 
 
-def _item(**gates):
-    return SimpleNamespace(
-        gates={
-            g: SimpleNamespace(outcome=o, evidence={"failed_tests": ids})
-            for g, (o, ids) in gates.items()
-        }
-    )
-
-
-def test_previous_ids_are_the_last_failed_ci_and_unit_tests_ids_capped(tmp_path):
-    it = _item(
-        ci=("failed", ["t.py::a", "t.py::b", "t.py::c"]),
-        unit_tests=("failed", ["t.py::b", "u.py::d"]),
-    )
-    assert FF.previous_failing_ids(tmp_path, it, 50) == ["t.py::a", "t.py::b", "t.py::c", "u.py::d"]
-    assert FF.previous_failing_ids(tmp_path, it, 2) == ["t.py::a", "t.py::b"]
-    assert FF.previous_failing_ids(tmp_path, it, 0) == []
-
-
-def test_a_passed_gate_leaves_nothing_to_run_first(tmp_path):
-    assert FF.previous_failing_ids(tmp_path, _item(ci=("passed", ["t.py::a"])), 50) == []
-    assert FF.previous_failing_ids(tmp_path, None, 50) == []
-
-
-def test_the_whole_list_comes_from_the_kept_blob_when_the_evidence_cut_it(tmp_path):
-    from ddflow.services.gates import baseline as BL
-
-    stub = BL.write_full(tmp_path, "abc123", [f"t.py::t{i}" for i in range(80)])
-    it = SimpleNamespace(
-        gates={
-            "ci": SimpleNamespace(
-                outcome="failed",
-                evidence={
-                    "failed_tests": ["t.py::t0"],
-                    "failed_tests_more": 79,
-                    "failing_ids": stub,
-                },
-            )
-        }
-    )
-    got = FF.previous_failing_ids(tmp_path, it, 50, BL.read_full)
-    assert got == [f"t.py::t{i}" for i in range(50)]
-
-
 def test_the_knobs_are_declared_with_their_defaults():
     cfg = Config.load(Path("/nonexistent-ddflow-repo"))
     assert cfg.suites.failed_first is True

@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from typing import Any
 from ...adapters.env import DEFAULT as ENV
 from ...adapters.env import PATH_SEP
 from ...infra import fsio
+from ..gates.failed_gate import file_of_test
 
 #: The file naming the ids to run first (JSON: ``{"ids": [...], "files": [...]}``).
 IDS_ENV = "DDFLOW_FAILED_FIRST_FILE"
@@ -39,9 +41,6 @@ PLUGIN_SOURCE = (
     Path(__file__).resolve().parent.parent.parent / "templates" / "pytest" / f"{PLUGIN}.py.txt"
 )
 
-#: Reads the whole failing list a gate's ``failing_ids`` evidence stub names (`gates.baseline`).
-BlobReader = Callable[[Path, Any], list[str]]
-
 
 @dataclass(frozen=True)
 class Plan:
@@ -49,6 +48,9 @@ class Plan:
 
     ids: tuple[str, ...] = ()
     files: tuple[str, ...] = ()
+    #: the files of every failed test no run has judged since: a selected run takes them before any
+    #: cut, whether or not the ordering is on (`ci_scope.plan`)
+    owed: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
         return bool(self.ids or self.files)
@@ -68,8 +70,35 @@ class Session:
         return read_outcome(self.out)
 
 
+def plan_of(ids: list[str], touched: Callable[[], list[str]], suites: Any) -> Plan:
+    """The plan for a run that owes the failed tests ``ids``; ``suites`` is `[suites]`."""
+    owed = tuple(dict.fromkeys(map(file_of_test, ids)))
+    if not suites.failed_first:
+        return Plan(owed=owed)
+    return Plan(tuple(ids[: suites.failed_first_max_ids]), tuple(touched()), owed)
+
+
+_OWED: ContextVar[tuple[str, ...]] = ContextVar("ddflow_ci_owed", default=())
+
+
+def owed_files() -> tuple[str, ...]:
+    """`Plan.owed` of the run this is planned in, () outside one."""
+    return _OWED.get()
+
+
 @contextmanager
 def session(plan: Plan, parent_env: Mapping[str, str] | None = None) -> Iterator[Session]:
+    """One run under ``plan``: its ordering (`_ordering`) and what it owes (`owed_files`)."""
+    token = _OWED.set(plan.owed)
+    try:
+        with _ordering(plan, parent_env) as got:
+            yield got
+    finally:
+        _OWED.reset(token)
+
+
+@contextmanager
+def _ordering(plan: Plan, parent_env: Mapping[str, str] | None) -> Iterator[Session]:
     """Write the ids file and the plugin into a scratch directory for one run, yield the
     environment that finds them (``parent_env``'s own PYTHONPATH kept), and
     remove the directory after. No plan: an empty session, nothing written."""
@@ -135,23 +164,3 @@ def read_outcome(out: Path) -> dict[str, Any]:
         got["first_failure_at_s"] = round(after[0][0] - min(starts), 3)
         got["first_failure_id"] = after[0][1]
     return got
-
-
-def previous_failing_ids(
-    repo: Path, item: Any, max_ids: int, read_full: BlobReader | None = None
-) -> list[str]:
-    """The ids an item's last FAILED ``ci`` and ``unit_tests`` runs reported, ``ci`` first, no
-    id twice, at most ``max_ids`` (0: none). The whole list comes from the blob the run kept
-    aside when the evidence cut it to a sample (``read_full``, `gates.baseline.read_full`); a
-    gate that last passed, or never ran, gives nothing."""
-    if max_ids <= 0 or item is None:
-        return []
-    found: list[str] = []
-    for gate in ("ci", "unit_tests"):
-        rec = (getattr(item, "gates", None) or {}).get(gate)
-        if rec is None or getattr(rec, "outcome", "") != "failed":
-            continue
-        ev = rec.evidence or {}
-        kept = read_full(repo, ev.get("failing_ids")) if read_full else []
-        found += kept or [str(i) for i in ev.get("failed_tests") or () if isinstance(i, str)]
-    return list(dict.fromkeys(found))[:max_ids]

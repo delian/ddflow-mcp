@@ -27,6 +27,7 @@ from ..services.ci import outlog as OL
 from ..services.ci.scratch import merge_tree
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
+from ..services.gates import failed_gate as FG
 from ..services.gates import suite_shape as SS
 from ..services.gates.branch_held import off_branch
 from ..services.gates.defs import GateDef
@@ -447,14 +448,10 @@ def _touched(repo: Path, cfg, ref: str, base: str) -> list[str]:
 
 
 def _failed_first_plan(repo: Path, cfg, st, item: str, ref: str, base: str) -> FF.Plan:
-    """What the next `ci run` of ``item`` puts first (`[suites].failed_first`): its last failed
-    ids, then the tests of the files its change touches."""
-    if not cfg.suites.failed_first:
-        return FF.Plan()
-    ids = FF.previous_failing_ids(
-        repo, st.items.get(item), cfg.suites.failed_first_max_ids, BL.read_full
-    )
-    return FF.Plan(ids=tuple(ids), files=tuple(_touched(repo, cfg, ref, base)))
+    """What the next `ci run` of ``item`` owes and puts first (`[suites].failed_first`): its
+    unanswered failed ids, then the tests of the files its change touches."""
+    ids = FG.unanswered_tests(st.items.get(item), lambda stub: BL.read_full(repo, stub))
+    return FF.plan_of(ids, lambda: _touched(repo, cfg, ref, base), cfg.suites)
 
 
 def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:

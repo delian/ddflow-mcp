@@ -3,7 +3,8 @@ B23bd81462d): a skip over the failure is refused or flagged, and merge refuses a
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from typing import Any
 
 from ...config import Config
 from ...core import blobref as B
@@ -90,8 +91,8 @@ def typed_by_hand(run) -> bool:
 def unanswered_failure(it, gate: str) -> str:
     """How the check ``gate`` stands failed, or "" (D-typed-results-do-not-count): its latest
     outcome is failed, or the one behind what says nothing of the code: a skip, a typed `partial`,
-    and `unavailable`, typed or a run's. Only a run that judged the code clears a failure; a pass
-    typed by a person, their override, does."""
+    `unavailable`, typed or a run's, and a run that left out a test that had failed. Only
+    a run that judged the code clears a failure; a pass typed by a person, their override, does."""
     behind = ""
     for run in reversed(it.runs_of(gate)):
         if run.outcome == "failed":
@@ -102,9 +103,50 @@ def unanswered_failure(it, gate: str) -> str:
             behind = behind or "failed, and the run after it could not judge the code"
         elif run.outcome in ("partial", "unavailable") and typed_by_hand(run):
             behind = behind or f"failed, and was then recorded {run.outcome} by hand"
+        elif left := left_out(run):
+            behind = behind or (
+                f"failed, and the run after it left out {', '.join(left[:3])}, which held a "
+                "failed test (`--full` runs every test)"
+            )
         else:
             return ""
     return ""
+
+
+def left_out(run) -> list[str]:
+    """The files of failed tests that this run knew of and did not take (`ci_scope.Plan.owed`)."""
+    scope = LB.value(run.evidence or {}, "ci_scope")
+    owed = scope.get("after_failure") if isinstance(scope, dict) else None
+    return [str(f) for f in owed.get("left_out") or ()] if isinstance(owed, dict) else []
+
+
+def unanswered_tests(it, whole: Callable[[Any], list[str]] = lambda _stub: []) -> list[str]:
+    """The ids of the failed ``ci`` and ``unit_tests`` runs of ``it`` that no later run has judged,
+    ``ci`` first, no id twice (B-partial-after-failure-skips-failed-tests). A run that failed adds
+    its own: one that stopped early, or cut a test, says nothing of the ones before. ``whole``
+    reads the blob a run kept its whole list in, when its evidence holds a sample."""
+    found: list[str] = []
+    for gate in ("ci", "unit_tests"):
+        owed: list[str] = []
+        for run in it.runs_of(gate) if it is not None else ():
+            if run.outcome == "failed":
+                ev = run.evidence or {}
+                owed += whole(ev.get("failing_ids")) or [
+                    str(i)
+                    for key in ("failed_tests", "errored_tests")
+                    for i in ev.get(key) or ()
+                    if isinstance(i, str)
+                ]
+            elif run.outcome == "passed" or (run.outcome == "partial" and not typed_by_hand(run)):
+                left = left_out(run)
+                owed = [i for i in owed if file_of_test(i) in left]
+        found += owed
+    return list(dict.fromkeys(found))
+
+
+def file_of_test(test_id: str) -> str:
+    """The file of a test id as a run reports it: `tests/x.py::name`, or `... [setup]` behind it."""
+    return test_id.split("::", 1)[0].split(" ", 1)[0]
 
 
 def failed_ci_blockers(state: State, cfg: Config, item_id: str) -> list[str]:
