@@ -367,6 +367,66 @@ def test_the_shell_and_mcp_follow_the_same_rule(repo):
     assert [r.outcome for r in RF.store(repo).read().rows] == [AS.REFUSED]
 
 
+# -- what ddflow says beside a reason is not the reason ------------------------
+
+
+CACHE = (
+    "ddflow: warning: the temporary cache holds 1170740547 bytes, past [tmp].cache_max_bytes, and "
+    + ("is kept: ddflow could not tell in the time it has whether a test run still uses it; " * 5)
+)
+REFUSED = "cannot close B1: the named test did not FAIL on the pre-fix tree"
+WAITING = "ddflow: waiting for the events lock (5s so far, gives up after 30s). Held by pid 1"
+
+
+def _said(repo: Path, stderr: str, stdout: str = "", code: int = 3, *flags: str) -> str:
+    """The reason kept of a command that says these."""
+    import sys
+
+    from ddflow.surfaces import cli_parser as CP
+    from ddflow.surfaces.registry import Notices
+
+    typed = ["--repo", str(repo), "--agent", LANE, *flags, "heartbeat", "T1"]
+    parser = CP.build_parser()
+
+    def run(_args) -> int:
+        print(stderr, end="", file=sys.stderr)
+        print(stdout, end="")
+        return code
+
+    assert CP.answer(parser, CP.parse(parser, typed, typed), typed, run, Notices()) == code
+    (row,) = RF.store(repo).read().rows
+    return row.reason
+
+
+@pytest.mark.parametrize("aside", [CACHE, WAITING, "warning: x is old", "note: see y", "NOTE: z"])
+def test_the_reason_is_kept_though_something_else_is_said_before_it(repo, aside):
+    assert _said(repo, f"{aside}\n{aside}\n{REFUSED}\n") == REFUSED
+
+
+def test_a_reason_on_stdout_is_found_beside_a_warning_on_stderr(repo):
+    assert _said(repo, f"{CACHE}\n", f"{REFUSED}\n") == REFUSED
+
+
+def test_the_reason_in_a_json_body_is_found_behind_a_warning(repo):
+    assert _said(repo, f"{CACHE}\n{REFUSED}\n", "", 3, "--json") == REFUSED
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "ddflow: the call is refused: this checkout is not yours",
+        "ddflow: refused: a warning: is no reason to stop",
+        "ddflow: 1 staged path(s) are not covered by a lease you hold.",
+    ],
+)
+def test_a_refusal_that_begins_like_ddflows_own_words_is_the_reason(repo, said):
+    assert _said(repo, f"{said}\n") == said
+
+
+def test_when_nothing_but_a_warning_was_said_it_is_kept(repo):
+    assert _said(repo, "ddflow: warning: the log could not be read\n").startswith("ddflow: warning")
+
+
 # -- settling with a reason ---------------------------------------------------
 
 
