@@ -115,6 +115,7 @@ def _race(
             origin["replies"] if origin else None
         )  # where this thread's reply ids go (`note_reply`)
         _running.answers = origin.setdefault("answers", []) if origin else None  # `note_answer`
+        _running.origin = origin  # `note_empty`
         sent.add(i)
         content, error = _bounded(
             rev, system, users[i], min(rev.timeout_s, remaining), tokens[(i, c)], tree
