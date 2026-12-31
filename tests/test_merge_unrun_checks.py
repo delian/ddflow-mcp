@@ -41,6 +41,8 @@ def _setup(repo: Path, *, merge: str = "", gates: str = "", file: str = "x.py") 
     (repo / ".ddflow" / "config.toml").write_text(
         f"[gates]\ntask_pipeline = {PIPELINE}\n{gates}\n[merge]\n{merge}\n"
     )
+    # ci has a command by default; unit_tests gets one, so that both can be run here
+    (repo / ".ddflow" / "gates.toml").write_text("[gate.unit_tests]\ncommand = 'true'\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", file)

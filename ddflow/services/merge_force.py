@@ -50,6 +50,8 @@ class Assessment:
     checks: dict[str, str] = field(default_factory=dict)
     #: gate -> why, the checks that refuse the merge (`gates.checks_without_result`)
     blocking: dict[str, str] = field(default_factory=dict)
+    #: the blocking checks with no command, which nothing can run until one is set
+    no_command: list[str] = field(default_factory=list)
     #: gate -> why ddflow did not accept that person-only partial itself (`baseline.auto.why`)
     why: dict[str, str] = field(default_factory=dict)
     #: gate -> recorded outcome ("" when never run), every gate that has a record or is required
@@ -89,11 +91,14 @@ def assess(repo: Path, cfg: Any, st: Any, item: str, rerun: Any = ()) -> Assessm
         if g != _SELF and GA.person_only(it, g, cfg)
     }
     owed = unsettled_checks(st, cfg, item, repo, cfg.merge.checks, cache=memo)
+    blocking = G.checks_without_result(it, cfg, owed, rerun)
+    defs = G.load_gates(repo, cfg) if blocking else {}
     return Assessment(
         mode=mode_of(cfg),
         unmet=unmet,
         checks={g: it.gate_outcome(g) or "not run" for g in owed if g not in rerun},
-        blocking=G.checks_without_result(it, cfg, owed, rerun),
+        blocking=blocking,
+        no_command=[g for g in blocking if not (defs.get(g) and defs[g].is_command_gate)],
         person_only=person_only,
         why=why_not_accepted(it, person_only, cfg),
         states=gate_states(it, [*unmet, *owed]),
@@ -111,12 +116,16 @@ def unsettled_checks(
 ) -> list[str]:
     """Which of the gates ``checks`` ``item_id`` still owes, by the rule `CM.verdict` has for a
     required gate: the actual diff picks the pipeline, and a chore's recorded skip, an accepted
-    baseline-red partial and a partial the scheduled whole-suite run settles are not owed."""
+    baseline-red partial and a partial the scheduled whole-suite run settles are not owed. A pass
+    somebody typed is (D-typed-results-do-not-count), though `complete` takes it."""
     it = state.items[item_id]
     paths = CM.changed_paths(repo, it, cache=cache)
     s = G.status(state, cfg, item_id, G.load_gates(repo, cfg), diff=lambda: paths, repo=repo)
     excused, _chore, _why = CM.CO.judge(state, cfg, it, paths)
-    return CM._unsettled(cfg, it, excused, s, checks, state)
+    owed = CM._unsettled(cfg, it, excused, s, checks, state)
+    mine = [g for g in checks if g in s.pipeline and g not in s.not_applicable]
+    typed = [g for g in mine if it.gate_outcome(g) == "passed" and G.typed_by_hand(it.gates[g])]
+    return [g for g in checks if g in owed or g in typed]
 
 
 def why_not_accepted(it: Any, gates: Any, cfg: Any = None) -> dict[str, str]:
@@ -183,13 +192,20 @@ def refusal(item: str, a: Assessment, *, by_agent: bool) -> str:
 def _blocked(item: str, a: Assessment, override: str) -> str:
     """The refusal over a check that failed or gave no result, with the command to run for each."""
     said = ", ".join(f"{g} {o}" for g, o in a.blocking.items())
-    runs = ", ".join(f"`ddflow gate run {item} {g}`" for g in a.blocking)
+    able = [g for g in a.blocking if g not in a.no_command]
+    run = "Run " + ", ".join(f"`ddflow gate run {item} {g}`" for g in able) if able else ""
+    ways = [f"{run}, fix what fails, then merge."] if able else []
+    ways += [
+        f"{g} has no command, so nothing can run it: set `[gate.{g}].command`, or a person takes "
+        f"{g} out of [merge].checks, or ask for an approval."
+        for g in a.no_command
+    ]
     rest = ", ".join(f"{g}={o}" for g, o in a.unmet.items() if g not in a.blocking)
     also = f" [merge].require_gates = refuse holds it too: {rest}." if rest else ""
     return (
-        f"cannot merge {item}: {said}. Landing it can turn the base red. Run {runs}, fix what "
-        f"fails, then merge. If a check cannot run, override with {override}; a result recorded "
-        f"by hand is not one.{also if a.mode == 'refuse' else ''} ([merge].checks names the checks; "
+        f"cannot merge {item}: {said}. Landing it can turn the base red. {' '.join(ways)} If a "
+        f"check cannot run, override with {override}; a result recorded by hand is not one, "
+        f"whoever records it.{also if a.mode == 'refuse' else ''} ([merge].checks names the checks; "
         f"an empty list turns this off.)"
     )
 
