@@ -2034,7 +2034,8 @@
    "id",
    "pid",
    "log",
-   "cwd"
+   "cwd",
+   "already"
   ],
   "output_schema": {
    "type": "object",
@@ -2046,6 +2047,7 @@
     "pid": {},
     "log": {},
     "cwd": {},
+    "already": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
