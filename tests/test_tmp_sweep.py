@@ -753,7 +753,17 @@ def test_one_folder_by_name_and_a_name_that_is_none(repo):
     said = A.cleanup(repo, tmp=True, item="one", apply=True, agent="me")
     assert said.exit == 0 and not one.exists() and other.exists()
     outside = _run(root.parent, "elsewhere")
-    for name in ("nobody", "../one", "", ".", "..", "../elsewhere", str(outside.parents[1]), "on*"):
+    for name in (
+        "nobody",
+        "../one",
+        "",
+        ".",
+        "..",
+        "../elsewhere",
+        "on*",
+        str(outside.parents[1]),
+        "one\0",
+    ):
         said = A.cleanup(repo, tmp=True, item=name, apply=True, agent="me")
         assert said.exit == 2 and "no folder" in said.reason, name
         assert other.exists() and outside.exists() and not said.data["removed"], name

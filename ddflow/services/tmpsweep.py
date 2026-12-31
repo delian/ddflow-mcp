@@ -88,7 +88,7 @@ def _folders(root: Path, only: str | None, each: Callable[[], None]) -> list[Pat
 
 def has_folder(root: Path, name: str) -> bool:
     """Is ``name`` the plain name of a folder directly in ``root``? No name, however written, leads out."""
-    if name in ("", ".", "..") or Path(name).name != name:
+    if name in ("", ".", "..") or "\0" in name or Path(name).name != name:
         return False
     try:
         return is_folder(root / name)
