@@ -27,10 +27,13 @@ def type_glob(dt: spec.DocType) -> str:
     )
 
 
-def types_of(repo: Path | str, *, project: bool = True) -> list[spec.DocType]:
+def types_of(
+    repo: Path | str, *, project: bool = True, check_shipped: bool = True
+) -> list[spec.DocType]:
     """Every type of the project at ``repo`` (only the shipped ones when ``project`` is false).
+    ``check_shipped`` false skips the source check of the shipped files (the tests hold them).
     Raises `ValueError` (`spec.DocTypeError`, or a file that is not UTF-8) / `OSError`."""
     layers = [spec.read_layer("shipped", spec.SHIPPED_DIR)]
     if project:
         layers.append(spec.read_layer("project", Path(repo) / PROJECT_DIR))
-    return spec.registry(layers).values_list()
+    return spec.registry(layers, trusted="" if check_shipped else "shipped").values_list()

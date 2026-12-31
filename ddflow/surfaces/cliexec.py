@@ -123,9 +123,11 @@ def run(cmd: Command, ns: argparse.Namespace, ctx: Any) -> int:
 
 
 def handler(cmd: Command) -> Callable[[argparse.Namespace, Any], int]:
-    """``cmd``'s CLI function (``fn(ns, ctx) -> exit``): `run`, bound to the command."""
+    """``cmd``'s CLI function (``fn(ns, ctx) -> exit``): `run`, bound to the command; its
+    ``one_load`` is the policy's, for the context that runs it."""
 
     def fn(ns: argparse.Namespace, ctx: Any) -> int:
         return run(cmd, ns, ctx)
 
+    fn.one_load = cmd.cli is not None and cmd.cli.one_load  # type: ignore[attr-defined]
     return fn

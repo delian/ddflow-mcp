@@ -11,7 +11,7 @@ here writes the event log. "Could not tell" is `behind=None`, never 0.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -141,107 +141,120 @@ def base_of(repo: Path, tree: Path, cfg: Config | None = None) -> str:
     return W.default_branch(repo)
 
 
-def _negative_refs(rng: tuple[str, ...]) -> tuple[str, ...]:
-    """The excluded base/tree refs from a git revision range (e.g. ``HEAD`` in ``HEAD..main``)."""
-    refs: list[str] = []
+def _ranges(rng: tuple[str, ...]) -> tuple[list[str], tuple[str, ...]]:
+    """(each side a range leaves out, every tip it lists): ``X..Y`` (``HEAD`` for one left out),
+    several of them, ``Y ^X ^Z``. ``X...Y`` lists both its ends and names no side."""
+    tips, out = [], []
     for arg in rng:
-        ref = ""
         if arg.startswith("^"):
-            ref = arg[1:]
-        elif ".." in arg and "..." not in arg:
-            ref = arg.split("..", 1)[0] or "HEAD"
-        if ref and ref not in refs:
-            refs.append(ref)
-    return tuple(refs)
-
-
-def _merge_base(tree: Path, a: str, b: str) -> str | None:
-    mb = git(tree, "merge-base", a, b)
-    if mb.ok:
-        return mb.out.strip()
-    return "" if mb.code == 1 else None
-
-
-def _diff_names(tree: Path, a: str, b: str) -> set[str] | None:
-    d = git(tree, "-c", "core.quotepath=off", "diff", "--no-renames", "--name-only", a, b)
-    return set(d.out.splitlines()) if d.ok else None
-
-
-def _filter_by_parents(
-    tree: Path,
-    sha: str,
-    p1: str,
-    parents_rest: tuple[str, ...],
-    neg: str,
-    keep: set[str],
-    neg_diff: set[str] | None = None,
-) -> set[str] | None:
-    out = set(keep)
-    for p2 in parents_rest:
-        base_sha = _merge_base(tree, neg, p2)
-        if base_sha is None:
-            return None
-        if not base_sha or base_sha == p1:
-            continue
-        changed = _diff_names(tree, base_sha, sha)
-        if changed is None:
-            return None
-        if neg_diff is not None and base_sha == p2:
-            # Both p1 and p2 are already in neg: only keep paths that actually differ from neg.
-            changed &= neg_diff
-        out &= changed
-        if not out:
-            return set()
-    return out
-
-
-def _merge_paths(
-    tree: Path,
-    sha: str,
-    parents: tuple[str, ...],
-    paths: tuple[str, ...],
-    neg_refs: tuple[str, ...],
-) -> tuple[str, ...] | None:
-    """Filter out paths on a merge commit that only echo changes already reachable from
-    ``neg_refs`` (e.g. a side-branch sync merge importing base commits already in HEAD), while
-    preserving genuinely new base changes and merge conflict-resolution edits."""
-    p1 = parents[0]
-    keep = set(paths)
-    for neg in neg_refs:
-        anc = git(tree, "merge-base", "--is-ancestor", p1, neg)
-        if not anc.ok and anc.code != 1:
-            return None
-        neg_diff: set[str] | None = None
-        if anc.ok:
-            neg_diff = _diff_names(tree, neg, sha)
-            if neg_diff is None:
-                return None
-        base_keep = _filter_by_parents(tree, sha, p1, parents[1:], neg, keep, neg_diff)
-        if base_keep is None:
-            return None
-        if anc.ok:
-            assert neg_diff is not None
-            competing: set[str] = set()
-            for p2 in parents[1:]:
-                mb_12 = _merge_base(tree, p1, p2)
-                if mb_12 is None:
-                    return None
-                if mb_12:
-                    p1_changed = _diff_names(tree, mb_12, p1)
-                    if p1_changed is None:
-                        return None
-                    competing |= p1_changed & neg_diff
-            keep &= base_keep | competing
+            out.append(arg[1:])
+        elif "..." in arg:
+            tips += [end or "HEAD" for end in arg.split("...", 1)]
+        elif ".." in arg:
+            old, new = arg.split("..", 1)
+            out.append(old or "HEAD")
+            tips.append(new or "HEAD")
         else:
-            keep = base_keep
-        if not keep:
-            return ()
-    return tuple(p for p in paths if p in keep)
+            tips.append(arg)
+    return list(dict.fromkeys(out)), tuple(tips)
 
 
-def _commits(tree: Path, *rng: str) -> tuple[Commit, ...] | None:
-    # A merge lists the paths it brought (against its first parent), not nothing,
-    # excluding echoes of changes already reachable from the range's negative refs.
+class _Range:
+    """The commits ``tips`` hold and ``neg`` does not, as one listing gave them, and what that answers without a git call
+    for each merge (Bc1a9604023): only a parent that forked before ``neg`` costs one of its own. ``neg`` is a full commit id. None from a method: git could not say."""
+
+    def __init__(
+        self, tree: Path, neg: str, tips: tuple[str, ...], listed: Collection[str]
+    ) -> None:
+        self.tree, self.neg, self.tips, self.listed = tree, neg, tips, listed
+        self._bases: dict[tuple[str, str], str | None] = {}
+        self._above: frozenset[str] | None = None
+
+    def held(self, sha: str) -> bool:
+        """Whether ``neg`` holds ``sha``, a parent of a listed commit: the listing leaves out
+        exactly those."""
+        return sha not in self.listed
+
+    def base_with_neg(self, sha: str) -> str | None:
+        """The merge base of ``neg`` and ``sha``, a parent of a listed commit ("" when none)."""
+        if self.held(sha):
+            return sha
+        if self._above is None:
+            on = git(self.tree, "rev-list", "--ancestry-path", f"^{self.neg}", *self.tips)
+            if not on.ok:
+                return None
+            self._above = frozenset(on.out.split())
+        return self.neg if sha in self._above else self.base(self.neg, sha)
+
+    def base(self, a: str, b: str) -> str | None:
+        if (a, b) not in self._bases:
+            mb = git(self.tree, "merge-base", a, b)
+            self._bases[a, b] = mb.out.strip() if mb.ok else "" if mb.code == 1 else None
+        return self._bases[a, b]
+
+
+def _diffs(tree: Path, pairs: Sequence[tuple[str, str]]) -> dict[tuple[str, str], set[str]] | None:
+    """The paths that differ between the two commits of each pair (full ids: git takes a name here
+    for no id, and compares with the parents), all from one git process."""
+    if not pairs:
+        return {}
+    d = git(
+        tree, "-c", "core.quotepath=off", "diff-tree", "--stdin", "--always", "-r", "--no-renames",
+        "--name-only", "--format=%x01", input="".join(f"{new} {old}\n" for old, new in pairs),
+    )  # fmt: skip
+    said = d.out.split("\x01")[1:]
+    if not d.ok or len(said) != len(pairs):
+        return None
+    return {pair: {p for p in one.splitlines() if p} for pair, one in zip(pairs, said, strict=True)}
+
+
+class _Merge(NamedTuple):
+    """A merge of the range, and the pairs of commits whose differences decide what it brought."""
+
+    sha: str
+    held: bool  #: its first parent is in ``neg`` already
+    neg: tuple[str, str]
+    #: (between that base and the merge, whether the second parent is in ``neg`` too)
+    bases: tuple[tuple[tuple[str, str], bool], ...]
+    sides: tuple[tuple[str, str], ...]
+
+
+def _question(r: _Range, sha: str, parents: tuple[str, ...]) -> _Merge | None:
+    p1, held = parents[0], r.held(parents[0])
+    bases, sides = [], []
+    for p2 in parents[1:]:
+        base = r.base_with_neg(p2)
+        if base is None:
+            return None
+        if base and base != p1:
+            bases.append(((base, sha), held and base == p2))
+        if held:
+            own = r.base(p1, p2)
+            if own is None:
+                return None
+            if own:
+                sides.append((own, p1))
+    return _Merge(sha, held, (r.neg, sha), tuple(bases), tuple(sides))
+
+
+def _brought(m: _Merge, paths: tuple[str, ...], diffs: Mapping[tuple[str, str], set[str]]):
+    """``paths`` of a merge commit without those that only echo changes already reachable from
+    ``neg`` (e.g. a side-branch sync merge importing base commits already in HEAD), while
+    preserving genuinely new base changes and merge conflict-resolution edits."""
+    keep = set(paths)
+    differs = diffs[m.neg] if m.held else set()
+    for pair, both_held in m.bases:
+        # Both parents already in neg: only keep paths that actually differ from neg.
+        keep &= diffs[pair] & differs if both_held else diffs[pair]
+    competing: set[str] = set().union(*(diffs[pair] & differs for pair in m.sides))
+    return tuple(p for p in paths if p in keep or p in competing)
+
+
+def _listed(
+    tree: Path, rng: tuple[str, ...]
+) -> tuple[list[Commit], dict[str, tuple[str, ...]]] | None:
+    """The commits of ``rng``, a merge with the paths that differ from its first parent, and the
+    parents of each."""
     r = git(tree, "-c", "core.quotepath=off", "log", "--diff-merges=first-parent", "--no-renames", "--name-only",
             "--format=%x01%H%x1f%P%x1f%s", *rng)  # fmt: skip
     if not r.ok:
@@ -257,18 +270,69 @@ def _commits(tree: Path, *rng: str) -> tuple[Commit, ...] | None:
         parents_of.setdefault(sha, tuple(parents_raw.split()))
         paths = seen.setdefault(sha, (subject, []))[1]
         paths.extend(p for p in rest.splitlines() if p and p not in paths)
-    neg_refs = _negative_refs(rng)
-    out: list[Commit] = []
-    for sha, (subj, ps) in seen.items():
-        paths = tuple(ps)
-        parents = parents_of[sha]
-        if len(parents) > 1 and neg_refs and paths:
-            filtered = _merge_paths(tree, sha, parents, paths, neg_refs)
-            if filtered is None:
-                return None
-            paths = filtered
-        out.append(Commit(sha, subj, paths))
-    return tuple(out)
+    return [Commit(sha, subj, tuple(paths)) for sha, (subj, paths) in seen.items()], parents_of
+
+
+def _without_echoes(
+    tree: Path,
+    neg: str,
+    tips: tuple[str, ...],
+    commits: list[Commit],
+    merges: dict[str, tuple[str, ...]],
+    *,
+    alone: bool,
+) -> list[Commit] | None:
+    """``commits``, each of ``merges`` with the paths it brought to ``neg``; ``alone``: they are all
+    that ``tips`` hold and ``neg`` does not."""
+    at = git(tree, "rev-parse", "--verify", f"{neg}^{{commit}}")
+    if not at.ok:
+        return None
+    listed = {c.sha for c in commits}
+    if not alone:  # the listing leaves out more than ``neg`` holds
+        own = git(tree, "rev-list", f"^{at.out.strip()}", *tips)
+        if not own.ok:
+            return None
+        listed = set(own.out.split())
+    held = _Range(tree, at.out.strip(), tips, listed)
+    asked: dict[str, _Merge] = {}
+    for sha, parents in merges.items():
+        if (question := _question(held, sha, parents)) is None:
+            return None
+        asked[sha] = question
+    diffs = _diffs(tree, list(dict.fromkeys(p for m in asked.values() for p in _pairs(m))))
+    if diffs is None:
+        return None
+    return [
+        c._replace(paths=_brought(m, c.paths, diffs)) if (m := asked.get(c.sha)) else c
+        for c in commits
+    ]
+
+
+def _commits(tree: Path, *rng: str, only: Iterable[str] = ()) -> tuple[Commit, ...] | None:
+    """The commits of ``rng`` with their paths. A merge lists the paths it brought (against its first
+    parent), not nothing, excluding echoes of changes already reachable from the range's negative
+    refs. With ``only`` (globs) a merge that touches none of them either way keeps the echoes too."""
+    if (got := _listed(tree, rng)) is None:
+        return None
+    commits, parents_of = got
+    globs = tuple(only)
+    merges = {
+        c.sha: parents_of[c.sha]
+        for c in commits
+        if len(parents_of[c.sha]) > 1 and c.paths and (not globs or _touches(c, globs))
+    }
+    sides, tips = _ranges(rng)
+    alone = len(sides) == 1 and not any("..." in arg for arg in rng)
+    for neg in sides if merges else ():
+        cleared = _without_echoes(tree, neg, tips, commits, merges, alone=alone)
+        if cleared is None:
+            return None
+        commits = cleared
+    return tuple(commits)
+
+
+def _pairs(m: _Merge) -> list[tuple[str, str]]:
+    return [*((m.neg,) if m.held else ()), *(pair for pair, _held in m.bases), *m.sides]
 
 
 def commits_touching(
@@ -278,7 +342,8 @@ def commits_touching(
     when git could not say. The window is ``since_sha..base``, whatever the tree has taken."""
     if not since_sha:  # `..base` would mean HEAD..base: an empty stamp is unknown, not "from HEAD"
         return None
-    got = _commits(tree, f"{since_sha}..{base}")
+    globs = tuple(globs)
+    got = _commits(tree, f"{since_sha}..{base}", only=globs)
     if got is None:
         return None
     return got, tuple(c for c in got if _touches(c, globs))
