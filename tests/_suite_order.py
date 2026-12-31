@@ -80,19 +80,20 @@ def _units(ids: list[str], long: list[str], shared: Shared) -> list[list[int]]:
 def _order(
     ids: list[str], long: list[str], workers: int, shared: Shared | None = None
 ) -> list[int]:
-    """The indexes of ``ids`` in run order. A group that does not fit into what is left of its
-    worker's block stays where it was: cut in two, it would build its setup twice."""
-    units = _units(ids, long, shared or {})
+    """The indexes of ``ids`` in run order. The groups are dealt before the single tests, the largest
+    first, and one that does not fit into its worker's block goes to the next with room for it: cut
+    in two, it would build its setup twice. One that fits into none stays where it was, as do the
+    tests that share a setup with no listed test: a block may end within those, as in any order."""
     sizes: list[int] = []
     for n in range(workers):
         sizes.append((len(ids) - sum(sizes)) // (workers - n))  # as xdist cuts the blocks
-    fronts: list[list[int]] = []
-    for n, size in enumerate(sizes):
-        front: list[int] = []
-        for unit in units[n::workers]:
-            if len(front) + len(unit) <= size:
+    fronts: list[list[int]] = [[] for _ in sizes]
+    for turn, unit in enumerate(sorted(_units(ids, long, shared or {}), key=len, reverse=True)):
+        for n in range(turn, turn + workers):
+            front = fronts[n % workers]
+            if len(front) + len(unit) <= sizes[n % workers]:
                 front += unit
-        fronts.append(front)
+                break
     moved = {i for front in fronts for i in front}
     rest = iter([i for i in range(len(ids)) if i not in moved])
     out: list[int] = []

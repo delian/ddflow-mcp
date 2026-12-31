@@ -65,9 +65,34 @@ def test_tests_that_share_a_setup_stay_together_behind_the_long_one():
     got = SO.dealt(ids, [ids[39], ids[20], ids[31]], 4, shared)
     assert sorted(got) == sorted(ids)
     blocks = _blocks(got, 4)
-    assert blocks[0][0] == ids[39]
-    assert blocks[1][:3] == [ids[20], ids[7], ids[31]], "the listed one, then who shares with it"
-    assert not {ids[20], ids[7], ids[31]} & {*blocks[2], *blocks[3]}
+    assert blocks[0][:3] == [ids[20], ids[7], ids[31]], "the listed one, then who shares with it"
+    assert blocks[1][0] == ids[39], "a test on its own goes to a worker without a group"
+    assert not {ids[20], ids[7], ids[31]} & {*blocks[1], *blocks[2], *blocks[3]}
+
+
+def _cut(got: list[str], workers: int, groups: list[list[str]]) -> list[list[str]]:
+    """The ``groups`` whose tests are not all in one block."""
+    blocks = [set(b) for b in _blocks(got, workers)]
+    return [g for g in groups if not any(b.issuperset(g) for b in blocks)]
+
+
+@pytest.mark.parametrize(
+    ("tests", "workers", "groups"),
+    [
+        (10, 2, [[1, 2], [6, 7, 8]]),
+        (6, 2, [[4, 5]]),
+        (40, 4, [[3, 9, 12, 20], [5, 6], [7, 30, 31, 32, 33, 34], [38, 39]]),
+        (12, 3, [[0, 5], [1, 6], [2, 7, 8, 9]]),
+    ],
+)
+def test_no_listed_group_is_cut_while_a_block_has_room(tests, workers, groups):
+    """Also when all tests are listed, and when the group does not fit into the block whose turn it is."""
+    ids = _ids(tests)
+    shared = {ids[i]: frozenset({f"f::{n}"}) for n, group in enumerate(groups) for i in group}
+    for long in (ids, [ids[g[0]] for g in groups], [ids[g[-1]] for g in groups][::-1]):
+        got = SO.dealt(ids, long, workers, shared)
+        assert sorted(got) == sorted(ids)
+        assert not _cut(got, workers, [[ids[i] for i in g] for g in groups])
 
 
 def test_a_group_is_moved_whole_or_not_at_all():
