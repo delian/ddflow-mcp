@@ -134,7 +134,9 @@ def test_only_a_whole_run_names_what_its_list_misses(pytester, run, whole, told)
         f"    config.pluginmanager.register(WT.WorkerTimes(config, ['a.py::test_b'], {whole}))\n"
     )
     pytester.makepyfile(test_long="import time\ndef test_one(): time.sleep(1.2)\n")
-    got = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2")
+    # ddflow's ci keeps its temp folder inside the project: pytest would take that for the root
+    root = f"--rootdir={pytester.path}"
+    got = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2", root)
     got.assert_outcomes(passed=5)
     assert got.ret == 0
     lines = [one for one in got.outlines if one.startswith(WT.UNLISTED)]
