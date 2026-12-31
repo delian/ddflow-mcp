@@ -876,7 +876,7 @@
 # ---
 # name: test_help[ddflow cleanup]
   '''
-  usage: ddflow cleanup [-h] [--apply] [--item ITEM] [--force] [--approval APPROVAL]
+  usage: ddflow cleanup [-h] [--apply] [--item ITEM] [--force] [--approval APPROVAL] [--tmp]
   
   options:
     -h, --help           show this help message and exit
@@ -887,6 +887,8 @@
                          .ddflow/local/salvage/
     --approval APPROVAL  with --item --force on an OPEN item's tree: 'request' asks the operator in
                          chat; then the approval id they answered
+    --tmp                what ended lanes left in their temp folders instead: list it, with --apply
+                         remove it
   
   Each ddflow worktree, branch and ci scratch tree is classified:
     merged        fully on the base (or only a landed item's merge/pin leftovers): safe to remove
@@ -919,7 +921,11 @@
   one and one with another worktree nested inside stay, whatever is passed.
   Salvage folders are listed with their age; --apply removes one older than
   [worktree].salvage_keep_days (default 30; 0 keeps them all).
-  See docs/guide/parallelism.md, 'What `ddflow cleanup` reports and does'.
+  --tmp lists what ended lanes left in their temp folders (test runs, ci scratch trees) with
+  its size, and what stays and why; --tmp --apply removes it. Plain --apply removes no test run.
+  With --tmp, --item names one lane's folder.
+  See docs/guide/parallelism.md, 'What `ddflow cleanup` reports and does', and
+  docs/guide/tmp.md, 'What ended lanes left'.
   
   '''
 # ---
@@ -1280,11 +1286,12 @@
 # ---
 # name: test_help[ddflow digest]
   '''
-  usage: ddflow digest [-h] [--ask ASK]
+  usage: ddflow digest [-h] [--ask ASK] [--all]
   
   options:
     -h, --help  show this help message and exit
-    --ask ASK   one entry id (kind:key): render that entry alone
+    --ask ASK   one entry id (kind:key): print the exact question to put to the operator
+    --all       also list what a lead can do without the operator
   
   '''
 # ---
@@ -2487,7 +2494,7 @@
     --allow-dirty
     --allow-empty        land a branch with no commits ahead of its target (refused by default: it
                          would record the item merged with nothing landed)
-    --force              land although unit_tests failed or a check never ran, or gates are
+    --force              land although unit_tests failed or a check has no result, or gates are
                          unsettled that [merge].require_gates holds (recorded as merge.forced). An
                          agent also passes --approval
     --approval APPROVAL  an agent: 'request' files an approval request for forcing this merge (the
@@ -5364,7 +5371,8 @@
       probe               would an item's branch merge clean with main or a peer? (exit 1 =
                           conflict, 2 = could not tell)
       procs               processes ddflow started, their orphans; stop the orphans on request
-      digest              the operator queue: what waits on a person, as askable entries
+      digest              what waits for the operator, oldest and most urgent first, with how to
+                          answer each
       resources           host capacity now: cpu, memory, pressure, disk, inodes, pids (null =
                           unknown)
       scan                personal-data and payment-card scan: staged change, a range, or files

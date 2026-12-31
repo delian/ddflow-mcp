@@ -24,9 +24,11 @@ later client versions, and the descriptors still mark the deny unverified.
 
 One file serves both plugin APIs (B50054d14aa): kilo and opencode 1.x take the default export's
 ``server`` (the function whose hooks use the descriptor's event names); opencode 2.x takes its
-``setup``, which registers ``tool.hook("execute.before")``, the session hooks ``prompt``,
-``compaction`` and ``experimental.idle`` and the event stream. Those 2.x names are the client's
-API, not ddflow settings; the descriptor still decides which canonical events are routed.
+``setup``, which registers ``tool.hook("execute.before")``, the session hooks ``prompt`` and
+``experimental.idle`` and the event stream. Those 2.x names are the client's API, not ddflow
+settings; the descriptor still decides which canonical events are routed. A compaction is taken
+from the stream too: 2.x calls its ``compaction`` hook when it prepares a summary in the
+background, and puts that in place an hour later or never (B665d00fbe3).
 """
 
 from __future__ import annotations
@@ -47,9 +49,10 @@ from ...infra.fsio import atomic_write, replace_path
 from .. import approval, harnessreg
 from ..approvals.canon import Canon
 from ..settings_recording import recording
+from .lanehooks_plugin import ASK
 
 #: Bump when the template text changes: an approval names the digest of the TEMPLATE.
-VERSION = 5
+VERSION = 7
 FILE_NAME = "ddflow-project-hook.js"
 #: The line that marks a file as ours: uninstall never removes a file without it.
 MARKER = "// ddflow project hook"
@@ -63,12 +66,12 @@ _SESSION_VAR = "__DDFLOW_SESSION_VAR__"
 # string of its own: tests/test_remedy_texts.py reads a JS template literal as a command in
 # backticks, and approves such a line (it is a log prefix, not advice) only one per string. The
 # joined text is what a person consents to (`digest`): moving a split point changes nothing.
-_SHARED_AND_1X = """// ddflow project hook v5 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
+_HEAD = """// ddflow project hook v7 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
 // Routes the session events to `ddflow hooks run <event> --harness <id>` (ddflow's canonical stdin).
 // A ddflow that cannot run never blocks the turn it observes (fails open); only a stop reply of
 // {"continue": "<prompt>"} acts: it re-prompts the session (session.promptAsync); and a pre_tool
 // check that exits 2 throws its reason, which refuses the tool call.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 const LAUNCH = __DDFLOW_LAUNCH__;
 const HARNESS = __DDFLOW_HARNESS__;
@@ -76,6 +79,10 @@ const EVENTS = __DDFLOW_EVENTS__;
 const TIMEOUT_MS = __DDFLOW_TIMEOUT__;
 const SESSION_VAR = __DDFLOW_SESSION_VAR__;
 
+"""
+
+_SHARED_AND_1X = """
+// The session events wait for their hook, so that none is lost when the client exits.
 function launch(event, payload) {
   // No shell: each candidate is an argv array (data); the first that can start answers.
   for (const c of LAUNCH) {
@@ -84,6 +91,7 @@ function launch(event, payload) {
         input: JSON.stringify(payload),
         encoding: "utf8",
         timeout: TIMEOUT_MS,
+        killSignal: "SIGKILL", // a hook that ignores SIGTERM would hold the client all the same
         env: { ...process.env, ...(c.env || {}) },
       });
       if (r.error) continue;
@@ -99,14 +107,20 @@ function run(event, payload) {
 }
 
 // Throws when the pre_tool check refuses (exit 2); anything else, or no ddflow, allows the call.
-function guard(sessionID, tool, args, cwd) {
-  const r = launch("pre_tool", {
+async function guard(sessionID, tool, args, cwd) {
+  const input = JSON.stringify({
     session_id: sessionID || "",
     tool_name: tool || "",
     tool_input: args || {},
     cwd,
   });
-  if (r && r.status === 2) throw new Error((r.stderr || "").trim() || "ddflow: refused");
+  for (const c of LAUNCH) {
+    const argv = [...c.argv, "pre_tool", "--harness", HARNESS];
+    const r = await ask(argv, input, { ...process.env, ...(c.env || {}) });
+    if (r.error) continue; // it could not run or gave no answer in time: the next one, as before
+    if (r.status === 2) throw new Error((r.stderr || "").trim() || "ddflow: refused");
+    return;
+  }
 }
 
 // The continuations sent and not yet seen again, per session. They come back through the prompt
@@ -179,7 +193,7 @@ export const DdflowProjectHook = async (ctx) => {
   }
   if (EVENTS.pre_tool) {
     handlers[EVENTS.pre_tool] = async (input, output) => {
-      guard(input && input.sessionID, input && input.tool, output && output.args, cwd);
+      await guard(input && input.sessionID, input && input.tool, output && output.args, cwd);
     };
   }
   if (SESSION_VAR) {
@@ -229,12 +243,6 @@ async function setup(ctx) {
     start(e.sessionID);
     if (EVENTS.prompt) prompted(e.sessionID, (e.prompt && e.prompt.text) || "", cwd);
   });
-  if (EVENTS.pre_compact) {
-    await hook("compaction", async (e) => {
-      const out = run("pre_compact", { session_id: e.sessionID, cwd });
-      if (out && Array.isArray(e.system)) e.system.push({ type: "text", text: out });
-    });
-  }
   if (EVENTS.stop) {
     await hook("experimental.idle", async (e) => {
       const next = nextPrompt(e.sessionID, cwd);
@@ -246,7 +254,7 @@ async function setup(ctx) {
   }
 """
 
-_EVENTS_2X = """  if (EVENTS.session_start || EVENTS.session_end) {
+_EVENTS_2X = """  if (EVENTS.session_start || EVENTS.session_end || EVENTS.pre_compact) {
     (async () => {
       try {
         for await (const ev of ctx.event.subscribe()) {
@@ -256,10 +264,13 @@ _EVENTS_2X = """  if (EVENTS.session_start || EVENTS.session_end) {
             started.delete(id);
             sent.delete(id);
             if (EVENTS.session_end) run("session_end", { session_id: id, cwd });
+          } else if (id && ev.type === "session.compaction.ended" && EVENTS.pre_compact) {
+            // the summary is in place now; the "compaction" hook only says one is being prepared
+            run("pre_compact", { session_id: id, cwd, trigger: ev.data.reason || "auto" });
           }
         }
       } catch (e) {
-        console.error(`ddflow project hook: the event stream ended; session ends are lost: ${e}`);
+        console.error(`ddflow project hook: the event stream ended; session ends are lost, compactions too: ${e}`);
       }
     })();
   }
@@ -268,7 +279,7 @@ _EVENTS_2X = """  if (EVENTS.session_start || EVENTS.session_end) {
 export default { id: "ddflow-project-hook", server: DdflowProjectHook, setup };
 """
 
-TEMPLATE = _SHARED_AND_1X + _SETUP_2X + _EVENTS_2X
+TEMPLATE = _HEAD + ASK + _SHARED_AND_1X + _SETUP_2X + _EVENTS_2X
 
 
 def digest() -> str:

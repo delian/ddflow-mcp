@@ -94,9 +94,8 @@ from ._eventlog import (
 from ._eventlog import (
     APPEND_HOOKS as APPEND_HOOKS,
 )
-from ._eventlog import (
-    EventLog as EventLog,
-)
+from ._eventlog import EventLog as EventLog
+from ._eventlog import contention as contention
 from ._guard import _GuardMixin as _GuardMixin
 from ._lock import (
     _CMD_SHOWN as _CMD_SHOWN,
@@ -303,6 +302,7 @@ __all__ = [
     "SkewRefused",
     "canonical",
     "clear_parse_cache",
+    "contention",
     "default_agent_id",
     "read_memo",
     "reads_once",

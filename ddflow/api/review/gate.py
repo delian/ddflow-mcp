@@ -474,7 +474,7 @@ def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
             "stands on this gate too"
         )
     say(f"\nrecorded {item}.{gate} = {outcome} (reviewer {named.reviewer}, family {named.family})")
-    _say_triage_scope(say, results, named)
+    _say_triage_scope(say, results, named, evidence)
     _say_retriage_settles(repo, log, item, gate, outcome, say)
     return outcome
 

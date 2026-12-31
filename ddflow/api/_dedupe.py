@@ -50,6 +50,7 @@ from ._dedupe_types import (  # noqa: F401  (re-exported: DD.Answer, DD.Record, 
     Record,
     split_answer,
 )
+from .refusal_notes import draft
 
 
 def kind_of(st, rid: str) -> str:
@@ -510,6 +511,8 @@ def check_add(
         return Checked(refusal=O.failed(rec.event_kind, bad, id=rec.rid))
     taken = bool(rec.kind) and kind_of(st, rec.rid) == rec.kind
     if answer.check_only:
+        if rec.kind == "bug" and not taken:
+            draft(repo, cfg.agent.id or log.agent_id, rec.body)
         return _dry_run(repo, log, cfg, st, rec, taken)
     if taken:
         return Checked()

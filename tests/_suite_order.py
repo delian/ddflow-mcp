@@ -24,8 +24,9 @@ import pytest
 
 from ddflow.adapters.env import DEFAULT as ENV
 
-#: Test ids without their parameters, the longest first: those that took 40 s or more in the full run
-#: of 2026-12-30 (96 workers).
+#: Test ids without their parameters, the longest first: those with a case of 40 s or more (the median
+#: of the last five recorded runs, 2026-12-31). A whole run names the ones that are missing at its end
+#: ("long tests not in long_tests.txt", `_worker_times`): add them here.
 LIST = Path(__file__).with_name("long_tests.txt")
 #: A run of fewer tests is a selection: it keeps its order.
 WHOLE_RUN = 10_000
@@ -121,4 +122,4 @@ def pytest_configure(config: Any) -> None:
     from _worker_times import WorkerTimes
 
     if hasattr(config, "workerinput") or getattr(config.option, "numprocesses", None):
-        config.pluginmanager.register(WorkerTimes(config), "worker_times")
+        config.pluginmanager.register(WorkerTimes(config, long_tests(), WHOLE_RUN), "worker_times")

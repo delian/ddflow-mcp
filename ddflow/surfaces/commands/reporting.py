@@ -206,6 +206,8 @@ def _recorded_line(r) -> list[str]:
         extras.append(f"{r['open_bugs']} OPEN bug(s)")
     if r.get("refuted"):
         extras.append(f"{r['refuted']} gate(s) passed on refutation (`ddflow gate list --refuted`)")
+    if r.get("waits"):
+        extras.append(f"{r['waits']}: `ddflow digest`")
     if r.get("approvals"):
         # each request's digest and answer form: what a remote operator answers with
         named = ", ".join(
@@ -374,6 +376,8 @@ def cmd_research_show(a, c: Ctx) -> int:
 def _show_handoff(it, item_data: dict) -> None:
     """Why the item is not running, one derived line (the pause note of an item an agent stepped
     away from: who, when, why, next, owed). Fenced: a pause note is another agent's words."""
+    if more := item_data.get("unlanded"):
+        print(f"  NOT landed: {more}")
     if why := item_data.get("why"):
         line = why["line"]
         if why["kind"] in (

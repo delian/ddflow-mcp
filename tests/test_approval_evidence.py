@@ -24,6 +24,7 @@ from ddflow.core.records.gates import GateRecord
 from ddflow.infra.log import EventLog
 from ddflow.services import approval as AP
 from ddflow.services.approvals import evidence as EV
+from ddflow.services.approvals import policy as PO
 from ddflow.services.approvals import request as R
 from ddflow.services.approvals import state as PS
 from ddflow.services.approvals.canon import Canon
@@ -107,6 +108,39 @@ def test_the_filed_ask_shows_the_evidence_whatever_the_agent_wrote(proj):
     text = asks_of(_state(proj))[filed.id]["text"]
     assert "evidence" in text and "unit_tests" in text and "partial" in text
     assert "all green" in text  # still shown, quoted and untrusted, beside the facts
+
+
+def test_a_long_agent_reason_survives_in_the_ask_and_both_show_surfaces(proj, monkeypatch):
+    monkeypatch.setitem(PS.PROVIDERS.table, "complete.force", lambda st, i, t, a: "s1")
+    reason = "the beginning " + "x" * 350 + " THE-END-OF-THE-REASON"
+
+    out = API.approvals_request(
+        proj, "complete.force", item="T1", target="unit_tests", reason=reason, agent="bot"
+    )
+
+    assert out.exit == 0
+    ask_id = out.data["id"]
+    requested = next(
+        ev
+        for ev in EventLog(proj, "probe").read_all()
+        if ev.kind == "ask.requested" and ev.subject == ask_id
+    )
+    assert requested.data["agent_reason"] == reason
+    assert asks_of(_state(proj))[ask_id]["agent_reason"] == reason
+
+    shown = API.approvals_show(proj, ask_id, agent="bot")
+    assert reason in shown.data["text"]
+    assert "more characters; ddflow approvals show" not in shown.data["text"]
+    assert shown.body("approval")["agent_reason"] == reason
+
+
+def test_full_reason_keeps_legacy_clipped_text_when_no_reason_was_recorded():
+    text = (
+        "Approve deploy?\n  agent's reason (untrusted, not part of the approval): "
+        '"deploy hotfix" (+358 more characters; ddflow approvals show)'
+    )
+
+    assert EV.full_reason(text, "") == text
 
 
 def test_a_request_filed_by_hand_without_a_reason_is_refused(proj, monkeypatch):
@@ -220,3 +254,45 @@ def test_a_blank_base_sha_with_a_reason_is_still_not_compared(proj):
     st = _gates(proj, unit_tests=("unavailable", "r", {"baseline": base}))
 
     assert "not compared" in "\n".join(EV.lines(st, _canon(), 300))
+
+
+LONG = "the beginning " + "x" * 350 + " THE-END-OF-THE-REASON"
+
+
+def _accepted_automatically(log, cfg, canon) -> str:
+    return PO.record_auto(log, cfg, canon, LONG, "baseline_red_auto")
+
+
+def _by_a_standing_rule(log, cfg, canon) -> str:
+    return PO._approved(log, cfg, canon, LONG, PO.RETRY_RULE_ID, facts={"changed_lines": 7})["ask"]
+
+
+@pytest.mark.parametrize(
+    ("record", "said"),
+    [
+        (_accepted_automatically, ["accepted automatically: baseline_red_auto"]),
+        (_by_a_standing_rule, ["diff: 7 changed line(s)", "approved by standing rule: "]),
+    ],
+)
+def test_a_reason_no_person_was_asked_about_is_shown_whole_with_what_answered_it(
+    proj, record, said
+):
+    log = EventLog(proj, "bot")
+    canon = Canon(verb="approve.partial", agent="bot", item="T1", target="ci", state="s")
+    ask_id = record(log, Config.load(proj), canon)
+
+    shown = API.approvals_show(proj, ask_id, agent="bot")
+    assert LONG in shown.data["text"] and shown.data["approval"]["agent_reason"] == LONG
+    assert "more characters" not in shown.data["text"]
+    for line in said:
+        assert line in shown.data["text"], "what stood below the reason is still there"
+
+
+def test_the_list_of_what_waits_leaves_the_whole_reason_to_show(proj, monkeypatch):
+    monkeypatch.setitem(PS.PROVIDERS.table, "complete.force", lambda st, i, t, a: "s1")
+    asked = API.approvals_request(
+        proj, "complete.force", item="T1", target="unit_tests", reason=LONG, agent="bot"
+    )
+    (row,) = API.approvals_pending(proj, agent="bot").data["approvals_pending"]
+    assert row["id"] == asked.data["id"] and "agent_reason" not in row
+    assert "ddflow approvals show" in row["text"], "the cut text says where the rest is"

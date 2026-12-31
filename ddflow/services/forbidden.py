@@ -541,7 +541,7 @@ def _pytest_refusal(words: list[str]) -> Refusal | None:
     Bb1af01a9a1): see `pytest_guard`. Not an `xargs -r` run, which starts nothing on empty input."""
     if PG.xargs_guarded(words):
         return None
-    head = _head(words)
+    head = _head(PG.without_redirects(words))
     for _ in range(4):  # `setsid nohup env X=1 uv run pytest`: peel each launcher in turn
         inner = _head(PG.unwrap(head))
         if inner == head:
@@ -676,7 +676,10 @@ def _guards(
         for raw in entries:
             yield partial(_listed_refusal, words, raw, lifted, lambda: is_primary_here(cmds, cwd))
         yield partial(config_refusal, words, cfg.root, places, lifted)
-        yield from _data_guards(words, cwd, lifted, env, places, adrift)
+        looks = PG.inert_lookup(words, command, cmds, _head)  # `command -v pytest`
+        yield from _data_guards(
+            words, cwd, lifted | {"pytest"} if looks else lifted, env, places, adrift
+        )
 
 
 def _shown(words: list[str]) -> str:

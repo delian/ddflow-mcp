@@ -209,6 +209,26 @@ or a command that only collects, makes the guard check unavailable.
 A check that cannot run, times out or runs no test makes the ci run `unavailable`, never passed.
 The evidence counts them as `tree_guards` (the checks, files and tests), outside `guard_budget_s`.
 
+Exit 0 alone is no pass either. When pytest prints an `INTERNALERROR>` line, or its progress ends
+below 100% of the tests it collected (a parallel worker can break on its last test and still leave
+exit 0), the run is `unavailable`: in every command gate, each stage of a ci run, the scheduled full
+run, the check after a merge, and a regression proof. The numbers stay in the record of every run,
+passing ones too: `tests` in a gate's evidence, and under each stage of `ci_run.conditions.stages`,
+with `counted`, `collected` (or `counted_percent` when the run fell short) and `internal_error`.
+A run that stops early for a reason of its own (`--maxfail`, a failed test) keeps its outcome, and
+deselected tests are not missed.
+
+A test command that is pytest, or a `unit_tests` command in a project that uses pytest, must show
+pytest's own results: without them the run is `unavailable`. The reason names a plugin that replaces
+the display and how to switch it off (for pytest-sugar, `-p no:sugar`).
+
+What cannot be counted is said. The tests of other runners (go, jest, make) are not counted yet, and
+ddflow does not guess from a `pre-commit` file what a hook runs: a hook whose output shows pytest's
+results is counted, one that shows none is not (pre-commit hides what a passing hook printed, but
+for the calls ddflow writes itself). There the exit code decides, the record says `not_counted`, and
+TESTS NOT COUNTED stands in `ddflow gate status`, in the closing report and, on a line of its own,
+in the answer of `ddflow merge`.
+
 `ddflow merge` runs the same checks on the tree that would land, because main may have moved since
 the item's ci (or the merge queue's run). It skips them when a recorded run passed the same checks
 on that same tree. A failure main shows

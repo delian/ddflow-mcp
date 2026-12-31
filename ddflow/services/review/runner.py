@@ -31,10 +31,12 @@ from .engine import (
     TRUNCATED,
     _chunk_budget,
     chunk_files,
+    cut_note,
     diff_fence,
     ensure_running,
     parse,
     strip_hunk_context,
+    unread,
 )
 from .model import (
     ERROR,
@@ -47,6 +49,7 @@ from .model import (
     classify_exhaustion,
     finding_digest,
 )
+from .retry import carried
 from .runner_race import (  # noqa: F401  (the names this module's callers and tests still read here)
     AUTO_CONCURRENCY_CEILING,
     _bounded,
@@ -60,6 +63,7 @@ from .runner_retry import (  # noqa: F401  (the names this module's callers and 
     _answered_too_few,
     _halves,
     _not_retried,
+    _retry_empty,
     _retry_truncated,
 )
 
@@ -125,7 +129,7 @@ def _absorb_chunk(
     The three not-a-review cases are kept distinct because their remedies differ:
     a transport error (endpoint, key, binary), an EMPTY completion, and an
     OFF-CONTRACT reply — thousands of tokens of deliberation with no STATUS block in
-    them. Only the last is easy to mistake for a review, which is why length is never
+    them, or one that declares more findings than can be read. Only the last is easy to mistake for a review, which is why length is never
     treated as a verdict.
     """
 
@@ -152,16 +156,19 @@ def _absorb_chunk(
         return None
     all_raw.append(content)
     findings, on_contract = parse(content)
-    if not on_contract:
-        res.chunks_off_contract += 1
-        lost(f"{OFF_CONTRACT} {len(content)} chars with no STATUS: block. Not counted as reviewed.")
-        return None
-    res.chunks_reviewed += 1
-    res.reviewed.append(index)
+    # Also of a reply that is no complete review: what it does say is not dropped.
     for f in findings:
         f.chunk = index
         f.digest = finding_digest(f.severity, f.location, f.title, f.detail)
     res.findings.extend(findings)
+    if not on_contract:
+        res.chunks_off_contract += 1
+        lost(
+            f"{OFF_CONTRACT} {len(content)} chars with {unread(content)}. Not counted as reviewed."
+        )
+        return None
+    res.chunks_reviewed += 1
+    res.reviewed.append(index)
     return findings
 
 
@@ -386,6 +393,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
                 manifest=manifest,
                 manifest_fence=diff_fence(manifest),
                 chunk_files=", ".join(chunk_files(chunk)),
+                cut=cut_note(chunks, i, chunk),
             )
 
         try:
@@ -430,6 +438,20 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             secret_patterns=secret_patterns,
             origin=res.origin,
         )
+        asked = _retry_empty(
+            rev,
+            system,
+            users,
+            first,
+            started,
+            waiting=lambda lost: progress.tick([wanted[k] - 1 for k in lost], " on retry"),
+            tree=tree,
+            tick_s=tick_s,
+            secret_patterns=secret_patterns,
+            origin=res.origin,
+        )
+        _say_retried(first, asked, wanted, _keep, progress)
+        first = asked
         # The retry races PARTS of the lost chunks, so its indices are not chunk numbers:
         # its ticks name the chunks being retried instead (critic).
         retried = [wanted[k] - 1 for k, (_c, err) in enumerate(first) if _retryable(err)]
@@ -482,8 +504,10 @@ def _settle(res: ReviewResult) -> None:
     """Status and reason from coverage: every chunk, some, or none."""
     _name_unreviewed(res)
     res.degraded = classify_exhaustion(res.reason) if res.reason else ""
-    misread = any(u["reason"] == PC.MISREAD for u in res.unreviewed)
-    if res.chunks_reviewed == 0 and not misread:  # a misread chunk did bring an answer: it is kept
+    # a misread chunk did bring an answer, and so did one that is off contract with findings
+    whys = [u["reason"] for u in res.unreviewed]
+    said = res.findings and any(why.startswith(OFF_CONTRACT) for why in whys)
+    if res.chunks_reviewed == 0 and not said and PC.MISREAD not in whys:
         res.status = UNAVAILABLE
         res.reason = res.reason or "no chunk produced a usable review"
     elif res.chunks_reviewed < res.chunks_total:
@@ -496,9 +520,10 @@ def _settle(res: ReviewResult) -> None:
 
 
 def diff_digest(diff: str) -> str:
-    """What a chunk number refers to: the diff as reviewers are sent it."""
+    """What a chunk number refers to: the diff as reviewers are sent it, and the rule by which it
+    is cut. Change the number with `_split_hunk`: a recorded chunk is then not taken for another."""
 
-    return content_digest(strip_hunk_context(diff), errors="replace")
+    return content_digest(f"cut 2\n{strip_hunk_context(diff)}", errors="replace")
 
 
 def _in_rerun_cut(prior: dict[str, Any], f: dict[str, Any]) -> bool:
@@ -574,6 +599,7 @@ def merge_rerun(prior: dict[str, Any], res: ReviewResult) -> str:
     kept = {int(n) for n in prior["reviewed"]} - again
     res.reviewed = sorted(kept | set(res.reviewed))
     res.chunks_reviewed = len(res.reviewed)
+    res.retried = [*carried(prior, again), *res.retried]
     own = res.findings
     _stamp_raised_by(res, own)
     res.findings = sorted(

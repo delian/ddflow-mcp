@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "digest-operator-only"
+why = "`ddflow digest` mixed what only the operator can answer with what a lead can do, and `--ask` promised the exact question for the chat dialog but printed prose (OD-cli, D-OD-Q2)."
+effect = "`ddflow digest` lists only what waits for the operator; `--all` adds the rest. `--ask ID` prints the question-dialog input. `--json` and the MCP action return the entries as data instead of one text. An empty queue exits 2. `ddflow status` says how many entries wait and which is the oldest."
+impact = "additive"

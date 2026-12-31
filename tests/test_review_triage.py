@@ -36,7 +36,8 @@ def _setup(repo: Path, tmp_path: Path) -> Path:
         f"w=$(cat '{wording}')\n"
         'case "$in" in *FINDA*) printf "FINDING HIGH a.py:1\\n$w\\n\\n";; esac\n'
         'case "$in" in *FINDB*) printf "FINDING LOW b.py:1\\nsecond finding\\n\\n";; esac\n'
-        'case "$in" in *FIND*) echo "STATUS: FINDINGS 1";; *) echo "STATUS: NO FINDINGS";; esac\n'
+        'case "$in" in *FINDA*|*FINDB*) echo "STATUS: FINDINGS 1";; '
+        '*) echo "STATUS: NO FINDINGS";; esac\n'
     )
     cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
     run_cli(repo, "init")
