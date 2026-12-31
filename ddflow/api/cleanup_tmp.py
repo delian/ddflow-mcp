@@ -34,8 +34,11 @@ def sweep(repo: Path, *, apply: bool, agent: str, only: str | None = None) -> O.
     data |= {"may_go": 0, "removed_count": 0, "cut": False, "unknown": ""}
     if TR.is_system(repo, cfg) or root.resolve() == fsio.system_temp_root().resolve():
         return O.nothing("cleanup.tmp", SYSTEM_NOT_OURS, **data)
-    if only is not None and not (only and Path(only).name == only and (root / only).is_dir()):
-        return O.nothing("cleanup.tmp", f"There is no folder {only!r} in {root}.", **data)
+    try:
+        if only is not None and not SW.has_folder(root, only):
+            return O.nothing("cleanup.tmp", f"There is no folder {only!r} in {root}.", **data)
+    except SW.CannotTell as exc:
+        return O.nothing("cleanup.tmp", f"{exc}; nothing was removed.", **data)
     quiet = int(cfg.tmp.keep_failed_hours) * 3600.0
 
     def live() -> dict[str, str]:

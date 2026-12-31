@@ -394,9 +394,31 @@ def test_a_folder_that_cannot_be_read_the_second_time_is_named(root, monkeypatch
 
 
 @needs_proc
+@pytest.mark.parametrize("which", ["the run", "a folder deep in it"])
+def test_an_unmarked_run_that_cannot_be_read_stays(root, monkeypatch, which):
+    """Its marker, or what changed in it lately, may be in what nobody could read."""
+    run, real = _run(root, "old", mark=None), Path.iterdir
+    shut = run if which == "the run" else run / "deep"
+
+    def iterdir(self: Path):
+        if self == shut:
+            raise PermissionError(13, "no")
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    got = _sweep(root, apply=True)
+    monkeypatch.undo()
+    assert run.exists() and not got.removed and "could not be read" in _whys(got)
+
+
+@needs_proc
 def test_a_size_that_cannot_be_read_is_not_put_down_to_the_time(root, monkeypatch):
     _run(root, "old")
-    monkeypatch.setattr(TL, "look", lambda *_a: None)
+
+    def unreadable(*_a) -> int:
+        raise PermissionError(13, "no")
+
+    monkeypatch.setattr(TL, "look", unreadable)
     got = _sweep(root)
     assert got.whole and got.lanes[0].goes and not got.lanes[0].measured
 
@@ -585,9 +607,23 @@ def test_one_folder_by_name_and_a_name_that_is_none(repo):
     one, other = _run(root, "one"), _run(root, "other")
     said = A.cleanup(repo, tmp=True, item="one", apply=True, agent="me")
     assert said.exit == 0 and not one.exists() and other.exists()
-    for name in ("nobody", "../one", "", "."):
+    outside = _run(root.parent, "elsewhere")
+    for name in ("nobody", "../one", "", ".", "..", "../elsewhere", str(outside.parents[1]), "on*"):
         said = A.cleanup(repo, tmp=True, item=name, apply=True, agent="me")
-        assert said.exit == 2 and "no folder" in said.reason and other.exists(), name
+        assert said.exit == 2 and "no folder" in said.reason, name
+        assert other.exists() and outside.exists() and not said.data["removed"], name
+
+
+@needs_proc
+def test_the_name_of_a_live_lane_deletes_nothing(repo):
+    root = _root(repo)
+    run_cli(repo, "task", "add", "T1", "--title", "a", "--globs", "a.py", agent="holder")
+    assert run_cli(repo, "claim", "T1", "--no-worktree", agent="holder")[0] == 0
+    for name in ("holder", "me"):
+        run = _run(root, name)
+        said = A.cleanup(repo, tmp=True, item=name, apply=True, agent="me")
+        assert run.exists() and not said.data["removed"], said.data
+        assert said.data["lanes"][0]["kept"][0]["name"] == SW.WHOLE
 
 
 def test_it_does_not_mix_with_the_worktree_options(repo):

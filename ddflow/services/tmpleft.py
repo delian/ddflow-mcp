@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import math
 import re
+import stat
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,10 @@ from .tmproot_usage import _pytest_runs, counted, run_in_progress, run_marks
 #: known by it, and the next clean finishes it.
 GONE = "ddflow-gone."
 _GONE_NAME = re.compile(re.escape(GONE) + r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+#: Why something stays that nobody could judge.
+UNREADABLE = "could not be read (permissions)"
 
 
 @dataclass(frozen=True)
@@ -52,7 +57,7 @@ class Listed:
     """What there is to judge in a lane's folder: the pytest runs with their owner markers, the scratch
     trees, what a removal left half done, and the names of what could not be listed."""
 
-    runs: list[tuple[Path, list[Path]]]
+    runs: list[tuple[Path, list[Path] | None]]  #: None: its markers cannot be read
     trees: list[Path]
     half_removed: list[Path]
     unreadable: list[str]
@@ -80,33 +85,30 @@ def list_lane(lane: Path, scratch: ScratchRule, each: Callable[[], None] = lambd
     return Listed([(d, _marks(d, each)) for d in runs], trees, half, unreadable)
 
 
-def _marks(run: Path, each: Callable[[], None]) -> list[Path]:
+def _marks(run: Path, each: Callable[[], None]) -> list[Path] | None:
     try:
         return run_marks(run, each)
-    except OSError:  # gone, or not to be read: the look at its files judges it
-        return []
+    except OSError:
+        return None
 
 
 def look(d: Path, since: float, now: float, each: Callable[[], None]) -> int | None:
-    """The bytes under ``d``, or None when anything there changed after ``since`` or cannot be read. A file
-    dated after ``now`` (a test's) is judged by the system's own record of its last change. ``each`` is
-    called at each entry; what it raises ends the look."""
-    held = 0
-    try:
-        for p in _all(d):
-            each()
-            st = p.lstat()
-            if (st.st_mtime if st.st_mtime <= now else st.st_ctime) > since:
-                return None
-            held += 0 if p.is_dir() else st.st_size
-    except OSError:
-        return None
+    """The bytes under ``d``, or None when anything there changed after ``since``. A file dated after
+    ``now`` (a test's) is judged by the system's own record of its last change. ``each`` is called at each
+    entry; what it raises ends the look. `OSError` when anything there cannot be read: never passed over,
+    as a glob does."""
+    held, todo = 0, [d]
+    while todo:
+        p = todo.pop()
+        each()
+        st = p.lstat()
+        if (st.st_mtime if st.st_mtime <= now else st.st_ctime) > since:
+            return None
+        if stat.S_ISDIR(st.st_mode):
+            todo += counted(p.iterdir(), each)
+        else:
+            held += st.st_size
     return held
-
-
-def _all(d: Path) -> Iterator[Path]:
-    yield d
-    yield from d.rglob("*")
 
 
 def leftovers(
@@ -129,7 +131,7 @@ def leftovers(
     for d in listed.half_removed:  # judged before it got this name
         yield Left(d, d.name)
     for n in listed.unreadable:
-        yield Left(lane / n, n, "could not be read (permissions)")
+        yield Left(lane / n, n, UNREADABLE)
     for d, marks in listed.runs:
         yield _judged(d, marks, str(d.relative_to(lane)), now, quiet_after_s, each)
     for d in listed.trees:
@@ -140,12 +142,14 @@ def leftovers(
 
 def _judged(
     d: Path,
-    marks: list[Path],
+    marks: list[Path] | None,
     name: str,
     now: float,
     quiet_after_s: float,
     each: Callable[[], None],
 ) -> Left:
+    if marks is None:
+        return Left(d, name, UNREADABLE)
     if run_in_progress(d, marks):
         return Left(d, name, "a live pytest run owns it")
     if marks:
@@ -157,12 +161,17 @@ def _judged(
         size = look(d, now - quiet_after_s, now, each)
     except TooMuch:
         return Left(d, name, "no owner marker, and not looked through: no time left", unseen=True)
+    except OSError:
+        return Left(d, name, f"no owner marker, and {UNREADABLE}")
     return recent if size is None else Left(d, name, size=size)
 
 
 def size_of(left: Left, each: Callable[[], None]) -> int | None:
     """The bytes ``left`` holds, None when it cannot be read; `TooMuch` when ``each`` raises it."""
-    return look(left.path, math.inf, math.inf, each) if left.size is None else left.size
+    try:
+        return look(left.path, math.inf, math.inf, each) if left.size is None else left.size
+    except OSError:
+        return None
 
 
 def remove(repo: Path, lane: Path, left: Left, scratch: ScratchRule) -> bool:

@@ -436,7 +436,10 @@ class RunEnd:
 
 def _changed_within(d: Path, since: float, each: Callable[[], None] = lambda: None) -> bool:
     """Did anything under ``d`` change after ``since``? Unreadable counts as changed (keep)."""
-    return look(d, since, CLOCK.wall(), each) is None
+    try:
+        return look(d, since, CLOCK.wall(), each) is None
+    except OSError:
+        return True
 
 
 def _under(path: Path, root: Path) -> bool:

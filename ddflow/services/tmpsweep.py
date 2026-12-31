@@ -81,6 +81,12 @@ def _folders(root: Path, only: str | None) -> list[Path]:
     return [d for d in found if only in (None, d.name) and d.is_dir() and not d.is_symlink()]
 
 
+def has_folder(root: Path, name: str) -> bool:
+    """Is ``name`` the plain name of a folder directly in ``root``? Asked of the listing: no name, however
+    written, leads out of it."""
+    return bool(_folders(root, name))
+
+
 def _is_shared(name: str) -> bool:
     return name in _SHARED or name.startswith(_CACHE_GONE)
 
