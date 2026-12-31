@@ -143,6 +143,12 @@ def test_a_path_the_log_redacts_neither_hides_nor_fakes_a_repeat(project, held):
     assert _run(project, two)["id"] != first["id"]
 
 
+def test_a_list_that_cannot_be_written_does_not_report_a_started_job_as_failed(project, held):
+    AJ._launched(project, "T", held, project).mkdir(parents=True)  # a folder where the file goes
+    first = _run(project, held)
+    assert first["id"] and _count(project) == 1
+
+
 def test_two_calls_at_the_same_moment_start_one_job(project, held):
     got: list[str] = []
     calls = [

@@ -6,6 +6,7 @@ import hashlib
 import re
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -209,7 +210,9 @@ def job_run(
         except RuntimeError as exc:
             return O.failed("job.started", str(exc), id="")
         jid = _record(log, cfg, st, item, command, pid, str(out), str(where))
-        with ran.open("a", encoding="utf-8") as listed:
+        # The job runs and is recorded: a list that cannot be written must not report it as
+        # failed, which would have the caller start it again.
+        with suppress(OSError), ran.open("a", encoding="utf-8") as listed:
             listed.write(jid + "\n")
     return O.ok("job.started", id=jid, pid=pid, log=str(out), cwd=str(where), unit=plan.unit)
 
