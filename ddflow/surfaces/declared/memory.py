@@ -35,7 +35,7 @@ COMMANDS: tuple[Command, ...] = (
             again=bool(a.get("again")),
             agent=agent,
         ),
-        payload=lambda d: ("id", "pid", "log", "cwd", *(("already",) if "already" in d else ())),
+        payload=("id", "pid", "log", "cwd", "already"),
         params=(
             Param("item", help="Item the job is for.", cli_help="", positional=True),
             Param(

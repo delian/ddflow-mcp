@@ -124,7 +124,7 @@ def cmd_job(a, c: Ctx) -> int:
         )
         c.out(
             msg,
-            out.body(("id", "pid", "log", "cwd", *(["already"] if "already" in out.data else []))),
+            out.body(("id", "pid", "log", "cwd", "already")),
         )
         return out.exit
     if a.job_cmd == "add":
