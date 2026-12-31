@@ -163,31 +163,46 @@ def refine_stale_notes(
 UNMERGED_BLOCKER = "has commits not merged into"
 
 
-def _own_branch_unmerged(state: State, cfg: Config, it: Item, repo: Path) -> list[str]:
-    """The item's OWN branch still holds commits its base lacks. Completing it in that state
-    records the work done while those commits never reached the base — a partial land that
-    drops them without notice (Bd59dded6a4). The branchless phase is backstopped by
-    `_unmerged_branches`; this is each task's own guard. Git unable to answer is treated as
-    unmerged — a conservative blocker, so an unreadable tree cannot silently drop work.
-    A branch still at the tip `merge` landed is merged whatever ancestry says, as a squash
-    leaves none, while the base still holds what landed. A commit added since moves the tip,
-    and a base rewound past the landing no longer holds it: the guard speaks again."""
-    if it.kind == "phase" or not it.branch or it.promote_to:
-        return []
+def unlanded_branch(cfg: Config, it: Item, repo: Path) -> tuple[str, str]:
+    """(branch, base) when the item's branch holds commits its base lacks and no landing carried,
+    else two "". The branch is its own, or for an item claimed without a worktree the one `merge`
+    landed it from (on the merge gate's record). Git unable to answer is treated as unmerged: a
+    conservative answer, so an unreadable tree cannot silently drop work. A branch still at the tip
+    `merge` landed is merged whatever ancestry says, as a squash leaves none, while the base still
+    holds what landed; so is one moved back inside that tip. A commit added since, or a base
+    rewound past the landing, speaks again."""
+    landed = it.gates.get("merge")
+    branch = it.branch or (landed.evidence.get("branch", "") if landed and it.merged_sha else "")
+    if it.kind == "phase" or not branch or it.promote_to:
+        return "", ""
     base = (
         it.base
         if it.base and W.git(repo, "rev-parse", "--verify", "--quiet", it.base).ok
         else (cfg.worktree.base_ref or W.default_branch(repo))
     )
-    if not W.branch_exists(repo, it.branch) or W.is_merged(repo, it.branch, base):
-        return []
-    tip = W.rev(repo, it.branch)
+    if not W.branch_exists(repo, branch) or W.is_merged(repo, branch, base):
+        return "", ""
+    tip = W.rev(repo, branch)
     if it.pr and it.pr.state == "merged" and tip == it.pr.head_sha:
-        return []  # the forge's word: its base may be a stack, and not fetched here
-    if it.merged_sha and tip == it.merged_head and W.is_merged(repo, it.merged_sha, base):
+        return "", ""  # the forge's word: its base may be a stack, and not fetched here
+    head = it.merged_head
+    if it.merged_sha and head and W.is_merged(repo, it.merged_sha, base):
+        if tip == head or (not it.branch and W.is_merged(repo, branch, head)):
+            return "", ""
+    return branch, base
+
+
+def _own_branch_unmerged(state: State, cfg: Config, it: Item, repo: Path) -> list[str]:
+    """Completing an item whose branch holds unlanded commits (`unlanded_branch`) records the work
+    done while those commits never reached the base: a partial land that drops them without notice
+    (Bd59dded6a4). The branchless phase is backstopped by `_unmerged_branches`; this is each task's
+    own guard."""
+    branch, base = unlanded_branch(cfg, it, repo)
+    if not branch:
         return []
+    borrowed = "" if it.branch else f" --branch {branch}"
     return [
-        f"branch {it.branch} {UNMERGED_BLOCKER} {base}: `ddflow merge {it.id}` "
+        f"branch {branch} {UNMERGED_BLOCKER} {base}: `ddflow merge {it.id}{borrowed}` "
         f"first, so completing it does not drop them (or `ddflow abandon {it.id} --force` "
         f"to drop them deliberately)"
     ]
