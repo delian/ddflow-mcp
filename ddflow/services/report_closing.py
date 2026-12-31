@@ -6,6 +6,7 @@ and no word of it comes from the model."""
 
 from __future__ import annotations
 
+import contextlib
 import re
 import shlex
 from collections import Counter
@@ -134,6 +135,14 @@ def refused(repo: Any, events: Any, start: str, inside: RO.Inside) -> tuple[list
     return rows, NOT_KEPT.format(since=" and ".join(gaps)) if gaps else ""
 
 
+def _words(line: str) -> list[str]:
+    """The words of a line that may have been cut inside a quote: that one stays one word."""
+    for end in ("", "'", '"'):
+        with contextlib.suppress(ValueError):
+            return shlex.split(line + end)
+    return []
+
+
 def _about(command: str, known: dict[str, str]) -> str:
     """The item a refused line is about, "" when it names none: the first word that is an item, or a
     bug with a fix task (``known``: id -> item); the `id` or `item` of a tool call; the worktree of
@@ -143,10 +152,7 @@ def _about(command: str, known: dict[str, str]) -> str:
     elif command.startswith("ddflow_"):  # its arguments are not quoted
         words = [w.partition("=")[2] for w in command.split() if w.startswith(("id=", "item="))]
     else:
-        try:
-            words = shlex.split(command)
-        except ValueError:  # the line was cut inside a quote
-            words = command.split()
+        words = _words(command)
     return next((known[w] for w in words if w in known), "")
 
 

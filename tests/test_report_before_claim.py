@@ -64,6 +64,8 @@ def test_a_claim_of_the_item_that_was_refused_first_is_listed(two, command):
         ("ddflow release T0 --note 'T1 comes first'", LANE),
         ("ddflow block T0 --by T1", LANE),
         ("ddflow_session_note text=for T1 then", LANE),
+        ("ddflow bug found 'a claim was slow' --evidence 'claim T1 (globs", LANE),  # cut at the cap
+        ("ddflow bug found x --evidence \"it's claim T1 (globs", LANE),
         ("ddflow claim T1", "somebody-else"),
         ("ddflow locks", LANE),
     ],
