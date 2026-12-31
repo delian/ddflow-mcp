@@ -26,6 +26,8 @@ SIGNATURE = r"[\w.<>]+\(\) (got (an unexpected|multiple values)|missing \d|takes
 WITH_VALUE = ("--repo", "--agent", "--reason")
 #: Changed files that the message names.
 SHOWN = 4
+#: When this process began its one command, on the monotonic clock; empty inside a longer process.
+STARTED: list[float] = []
 
 
 def _is_hook(typed: list[str]) -> bool:
@@ -110,7 +112,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv is not None:  # a caller inside a longer process
         return importlib.import_module("ddflow.surfaces.cli").main(typed)
     # Before the `try`: without the time nothing can be told. Not at the top: `--version` needs none.
-    began, begun = importlib.import_module("ddflow.adapters.clock").DEFAULT.wall(), False
+    clock = importlib.import_module("ddflow.adapters.clock").DEFAULT
+    began, begun = clock.wall(), False
+    STARTED.append(clock.monotonic())
     try:
         light_start = importlib.import_module("ddflow.core.light_start")
         light_start.begin()  # before `cli_parser`: it imports `ddflow.api`

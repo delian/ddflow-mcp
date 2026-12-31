@@ -26,6 +26,7 @@ from .wait_approval import (
     _keep_alive,
     _note_cap,
     _poll,
+    _timed_load,
     _wait_approval,
     _wait_job,
 )
@@ -254,8 +255,15 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
     job: str = "",
     notify: str = "",
     asks: str = "",
+    began: float | None = None,
 ) -> O.Outcome:
     """Block until ``item`` (or, without one, anything) can be started. Exit 0 on wake.
+
+    The time given counts from ``began`` (`time.monotonic`, when the command started; default: now),
+    so what the start and the first read of the log take is part of it. One read is the least a wait
+    takes, however short its time: without it nothing can be answered. ``waited_s`` is 0 when
+    nobody waited, the answer being there at that first look or no time given (0), else the time
+    since ``began``.
 
     ``approval`` (instead of ``item``/``lease``) waits until the operator answers the approval,
     or the question: the answer of a question is handed over in ``answer``, once.
@@ -306,17 +314,18 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
             "wait has no lease release to wake this waiter for",
         )
     if _wants_asks(asks, token):
-        return _wait_asks(repo, asks, others=(item, phase, lease, globs, approval, job, notify), token=token, timeout_s=timeout_s, poll_s=poll_s, max_s=max_s, agent=agent, on_progress=on_progress)
+        return _wait_asks(repo, asks, others=(item, phase, lease, globs, approval, job, notify), token=token, timeout_s=timeout_s, poll_s=poll_s, max_s=max_s, agent=agent, on_progress=on_progress, began=began)
     if approval:
-        return _wait_approval(repo, approval, item, phase, lease, globs, token, timeout_s, poll_s, max_s, agent, on_progress)
+        return _wait_approval(repo, approval, item, phase, lease, globs, token, timeout_s, poll_s, max_s, agent, on_progress, began)
     if job:
-        return _wait_job(repo, job, item, phase, lease, globs, token, timeout_s, poll_s, max_s, agent, on_progress)
+        return _wait_job(repo, job, item, phase, lease, globs, token, timeout_s, poll_s, max_s, agent, on_progress, began)
     # fmt: on
     args = _args(token, item, phase, kind, lease, globs, timeout_s, max_s, poll_s, notify)
     if isinstance(args, O.Outcome):
         return args
     item, phase, kind, lease, want, notify, resume, poll, empty = args
-    log, cfg, st = _load(repo, agent)
+    held, cost, started = _timed_load(repo, agent, time, began)
+    log, cfg, st = held
     timeout, capped = _bounded(timeout_s, max_s, _call_cap(cfg))
     found = (
         _require(st, item, "wait", cfg.lease.grace_s, log.clone_id(create=False)) if item else None
@@ -352,7 +361,6 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
         return result(v, 0.0, [])
 
     _note_cap(say, capped, resume, _call_cap(cfg))
-    started = time.monotonic()
     deadline = started + timeout
     # A place already held by a refused `claim` of this item is kept: queuing by `wait`
     # must not send an agent to the back of a line it has stood in for an hour.
@@ -366,7 +374,7 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
             waiting_on=v["waiting_on"],
             reason=v["why"],
             since=carried,
-            until=time.time() + timeout,
+            until=time.time() + max(0.0, deadline - time.monotonic()),
             notify=notify,
         ),
     )
@@ -381,7 +389,8 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
     asks = AW.ExpiryWatch(st, me, AW.telling(repo, me, lambda: _load(repo, agent)[1:]))
     try:
         for cfg, st in _poll(
-            log,
+            held,
+            cost,
             deadline,
             poll,
             keep_alive,

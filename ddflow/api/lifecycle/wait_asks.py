@@ -23,7 +23,7 @@ from .. import controllers as CA
 from .._base import _load, events_of
 from ..approvals_question import lane_entry, resume_call
 from ..ask_wake import ring
-from .wait_approval import _bounded, _call_cap, _keep_alive, _poll
+from .wait_approval import _bounded, _call_cap, _keep_alive, _poll, _timed_load
 
 MINE, ALL = "mine", "all"
 CHOICES = (MINE, ALL)
@@ -153,6 +153,7 @@ def _wait_asks(
     max_s: float | None,
     agent: str,
     on_progress,
+    began: float | None = None,
 ) -> O.Outcome:
     """Block until an ask that was not reported yet needs the caller. Exit 0 names each with its
     next command, exit 2 is the deadline; both carry the token that resumes the watch."""
@@ -171,7 +172,8 @@ def _wait_asks(
     if bad or carried is None:
         return O.failed("wait", bad, **_body([], 0.0, token))
     ring(repo)  # an ended lane an answer or a clock left waiting is resumed (RA-answered-wake)
-    log, cfg, st = _load(repo, agent)
+    held, cost, started = _timed_load(repo, agent, CLOCK, began)
+    log, cfg, st = held
     expiry = AW.ExpiryWatch(st, "", _resuming(repo, agent))
     timeout, _capped = _bounded(timeout_s, max_s, _call_cap(cfg))
     seen = set(carried.get("seen", []))
@@ -196,10 +198,10 @@ def _wait_asks(
     new, resume = look(st)
     if new or timeout == 0:
         return result(new, resume, 0.0)
-    started = CLOCK.monotonic()
     (on_progress or (lambda _msg: None))(f"watching for asks (up to {round(timeout)}s)")
     keep_alive = _keep_alive(log, cfg, st)
-    for _cfg, st in _poll(log, started + timeout, poll, keep_alive, repo, agent, CLOCK):
+    deadline = started + timeout
+    for _cfg, st in _poll(held, cost, deadline, poll, keep_alive, repo, agent, CLOCK):
         new, resume = look(expiry.tick() or st)
         if new:
             break
