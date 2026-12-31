@@ -348,17 +348,19 @@ class NotOurs(OSError):
     """Something in a tree belongs to another user; the message is its path in the tree."""
 
 
-def look(d: Path, since: float, now: float, each: Callable[[], None], mine: int = -1) -> int | None:
+def look(
+    d: Path, since: float, now: float, each: Callable[[], None], mine: int | None = None
+) -> int | None:
     """The bytes under ``d``, or None when anything there changed after ``since``. A file dated after
     ``now`` (a test's) is judged by the system's own record of its last change. ``each`` is called at each
     entry; what it raises ends the look. `OSError` when anything there cannot be read: never passed over,
-    as a glob does. `NotOurs` at the first entry of another user than ``mine`` (-1: nobody asks)."""
+    as a glob does. `NotOurs` at the first entry of another user than ``mine`` (None: nobody asks)."""
     held, todo = 0, [d]
     while todo:
         p = todo.pop()
         each()
         st = p.lstat()
-        if mine not in (-1, st.st_uid):
+        if mine is not None and st.st_uid != mine:
             raise NotOurs(str(p.relative_to(d)))
         if (st.st_mtime if st.st_mtime <= now else st.st_ctime) > since:
             return None

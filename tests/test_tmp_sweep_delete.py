@@ -61,7 +61,10 @@ def test_a_run_whose_owner_is_gone_is_not_looked_through_for_it(root, monkeypatc
 
 
 @needs_proc
-def test_when_our_own_user_cannot_be_told_nothing_is_kept_for_it(root, monkeypatch):  # noqa: F811
+def test_a_run_that_is_another_users_as_a_whole_stays_too(root, monkeypatch):  # noqa: F811
+    """The measure is the lane's folder, which is ours: nobody has to be asked who we are."""
     run = _run(root, "old", mark=None)
-    monkeypatch.setattr(TL.procscan, "own_uid", lambda: -1)
-    assert _sweep(root, apply=True).removed and not run.exists()
+    _theirs(monkeypatch, "pytest-0")
+    got = _sweep(root, apply=True)
+    monkeypatch.undo()
+    assert run.exists() and not got.removed and f"{TL.FOREIGN}: ." in _whys(got)

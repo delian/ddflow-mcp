@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..adapters import fs, procscan
+from ..adapters import fs
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.entropy import DEFAULT as ENTROPY
 from ..infra import fsio as IFS
@@ -123,7 +123,7 @@ def leftovers(
     for n in listed.unreadable:
         yield Left(lane / n, n, UNREADABLE)
     for d, marks in listed.runs:
-        yield _judged(d, marks, str(d.relative_to(lane)), now, quiet_after_s, each)
+        yield _judged(lane, d, marks, now, quiet_after_s, each)
     for d in listed.trees:
         alive = scratch.alive(d)
         why = "its ci run is alive" if alive else "its owner cannot be checked"
@@ -131,13 +131,14 @@ def leftovers(
 
 
 def _judged(
+    lane: Path,
     d: Path,
     marks: list[Path] | None,
-    name: str,
     now: float,
     quiet_after_s: float,
     each: Callable[[], None],
 ) -> Left:
+    name = str(d.relative_to(lane))
     if marks is None:
         return Left(d, name, UNREADABLE)
     if run_in_progress(d, marks):
@@ -148,7 +149,7 @@ def _judged(
     if quiet_after_s <= 0:  # no quiet period configured: a markerless run is never judged dead
         return recent
     try:
-        size = look(d, since, now, each, procscan.own_uid())
+        size = look(d, since, now, each, lane.lstat().st_uid)  # the lane's folder is ours
     except TooMuch:
         return Left(d, name, "no owner marker, and not looked through: no time left", unseen=True)
     except NotOurs as exc:
@@ -248,7 +249,7 @@ def _why_stays(held: Path, left: Left, each: Callable[[], None]) -> str:
     if left.size is None:  # its owner is gone: what it holds need not be asked
         return ""
     try:
-        size = look(held, left.quiet_since, CLOCK.wall(), each, procscan.own_uid())
+        size = look(held, left.quiet_since, CLOCK.wall(), each, held.parent.lstat().st_uid)
         return RECENT if size is None else ""
     except NotOurs as exc:
         return f"{FOREIGN}: {exc}"
