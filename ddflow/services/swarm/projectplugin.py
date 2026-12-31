@@ -49,7 +49,7 @@ from ...infra.fsio import atomic_write, replace_path
 from .. import approval, harnessreg
 from ..approvals.canon import Canon
 from ..settings_recording import recording
-from .pluginask import ASK
+from .lanehooks_plugin import ASK
 
 #: Bump when the template text changes: an approval names the digest of the TEMPLATE.
 VERSION = 7
