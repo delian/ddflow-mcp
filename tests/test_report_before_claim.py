@@ -94,6 +94,17 @@ def test_an_edit_blocked_with_no_item_held_is_of_the_claim_that_follows(two):
     text = _text(two)
     assert f"{EARLY}Write between.py`: no lease" in text
     assert "early.py" not in text and "during.py" not in text and "only checked" not in text
+    first = item_report(two, item="T0").data["text"]
+    assert f"{EARLY}Write early.py`: no lease" in first, "the lane had never held anything"
+
+
+def test_what_is_refused_between_two_runs_on_the_item_is_of_its_run(two):
+    _claim(two, "T1")
+    assert lifecycle.release(two, "T1", agent=LANE).exit == 0
+    _kept(two, "ddflow claim T1", "the lane cap")
+    _claim(two, "T1")
+    text = _text(two)
+    assert "- Refused `ddflow claim T1`: the lane cap" in text and EARLY not in text
 
 
 def test_an_edit_while_another_item_is_held_is_not_of_this_one(two):

@@ -19,6 +19,7 @@ from ..core.outcome import NOTHING
 from . import refusals as RF
 from . import refusals_open as RO
 from .approvals.question import record_of
+from .swarm.write_place import TREES
 
 #: What the log cannot hold, whatever was recorded: said in every report, so its silence on them is
 #: not read as "none".
@@ -34,7 +35,7 @@ NOT_KEPT = (
 BEFORE = "before the claim"
 #: The events after which an item is no longer its holder's.
 _GIVEN_BACK = ("lease.released", "item.completed", "item.abandoned")
-_IN_WORKTREE = re.compile(r"\bworktrees/([^/\s]+)")
+_IN_WORKTREE = re.compile(re.escape(TREES) + r"/([^/\s]+)")
 
 ON_THE_MACHINE = "`ddflow report` on the lane's machine lists them"
 
