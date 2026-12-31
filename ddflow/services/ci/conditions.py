@@ -77,3 +77,12 @@ def note_cache(scope: Any, held: dict[str, int] | None) -> None:
     if getattr(scope, "conditions", None) is None:
         scope.conditions = {}
     scope.conditions["pycache_files"] = held  # the run record may hold this very dict (`bind`)
+
+
+def note_checks(scope: Any, seconds: dict[str, float]) -> None:
+    """Note on ``scope`` how long each check of the hook stages took, by its id."""
+    if scope is None or not seconds:
+        return
+    if getattr(scope, "conditions", None) is None:
+        scope.conditions = {}
+    scope.conditions["check_seconds"] = seconds
