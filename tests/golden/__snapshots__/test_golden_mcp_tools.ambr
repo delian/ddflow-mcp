@@ -721,7 +721,7 @@
          },
          "force": {
           "type": "boolean",
-          "description": "Land although unit_tests failed or a check never ran, or gates are unsettled that [merge].require_gates holds; recorded as merge.forced. An agent also needs `approval`."
+          "description": "Land although unit_tests failed or a check has no result, or gates are unsettled that [merge].require_gates holds; recorded as merge.forced. An agent also needs `approval`."
          },
          "approval": {
           "type": "string",

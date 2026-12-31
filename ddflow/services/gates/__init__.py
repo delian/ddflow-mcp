@@ -116,6 +116,8 @@ from .failed_gate import (  # noqa: F401
     failed_ci_blockers,
     skip_over_failure_refusal,
     skipped_after_failure,
+    typed_by_hand,
+    unanswered_failure,
 )
 from .failed_review import (  # noqa: F401
     failed_review_blockers,
