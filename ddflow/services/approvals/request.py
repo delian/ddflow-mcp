@@ -52,8 +52,7 @@ def render(
         lines.append("  args    : " + ", ".join(f"{k}={v}" for k, v in canon.args))
     lines.extend(_CONTROL.sub(" ", ln) for ln in evidence)  # a line cannot add lines
     lines.append(
-        f"  {EV.AGENT_REASON}"
-        f"{untrusted(reason, limit) if reason.strip() else '(none given)'}"
+        f"  {EV.AGENT_REASON}{untrusted(reason, limit) if reason.strip() else '(none given)'}"
     )
     return "\n".join(lines)
 
