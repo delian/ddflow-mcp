@@ -36,11 +36,11 @@ from . import _typed as TY
 from . import advice as AD
 from . import policy as PO
 from . import question as Q
-from ._harness_miss import Transcripts, unmatched
 from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importing these from `harness`
     KILO_TOOL,
     OPERATOR_HOME_ENV,
     Attested,
+    Transcripts,
     _kilo_answer,
     _kilo_question_parts,
     _kilo_question_parts_cached,
@@ -51,6 +51,7 @@ from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importin
     _under,
     expand_roots,
     scan_kilo,
+    unmatched,
 )
 from .window_choice import ENABLED, WINDOW_CHOICE_HOURS, WINDOW_CHOICE_POLICY, WINDOW_SEP
 from .window_choice import description as window_description
