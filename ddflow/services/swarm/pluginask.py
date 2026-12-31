@@ -47,7 +47,8 @@ function ask(argv, input, env) {
     child.stdout.on("data", keep(0));
     child.stderr.on("data", keep(1));
     child.stdin.on("error", () => {}); // a check that exits without reading its input
-    timer = setTimeout(() => giveUp("ETIMEDOUT"), TIMEOUT_MS);
+    // a timer past 2^31 - 1 ms fires at once, which would end every check unjudged
+    timer = setTimeout(() => giveUp("ETIMEDOUT"), Math.min(TIMEOUT_MS, 2147483647));
     child.stdin.end(input);
   });
 }

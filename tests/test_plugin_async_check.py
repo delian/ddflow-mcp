@@ -187,3 +187,11 @@ def test_only_the_tool_check_is_asynchronous():
     assert "spawnSync" not in LP.TEMPLATE
     assert "spawnSync(" in PP.TEMPLATE and 'killSignal: "SIGKILL"' in PP.TEMPLATE
     assert PP.VERSION == 7 and LP.VERSION == 4  # the text a person approves changed
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_very_long_timeout_does_not_switch_the_check_off(tmp_path, kind):
+    """A timer past 2^31 ms fires at once: every check would "time out" and every call be allowed."""
+    plugin = _plugin(tmp_path, kind, _python(_CHECK, "1"), timeout_s=10_000_000)
+    got = _drive(tmp_path, plugin, "server", ["forbidden"])
+    assert not got["done"][0]["started"], got
