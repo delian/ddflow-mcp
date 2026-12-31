@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import env as ENV
+from ...adapters.reviewer_clients import EMPTY
 from ...config import Config, ConfigConflict
 from ...core import blobref as B
 from ...core.digest import content_digest
@@ -110,7 +111,7 @@ def _preflight(
 
 
 #: The reasons `_absorb_chunk` gives a reply that is not a review.
-EMPTY_COMPLETION = "empty completion"
+EMPTY_COMPLETION = EMPTY
 OFF_CONTRACT = "came back OFF CONTRACT:"
 
 
@@ -137,6 +138,7 @@ def _absorb_chunk(
         res.unreviewed.append({"chunk": index, "files": list(files or []), "reason": why})
 
     if err:
+        res.chunks_off_contract += err.startswith(EMPTY)
         lost(err)
         # The parts of a chunk that did come back: their findings are real, the chunk is
         # still unreviewed (and says so), so nothing is claimed that was not looked at.
@@ -629,9 +631,7 @@ def merge_rerun(prior: dict[str, Any], res: ReviewResult) -> str:
     # Off-contract chunks are among the unreviewed, by the reason `_absorb_chunk` gives
     # them; counted again so the merged coverage does not drop the earlier ones.
     res.chunks_off_contract = sum(
-        1
-        for u in res.unreviewed
-        if u["reason"] == EMPTY_COMPLETION or u["reason"].startswith(OFF_CONTRACT)
+        1 for u in res.unreviewed if u["reason"].startswith((EMPTY, OFF_CONTRACT))
     )
     res.reason = ""
     _settle(res)

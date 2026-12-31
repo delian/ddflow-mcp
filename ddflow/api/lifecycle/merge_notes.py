@@ -123,10 +123,13 @@ def _landed_anyway(repo: Path, wt: W.Worktree, landed_before: str, branch_head: 
     )
 
 
-def _say_uncounted(say, it) -> None:
-    """The gates of the landed item whose tests nobody counted, as a line of its own."""
+def _say_uncounted(say, it) -> dict[str, dict[str, str]]:
+    """The gates of the landed item whose tests nobody counted: said as a line of its own, and as
+    the field of the answer, gate -> its stages ("" for one without). {} when all were."""
     told = ((gate, _uncounted_tests(rec)) for gate, rec in it.gates.items())
-    if gates := [
-        f"{gate}{f' ({where})' if where else ''}" for gate, where in told if where is not None
-    ]:
-        say(f"TESTS NOT COUNTED: {', '.join(gates)} -- only an exit code says that they passed")
+    gates = {gate: where for gate, where in told if where is not None}
+    if not gates:
+        return {}
+    named = [f"{gate}{f' ({where})' if where else ''}" for gate, where in gates.items()]
+    say(f"TESTS NOT COUNTED: {', '.join(named)} -- only an exit code says that they passed")
+    return {"tests_not_counted": gates}

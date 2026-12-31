@@ -19,6 +19,7 @@ from typing import Any
 
 from ..config import Config
 from ..core import outcome as O
+from ..infra import worktree as W
 from ..services.export import ops
 from ..services.export import registry as R
 from ..services.export import select as S
@@ -91,14 +92,18 @@ def export_enable(
     agent: str = "",
     via_mcp: bool = False,
     approval: str = "",
+    called_from: Path | None = None,
 ) -> O.Outcome:
     """Select ``doc`` (no file is written). An agent may; the result says who and how to stop."""
 
     def run() -> O.Outcome:
         log, cfg, st = _load(repo, agent)
+        tree = W.files_tree(repo, called_from)  # the caller's checkout: its committed config
+        if tree.resolve() != Path(repo).resolve():
+            cfg = Config.load(repo, committed=tree)
         r = S.enable(
             repo, log, cfg, st, doc, path=path, mode=mode, local=local,
-            requested_agent=agent, via_mcp=via_mcp, approval=approval,
+            requested_agent=agent, via_mcp=via_mcp, approval=approval, tree=tree,
         )  # fmt: skip
         return O.ok("export.enable", **r, text=r["message"])
 
@@ -114,14 +119,18 @@ def export_disable(
     agent: str = "",
     via_mcp: bool = False,
     approval: str = "",
+    called_from: Path | None = None,
 ) -> O.Outcome:
     """Stop selecting ``doc``; ``lock`` (the operator's veto) keeps agents from enabling it."""
 
     def run() -> O.Outcome:
         log, cfg, st = _load(repo, agent)
+        tree = W.files_tree(repo, called_from)  # the caller's checkout: its committed config
+        if tree.resolve() != Path(repo).resolve():
+            cfg = Config.load(repo, committed=tree)
         r = S.disable(
             repo, log, cfg, st, doc, lock=lock, local=local,
-            requested_agent=agent, via_mcp=via_mcp, approval=approval,
+            requested_agent=agent, via_mcp=via_mcp, approval=approval, tree=tree,
         )  # fmt: skip
         return O.ok("export.disable", **r, text=r["message"])
 
@@ -397,7 +406,9 @@ def _tool_refusal(
     return None
 
 
-def export_tool(repo: Path, a: dict[str, Any], agent: str = "") -> O.Outcome:
+def export_tool(
+    repo: Path, a: dict[str, Any], agent: str = "", called_from: Path | None = None
+) -> O.Outcome:
     """The `ddflow_export` tool: its arguments are the CLI's flags, plus ``write`` + ``path``.
 
     Nothing is written unless ``write`` is true AND ``path`` names a repo-relative file;
@@ -409,7 +420,7 @@ def export_tool(repo: Path, a: dict[str, Any], agent: str = "") -> O.Outcome:
     """
     act = str(a.get("action") or "")
     if act:
-        return _tool_action(repo, a, act, agent)
+        return _tool_action(repo, a, act, agent, called_from)
     doc, every = str(a.get("doc") or ""), bool(a.get("all"))
     write, path = bool(a.get("write")), str(a.get("path") or "")
     diff, check = bool(a.get("diff")), bool(a.get("check"))
@@ -447,7 +458,9 @@ def _tool_filters(a: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _tool_action(repo: Path, a: dict[str, Any], act: str, agent: str) -> O.Outcome:
+def _tool_action(
+    repo: Path, a: dict[str, Any], act: str, agent: str, called_from: Path | None
+) -> O.Outcome:
     """``action`` = list | enable | disable | validate. Templates are never edited from here,
     an agent never locks or acknowledges (the operator's acts), and no file is written."""
     doc = str(a.get("doc") or "")
@@ -464,7 +477,7 @@ def _tool_action(repo: Path, a: dict[str, Any], act: str, agent: str) -> O.Outco
         if not doc:
             return O.refused("export", f"action={act} needs doc", results=[])
         if act == "disable":
-            return export_disable(repo, doc, agent=agent, via_mcp=True)
+            return export_disable(repo, doc, agent=agent, via_mcp=True, called_from=called_from)
         return export_enable(
             repo,
             doc,
@@ -473,6 +486,7 @@ def _tool_action(repo: Path, a: dict[str, Any], act: str, agent: str) -> O.Outco
             agent=agent,
             via_mcp=True,
             approval=str(a.get("approval") or ""),
+            called_from=called_from,
         )
     return O.refused(
         "export", f"unknown action {act!r}: list, enable, disable or validate", results=[]
