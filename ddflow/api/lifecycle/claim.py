@@ -26,6 +26,7 @@ from ...services import observed_globs as OG
 from ...services import pins_merge as PM
 from ...services import ports as PT
 from ...services import reprobundle as RB
+from ...services import testrun as TR
 from ...services import tree_bin as TB
 from ...services.approvals import consume as CN
 from ...services.approvals.canon import Canon
@@ -463,8 +464,10 @@ def _claimed(
         budget=GI.door_budget(cfg),
         heading="## Guidance that governs this item",
     ).text
+    one_test = TR.one_test(stands, cfg, Path(wt.path)) if wt else ""
     return O.ok(
         "item.claimed",
+        **({"one_test": one_test} if one_test else {}),
         # Only when something governs the item: the key is absent otherwise, as it always was.
         **({"guidance": guidance} if guidance else {}),
         **({"host": host} if (host := HL.host_line(stands, cfg)) else {}),

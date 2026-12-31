@@ -12,7 +12,7 @@ from __future__ import annotations
 from .coordinator import coordinator_report  # noqa: F401
 from .delta import delta_report  # noqa: F401
 from .delta_sections import DeltaContext, DeltaPart, left_to_users  # noqa: F401
-from .digest import digest_queue  # noqa: F401
+from .digest import digest_queue, waiting_line  # noqa: F401
 from .health import FOLD_PROBLEMS_SHOWN, doctor, fold_problem_notes  # noqa: F401
 from .hostview import resources  # noqa: F401
 from .metrics_lanes import lane_wait_metrics  # noqa: F401

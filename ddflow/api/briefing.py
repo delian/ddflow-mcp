@@ -20,6 +20,7 @@ from ..services import launchbrief as LBS
 from ..services import lesson_snippet as LS
 from ..services import prompts as P
 from ..services import searchcore as SC
+from ..services import testrun as TR
 from ..services.guidance import charter as CH
 from ..services.guidance import inject as GI
 from ..views.markdown import BRIEF_DECISION_CHARS
@@ -104,6 +105,7 @@ def agent_brief(
             heartbeat_s=cfg.lease.heartbeat_s,
             ask_wait_s=cfg.agent.ask_wait_s,
             test_advise=cfg.test.advise,
+            one_test=TR.one_test(repo, cfg, repo),
             note=note.strip(),
             extra="\n\n".join(
                 x
