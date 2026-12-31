@@ -92,7 +92,7 @@ def agent_brief(
     try:
         tmpl = P.resolve("agent_brief", repo, P.overrides_from(cfg))
         decisions, total = _decision_lines(cfg, st, item)
-        charter = CH.block(st, cfg)
+        charter = CH.block(st, cfg, item=item)
         facts = AB.Facts(
             agent=for_agent,
             item=item,
