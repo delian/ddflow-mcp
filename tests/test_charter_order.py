@@ -3,6 +3,7 @@ listed the first nine of 58 by the alphabet, the same for every lane."""
 
 from __future__ import annotations
 
+import pytest
 from _templates import installed_project
 from conftest import run_cli
 
@@ -57,27 +58,37 @@ def test_the_order_is_pinned_then_files_then_topic_then_strength():
     assert _order(rules, WORK) == want
 
 
-def test_the_narrower_glob_of_the_same_folder_leads():
+def test_a_file_leads_then_a_folder_then_a_tree_the_deeper_first():
     rules = [
-        _rule("r-a-all", "Same", "src/**"),
+        _rule("r-a-tree", "Same", "src/**"),
         _rule("r-b-none", "Same"),
-        _rule("r-c-kind", "Same", "src/*.py"),
-        _rule("r-d-file", "Same", "src/big.py"),
+        _rule("r-c-deep-tree", "Same", "src/a/b/**"),
+        _rule("r-d-folder", "Same", "src/*.py"),
+        _rule("r-e-deep-folder", "Same", "src/a/b/*"),
+        _rule("r-f-file", "Same", "src/big.py"),
     ]
-    assert _order(rules, CH.Work("Other", ("src/big.py",))) == [
-        "r-d-file",
-        "r-c-kind",
-        "r-a-all",
-        "r-b-none",
-    ]
+    work = CH.Work("Other", ("src/big.py", "src/a/b/c.py"))
+    want = ["r-f-file", "r-e-deep-folder", "r-d-folder", "r-c-deep-tree", "r-a-tree", "r-b-none"]
+    assert _order(rules, work) == want
 
 
-def test_what_the_titles_leave_goes_to_the_names():
-    """Half is set aside for the names; a title too long for the rest does not leave it empty."""
-    rules = [_rule("r-long", "word " * 200, "src/**"), *_many(80)]
-    got = CH.lines(rules, tokens=300, title_chars=900)
-    text = "\n".join([CH.HEADING, "", CH.LEAD, *got])
-    assert 280 <= approx_tokens(text) <= 300
+@pytest.mark.parametrize("tokens", [28, 29, 60, 100, 300, 301, 302, 303])
+@pytest.mark.parametrize("title", ["xx", "word " * 200])
+def test_the_whole_section_stays_in_its_budget_and_ends_with_names(tokens, title):
+    rules = [_rule("r", title, "src/**"), *_many(80)]
+    got = CH.lines(rules, tokens=tokens, title_chars=900)
+    named = got[-1].count("r-a") + got[-1].count("rules: r,")
+    assert "more rules: " in got[-1] and named >= 6
+    if tokens >= 100:  # below, the least there is to say is more than that
+        size = approx_tokens("\n".join([CH.HEADING, "", CH.LEAD, *got]))
+        assert size <= tokens and named > 6, (size, named)
+
+
+def test_one_rule_is_listed_only_if_the_whole_section_fits():
+    rule = _rule("r", "xx")
+    whole = "\n".join([CH.HEADING, "", CH.LEAD, "- [r] xx"])
+    assert CH.lines([rule], tokens=approx_tokens(whole), title_chars=100) == ["- [r] xx"]
+    assert "more rules" in CH.lines([rule], tokens=approx_tokens(whole) - 1, title_chars=100)[0]
 
 
 def test_without_an_item_strength_and_narrowness_say_nothing_of_files():

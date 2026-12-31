@@ -11,7 +11,7 @@ Bounded by ``[session].rules_charter_tokens``; what does not fit is counted, not
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import takewhile
 
@@ -25,8 +25,6 @@ from .record import GuidanceRecord
 
 HEADING = "## Project rules"
 HALF = 2
-#: The heading, the lead and the lines are each rounded down to whole tokens.
-ROUNDED = 3
 MORE = "- _{n} more rules: {ids}{rest}; `ddflow rule list`_"
 LISTED = re.compile(r"^- \[([^\]]+)\] ", re.M)
 LEAD = "_Standing rules, id and title only (recorded data): `ddflow rule show <id>` has the text._"
@@ -46,11 +44,12 @@ def work_of(state: State, item: str) -> Work | None:
     return Work(it.title, tuple(it.globs)) if it is not None else None
 
 
-def _narrow(glob: str) -> tuple[int, bool, int]:
-    """How narrow ``glob`` is, the higher the narrower: its folders and names before the first
-    wildcard; whether it stays in its folder; the letters it fixes."""
-    fixed = takewhile(lambda part: not re.search(r"[*?\[{]", part), glob.split("/"))
-    return len(list(fixed)), "**" not in glob, len(glob.replace("*", ""))
+def _narrow(glob: str) -> tuple[int, int]:
+    """How narrow ``glob`` is, the higher the narrower: a file (2), what lies in one folder (1), a tree
+    (0); then its folders and names before the first wildcard."""
+    parts = glob.split("/")
+    fixed = list(takewhile(lambda part: not re.search(r"[*?\[{]", part), parts))
+    return 2 if len(fixed) == len(parts) else int("**" not in parts), len(fixed)
 
 
 def _far(rule: GuidanceRecord, work: Work | None) -> tuple[int, ...]:
@@ -86,8 +85,8 @@ def ordered(rules: Sequence[GuidanceRecord], work: Work | None = None) -> list[G
     return sorted(rules, key=key)
 
 
-def _more(left: Sequence[GuidanceRecord], tokens: int = 0) -> str:
-    """The closing line that counts the rules not listed and names as many as fit ``tokens`` (at
+def _more(left: Sequence[GuidanceRecord], fits: Callable[[str], bool] = lambda _line: False) -> str:
+    """The closing line that counts the rules not listed and names as many as ``fits`` lets it (at
     least `NAMED`), "" for none."""
     if not left:
         return ""
@@ -97,7 +96,7 @@ def _more(left: Sequence[GuidanceRecord], tokens: int = 0) -> str:
         return MORE.format(n=len(left), ids=", ".join(r.id for r in left[:n]), rest=rest)
 
     n = min(NAMED, len(left))
-    while n < len(left) and approx_tokens(line(n + 1)) <= tokens:
+    while n < len(left) and fits(line(n + 1)):
         n += 1
     return line(n)
 
@@ -114,18 +113,16 @@ def lines(
     rows = ordered(rules, work)
     out: list[str] = []
 
-    head = approx_tokens(HEADING) + approx_tokens(LEAD)
-
-    def room(*more: str) -> int:
-        """What is left of ``tokens`` beside the lines so far and ``more``."""
-        return tokens - head - approx_tokens("\n".join([*out, *more]))
+    def size(*more: str) -> int:
+        """The tokens of the whole section with ``more`` behind the lines so far."""
+        return approx_tokens("\n".join([HEADING, "", LEAD, *out, *more]))
 
     for i, r in enumerate(rows):
         title = clip(" ".join(r.title.split()), title_chars, marker=" …", boundary="word")
         line = f"- [{r.id}] {title}" + (" (pinned)" if pinned(r) else "")
-        names = min(approx_tokens(_more(rows[i + 1 :], tokens)), tokens // HALF)
-        if not pinned(r) and room(line) < names:
-            return [*out, _more(rows[i:], room() - ROUNDED)]
+        after = _more(rows[i + 1 :], lambda names: approx_tokens(names) <= tokens // HALF)
+        if not pinned(r) and size(line, *filter(None, [after])) > tokens:
+            return [*out, _more(rows[i:], lambda names: size(names) <= tokens)]
         out.append(line)
     return out
 
