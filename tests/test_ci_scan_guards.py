@@ -73,6 +73,16 @@ def test_a_source_change_runs_the_printed_advice_scan(monkeypatch):
     assert "tests/test_remedy_texts.py" in scope.evidence()["always_tests"]
 
 
+def test_the_record_names_every_guard_that_ran():
+    """B-ci-evidence-guard-list-cut-at-120: unit_tests reads from it what ran already, so the guards
+    past the 120th were taken as not run. How many there are hangs on the measured test times, which
+    only the main checkout has: a worktree without them never reached 120."""
+    guards = [f"tests/test_g{n}.py" for n in range(CS.EVIDENCE_PATHS + 33)]
+    ev = CS.Plan("selected", "why", always=guards, cut=guards).evidence()
+    assert ev["always_tests"] == guards and ev["always"] == len(guards)
+    assert len(ev["cut_tests"]) == CS.EVIDENCE_PATHS and ev["cut"] == len(guards)
+
+
 # ---- when a scanner runs --------------------------------------------------------------------
 
 
