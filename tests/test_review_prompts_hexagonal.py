@@ -75,8 +75,8 @@ def test_the_reviewer_system_prompt_carries_it_and_keeps_the_evidence_rules(repo
     # the evidence rules and the status block are unchanged
     assert "REFUTE it, not to praise it" in system
     assert "If you are uncertain about something, report nothing" in system
-    assert "STATUS: FINDINGS <n>" in system and "STATUS: NO FINDINGS" in system
-    assert "FINDING <severity: HIGH|MEDIUM|LOW> <file:line or symbol>" in system
+    assert "STATUS: FINDINGS 1" in system and "STATUS: NO FINDINGS" in system
+    assert "FINDING HIGH path/to/file.py:42" in system and "(HIGH, MEDIUM or LOW)" in system
 
 
 @pytest.mark.parametrize("gate_id", REVIEW_GATES)
