@@ -2,7 +2,6 @@
 
 from ddflow.api.review.triage_probe import _probe_mentions_location
 
-
 LOCATION = "tests/test_digest_cli.py test_asking_writes_nothing"
 
 
