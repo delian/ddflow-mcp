@@ -178,6 +178,26 @@ def _open_bug_blockers(state: State, item_id: str, cfg: Config | None = None) ->
     ]
 
 
+def preview_regression_closure(v: Verdict, regression_tests: list[str]) -> None:
+    """Make a read-only check account for the bug closure a real completion will attempt.
+
+    The check validates the test arguments before it gets here, but cannot prove the
+    regression without completing. Lift only the open-bug blocker and say what remains
+    to be proven; every other blocker still decides the check's exit code.
+    """
+    named = [test.strip() for test in regression_tests if test.strip()]
+    if not named:
+        return
+    remaining = [b for b in v.blockers if not b.startswith(OPEN_BUG_BLOCKER)]
+    if len(remaining) == len(v.blockers):
+        return
+    v.blockers = remaining
+    v.warnings.append(
+        f"--regression-test {', '.join(named)} lifts the open-bug blocker for this check; "
+        "the test's pre-fix failure and passing fixed run will be proven at completion."
+    )
+
+
 def _reported_bug_warnings(state: State, cfg: Config, item_id: str) -> list[str]:
     """The bugs reported against ``item_id`` that its completion leaves open, as one
     warning (`reported_against`)."""
