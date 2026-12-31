@@ -216,6 +216,12 @@ def test_ranges_asked_together_are_each_cleared(repo, seed):
             assert got is not None and got == _commits(repo, *rng), rng
 
 
+def test_a_side_without_a_tip_lists_nothing(repo):
+    """git adds no HEAD to a lone ``^X``: no merge is listed, so nothing is cleared."""
+    _merges(repo, 2)
+    assert D._commits(repo, "^main~1") == _commits(repo, "^main~1") == ()
+
+
 def test_a_conflict_solved_as_the_other_side_solved_it_brings_nothing(repo):
     """Two old commits merged again, elsewhere: what differs from both but not from ``neg`` is there."""
     for name, text in (("a", "1\n"), ("b", "2\n")):
@@ -292,7 +298,9 @@ def test_only_a_branch_older_than_the_range_costs_a_call_of_its_own(repo, monkey
 
 def _older(repo, sha: str, neg: str) -> bool:
     """Whether ``sha`` is in ``neg`` or forked off before it: ``neg`` is not among its ancestors."""
-    return git_proc(repo, "merge-base", "--is-ancestor", neg, sha).returncode != 0
+    code = git_proc(repo, "merge-base", "--is-ancestor", neg, sha).returncode
+    assert code in (0, 1), "git could not say"
+    return code == 1
 
 
 def _more(repo, n: int) -> None:
