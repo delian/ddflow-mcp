@@ -221,6 +221,26 @@ def _join_body_lines(body: str) -> str:
     return "".join(out)
 
 
+def _join_dquoted(text: str, n: int, i: int, out: list[str]) -> int:
+    """Copy the `"..."` that opens at `i` to `out` without its continuations; the index after
+    it."""
+    out.append('"')
+    j = i + 1
+    while j < n and text[j] != '"':
+        if text[j] == "\\" and j + 1 < n and text[j + 1] == "\n":
+            j += 2  # a continuation inside the double quote: dropped
+        elif text[j] == "\\":
+            out.append(text[j : j + 2])
+            j += 2
+        else:  # includes a `'`, which is literal inside a double quote
+            out.append(text[j])
+            j += 1
+    if j < n:
+        out.append('"')
+        j += 1
+    return j
+
+
 def _strip_continuations(text: str, comments: bool = False) -> str:
     """`text` with a backslash-newline removed (a line continuation joins a `$` / backtick over
     the break, so it is still a command substitution). A single quote keeps its backslash; `'`
@@ -245,21 +265,7 @@ def _strip_continuations(text: str, comments: bool = False) -> str:
             out.append(text[i:] if j < 0 else text[i : j + 1])
             i = n if j < 0 else j + 1
         elif c == '"':
-            out.append('"')
-            j = i + 1
-            while j < n and text[j] != '"':
-                if text[j] == "\\" and j + 1 < n and text[j + 1] == "\n":
-                    j += 2  # a continuation inside the double quote: dropped
-                elif text[j] == "\\":
-                    out.append(text[j : j + 2])
-                    j += 2
-                else:  # includes a `'`, which is literal inside a double quote
-                    out.append(text[j])
-                    j += 1
-            if j < n:
-                out.append('"')
-                j += 1
-            i = j
+            i = _join_dquoted(text, n, i, out)
         elif c == "\\" and i + 1 < n and text[i + 1] == "\n":
             i += 2
         elif c == "\\" and i + 1 < n:  # an escape: the quoted char is not a quote opener
