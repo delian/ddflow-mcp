@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -54,6 +55,10 @@ if mode == "format":
             open(p, "w").write(rewritten)
 sys.exit(0)
 """
+
+
+#: What a record holds in place of a path under another home; in a real gate the temp folder is one.
+REDACTED = "[REDACTED:path]"
 
 
 def _fake_tools(tmp_path, monkeypatch):
@@ -144,8 +149,9 @@ def test_the_ci_gate_writes_nothing_in_the_tree_it_judges(repo, monkeypatch, tmp
     kept = json.dumps(_gate(repo))
     names = "'src/a b.py' src/a.py"
     fix = f" && ruff check --fix --exit-zero -- {names} && ruff format -- {names}"
-    # the path before it is redacted in a record when it lies under another home, as in a real gate
-    assert "ci changed no file" in kept and ": cd " in kept and fix in kept, kept
+    # the same path is in the main checkout too: the command goes to the item's tree by itself
+    assert "ci changed no file" in kept, kept
+    assert any(f": cd {tree}{fix}" in kept for tree in (shlex.quote(str(wt)), REDACTED)), kept
 
 
 def test_a_run_that_corrects_a_file_names_it_wherever_it_reports(repo, monkeypatch, tmp_path):
@@ -157,9 +163,8 @@ def test_a_run_that_corrects_a_file_names_it_wherever_it_reports(repo, monkeypat
     assert code == 1 and (wt / "src/a.py").read_text() == "value = 1\n", out + err
     assert f"ci CHANGED 1 file(s) in {wt}: src/a.py." in out + err, out + err
     logs = [p.read_text() for p in (repo / ".ddflow" / "runs" / "T1").glob("ci-*.log")]
-    # the log redacts a path under another home, as in a real gate
-    assert len(logs) == 1 and "ci CHANGED 1 file(s) in " in logs[0], logs
-    assert " src/a.py. Commit them" in logs[0], logs
+    named = (f"in {wt}: src/a.py. Commit", f"in {REDACTED} src/a.py. Commit")
+    assert len(logs) == 1 and any(f"ci CHANGED 1 file(s) {n}" in logs[0] for n in named), logs
     assert "auto-corrected: src/a.py" in json.dumps(_gate(repo))
 
 
