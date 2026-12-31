@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "digest.next"
+new = "3"
+why = "How many of the next items `ddflow digest` names."
+impact = "additive"
