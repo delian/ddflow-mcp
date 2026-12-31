@@ -222,10 +222,14 @@ class _Pass:
         lane.measured = self.got.whole = False
 
     def take(self, folder: Path, left: TL.Left, lane: LaneLeft) -> None:
-        """Remove ``left``, unless the time is over or its lane has come to life since the look."""
-        if self.over():
-            self.later(left, lane)
-        elif why := self.alive(folder.name) or TL.in_use(left):
+        """Remove ``left``, unless the time is over or it, or its lane, has come to life since the look. The
+        slow question first: the answers to the others are to be fresh."""
+        try:
+            self.each()
+            why = TL.changed_since(left, self.each)
+        except TooMuch:
+            return self.later(left, lane)
+        if why := why or self.alive(folder.name) or TL.in_use(left):
             lane.kept.append({"name": left.name, "why": why})
         elif self.over():  # those questions took the rest of the time
             self.later(left, lane)

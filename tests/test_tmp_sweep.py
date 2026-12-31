@@ -132,20 +132,53 @@ def test_a_run_that_got_a_live_owner_after_the_listing_stays(root, before):
     assert run.exists() and not got.removed and "a live pytest run owns it" in _whys(got)
 
 
-@needs_proc
-@pytest.mark.parametrize("where", ["test_new", "popen-gw0/test_new"])
-def test_a_run_without_an_owner_that_began_again_during_the_look_stays(root, where):
-    """The look through a million files takes minutes: what is new in the run is asked once more."""
-    run, asked = _run(root, "old", mark=None), []
-    (run / "popen-gw0").mkdir()
+def _quiet_run(root: Path) -> tuple[Path, float]:
+    """A run without an owner, and a time after its last change: what is made from now on is newer."""
+    run = _run(root, "old", mark=None)
+    (run / "popen-gw0" / "test_a").mkdir(parents=True)
     quiet_since = TR.CLOCK.wall() + 0.05
     while TR.CLOCK.wall() <= quiet_since + 0.05:  # a file is dated some milliseconds behind
         pass
+    return run, quiet_since
+
+
+@needs_proc
+@pytest.mark.parametrize("sweeps", [True, False], ids=["sweep", "own lane"])
+@pytest.mark.parametrize("where", ["new", "popen-gw0/new", "popen-gw0/test_a/new", "deep/f"])
+def test_a_run_without_an_owner_that_changed_during_the_look_stays(
+    root, monkeypatch, where, sweeps
+):
+    """The look through a million files takes minutes: whatever changed meanwhile, however deep, counts."""
+    run, quiet_since = _quiet_run(root)
+    real, looks = TL.look, []
+
+    def look(*a) -> int | None:
+        said = real(*a)
+        looks.append(said)
+        if len(looks) == 1:  # it was seen as quiet, and a moment later it is not
+            (run / where).write_text("changed", encoding="utf-8")
+        return said
+
+    monkeypatch.setattr(TL, "look", look)
+    now = TR.CLOCK.wall()
+    quiet = {"now": now, "quiet_after_s": now - quiet_since}
+    if sweeps:
+        whys = _whys(_sweep(root, apply=True, **quiet))
+    else:
+        whys = str(TR.clean_lane(root.parent, root / "old", RULE, **quiet))
+    assert looks[0] is not None and run.exists() and "changed recently" in whys
+
+
+@needs_proc
+@pytest.mark.parametrize("where", ["test_new", "popen-gw0/test_new"])
+def test_a_run_without_an_owner_that_began_again_at_the_last_question_stays(root, where):
+    run, quiet_since = _quiet_run(root)
+    asked: list[int] = []
 
     def live() -> dict[str, str]:
         asked.append(1)
         if len(asked) == 2:
-            (run / where).mkdir()
+            (run / where).write_text("changed", encoding="utf-8")
         return {}
 
     now = TR.CLOCK.wall()

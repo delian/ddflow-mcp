@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..adapters import fs
+from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.entropy import DEFAULT as ENTROPY
 from ..infra import fsio as IFS
 from ..infra import worktree as _W
@@ -154,11 +155,23 @@ def size_of(left: Left, each: Callable[[], None]) -> int | None:
         return None
 
 
+def changed_since(left: Left, each: Callable[[], None] = lambda: None) -> str:
+    """Why a run without an owner, which might go when it was judged, stays now: the look through its files
+    can take minutes, and one of them may have changed meanwhile, so they are looked through again before
+    it is removed. "" when it may go. ``each`` as in `leftovers`."""
+    if left.size is None:  # its owner is gone, or it is no run
+        return ""
+    try:
+        quiet = look(left.path, left.quiet_since, CLOCK.wall(), each) is not None
+        return "" if quiet else RECENT
+    except OSError:
+        return UNREADABLE if _there(left.path) else ""
+
+
 def in_use(left: Left) -> str:
-    """Why ``left``, which might go when it was judged, stays now: a run is asked once more right before it is
-    removed. An owner may have come since the folder was listed; and one without an owner may have begun
-    again while its files were looked through, which can take minutes. That shows in the run's folder or
-    in one directly in it, where a new test has its own. "" when it may go."""
+    """The last question before a run is removed, and a quick one: has an owner come since the folder was
+    listed, or has one without an owner begun again since `changed_since`? That shows in the run's folder
+    or in one directly in it, where a new test has its own. "" when it may go."""
     if not _RUN_DIR.fullmatch(left.path.name):
         return ""  # a scratch tree is judged at its turn, what is half removed has no owner
     marks = _marks(left.path, lambda: None)
@@ -218,7 +231,7 @@ def clean_lane(
     if not lane.is_dir():
         return removed, kept
     for left in leftovers(lane, scratch, now=now, quiet_after_s=quiet_after_s):
-        if why := left.why or in_use(left):
+        if why := left.why or changed_since(left) or in_use(left):
             kept.append({"name": left.name, "why": why})
         elif stays := remove(repo, lane, left, scratch):
             kept.append({"name": stays, "why": NOT_REMOVED})
