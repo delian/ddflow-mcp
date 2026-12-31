@@ -88,7 +88,7 @@ def assess(repo: Path, cfg: Any, st: Any, item: str, rerun: Any = ()) -> Assessm
     person_only = {
         g: it.gate_outcome(g) or "not run"
         for g in v.unmet_gates
-        if g != _SELF and GA.person_only(it, g, cfg)
+        if g != _SELF and (GA.person_only(it, g, cfg) or GA.denied(st, item, g))
     }
     owed = unsettled_checks(st, cfg, item, repo, cfg.merge.checks, cache=memo)
     blocking = G.checks_without_result(it, cfg, owed, rerun)

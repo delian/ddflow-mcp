@@ -4,6 +4,7 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+import copy
 import json
 import time
 from functools import partial
@@ -15,7 +16,7 @@ from ...core import globspec as GS
 from ...core import outcome as O
 from ...core import provenance as PV
 from ...core.digest import content_digest
-from ...core.model import ABANDONED, REVIEW, fold
+from ...core.model import ABANDONED, REVIEW
 from ...core.schedule import needs_tree, stale_package_globs
 from ...infra import worktree as W
 from ...services import approval as AP
@@ -34,6 +35,7 @@ from ...services.guidance import inject as GI
 from ...services.guidance import retrieve as RT
 from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
+from ...services.logview import log_view, view_events, view_state
 from .. import controllers as CA
 from .._base import _load
 from ..reporting import new_reports
@@ -47,7 +49,15 @@ from ._claim_timeout import (
     _undo_or_fail_held,
 )
 from .claim_choice import _bug_default, _tree_choice, _widened
-from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
+from .claim_line import (
+    _blocking_items,
+    _join_line,
+    _leave_line,
+    _prior_lease,
+    _timed,
+    _Took,
+    _with_notes,
+)
 from .claim_submodules import _tree_check
 from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` read them here
     _bring_local_files,
@@ -155,6 +165,7 @@ def _restarted_abandoned(events, claimed, item: str) -> dict[str, str]:
     }
 
 
+@log_view()  # one load: what is appended here and meanwhile is applied to it
 def claim(  # noqa: PLR0913 -- the door's own flags
     repo: Path,
     item: str,
@@ -179,10 +190,12 @@ def claim(  # noqa: PLR0913 -- the door's own flags
         "resources": resources, "agent": agent, "queue": queue, "break_lease": break_lease,
     }  # fmt: skip
     force = force and not _agent_marker_of(agent)  # B49fa10bbb1: an agent's route is --approval
-    out = _claim_once(repo, item, note=note, force=force, **kw)
-    if force or out.exit != O.REFUSED or not _names_claim_override(out.reason or ""):
-        return out
-    return _claim_by_approval(repo, item, out, approval, note, kw)
+    with _timed() as took:
+        kw["took"] = took
+        out = _claim_once(repo, item, note=note, force=force, **kw)
+        if not (force or out.exit != O.REFUSED or not _names_claim_override(out.reason or "")):
+            out = _claim_by_approval(repo, item, out, approval, note, kw)
+        return took.told(out)
 
 
 def _names_claim_override(reason: str) -> bool:
@@ -293,7 +306,17 @@ def _no_globs_warning(globs: list[str], item: str, agent: str) -> list[str]:
     ]
 
 
-def _claim_once(  # noqa: PLR0913 -- the door's own flags
+@log_view()  # also for a caller that comes past `claim`
+def _claim_once(repo: Path, item: str, *, took: _Took | None = None, **kw: Any) -> O.Outcome:
+    """`_claim_in_steps`, timed: a caller past `claim` (the recovery of a lane) hears of a slow one
+    too."""
+    if took is not None:
+        return _claim_in_steps(repo, item, took=took, **kw)
+    with _timed() as own:
+        return own.told(_claim_in_steps(repo, item, took=own, **kw))
+
+
+def _claim_in_steps(  # noqa: PLR0913 -- the door's own flags
     repo: Path,
     item: str,
     *,
@@ -306,6 +329,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     agent: str = "",
     queue: bool = False,
     break_lease: bool = False,
+    took: _Took,
 ) -> O.Outcome:
     """Acquire a lease and (optionally) bind a worktree. Exit 3 if refused.
 
@@ -315,9 +339,15 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     """
 
     log, cfg, _ = _load(repo, agent)
-    events = log.read_all()
-    st = localize(fold(events, strict=False), log, time.time())
-    claimed = st.items.get(item)
+    took.over_s = cfg.log.lock_wait_notice_s
+    events = view_events(log)
+    # One load for the whole claim (B71603d3742). The view brings its State forward in place and puts
+    # the leases back as folded each time it is asked: ask again after a step that may have appended,
+    # and compare only with ``claimed``, the item as it was before this claim.
+    now = lambda: localize(view_state(log), log, time.time())  # noqa: E731
+    st = now()
+    claimed = copy.deepcopy(st.items.get(item))
+    took.step("load")
     no_worktree = no_worktree or (
         claimed is not None and not needs_tree(claimed)
     )  # `no-worktree` tag
@@ -331,15 +361,17 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         want, bug_globs = _bug_default(st, cfg, claimed, log.agent_id)  # its bug declared files
     # A holder re-claiming its own LIVE lease only renews it; a refusal below must not
     # then take away a lease the caller already had, with its tree full of work.
-    prior, held_before = _prior_lease(st, cfg, item, log.agent_id)
+    prior, held_before = _prior_lease(claimed, cfg, log.agent_id)
     if held_before:
         want = _widened(want, prior, claimed)
     want, stale_notes = _correct_stale_package_globs(repo, want, claimed)
     early, notes = _early_refusal(
         repo, cfg, events, st, item, want, log.agent_id, force=force, held_before=held_before
     )
+    took.step("guards")
     if early is not None:
         return _refused_early(log, cfg, item, want, queue, early, notes)
+    st = now()
     broke: list = []
     # Owner record under the grant's lock hold (Bd7bb244b65); the session is read before it.
     here = OW.current_instance(cfg)
@@ -360,8 +392,10 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         queue,
         {"break_lease": break_lease, "broke": broke, "granted": own, "admit": admit},
     )
+    took.step("lease")
     if isinstance(lz, O.Outcome):
         return lz
+    st = now()
 
     _leave_line(repo, log.agent_id, item)
     bound = _bind_tree_safe(
@@ -384,7 +418,8 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         PM.ensure_driver(Path(wt.path), cfg)
     timeout_notes: list[str] = []
     _record_started(log, cfg, item, timeout_notes)
-    target_item = st.items.get(item)
+    took.step("worktree")
+    st, target_item = now(), claimed
     port = _apply_port(repo, cfg, log, st, item, target_item, wt, bound.ours)
     # A REBOUND or ADOPTED tree is the resume path (its branch, and whatever work it still
     # holds, is kept): fold this back into the answer as the `merge_back` verdict, so the

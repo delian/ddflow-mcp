@@ -194,10 +194,14 @@ class Ctx:
         """
         if self._where is None:
             self.tree_owner = surf.foreign_tree_owner(
-                self.repo, self._start, self.log.agent_id, self.log.read_all()
+                self.repo, self._start, self.log.agent_id, surf.view_events(self.log)
             )
             self._where = self.repo if self.tree_owner else self._start
         return self._where
+
+    def one_load(self):
+        """The scope in which the log is read once and then followed."""
+        return surf.log_view()
 
     def state(self):
         return folded(self.log)

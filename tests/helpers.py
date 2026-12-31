@@ -139,6 +139,22 @@ def landing(repo: Path, ref: str = "main") -> str:
     return out[0].split()[0]
 
 
+def checks_have_commands(repo: Path) -> None:
+    """ci and unit_tests get a command that passes, for a test whose merge needs a run of them: a
+    pass somebody typed does not count (D-typed-results-do-not-count). `run_checks` runs them."""
+    with (repo / ".ddflow" / "gates.toml").open("a", encoding="utf-8") as f:
+        f.write('\n[gate.ci]\ncommand = "true"\n\n[gate.unit_tests]\ncommand = "true"\n')
+
+
+def run_checks(repo: Path, agent: str, item: str = "T1") -> None:
+    """Both checks of ``item`` run, at the commit its branch is at."""
+    from _cli_helpers import run_cli
+
+    for gate in ("ci", "unit_tests"):
+        code, out, err = run_cli(repo, "gate", "run", item, gate, agent=agent)
+        assert code == 0, out + err
+
+
 def requires_no_check(repo: Path) -> None:
     """The project lands an item whose ci or unit_tests never ran (`[merge].checks`), for a
     test whose agent merges something to test another thing. An agent may not say so by a

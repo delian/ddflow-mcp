@@ -22,6 +22,7 @@ from ...services import pause_note as HO
 from ...services import reprobundle as RB
 from ...services import why_not_running as WNR
 from ...services.completion import changed_paths, fix_task_for
+from ...services.completion.rules_notes import unlanded_branch
 from ...services.viewers import inherited_need_ids
 from .._base import _load, events_or_read, missing_item_hint
 from ..rules.read import rule_get
@@ -131,6 +132,8 @@ def show(
             **HO.view(it.paused),
             "line": HO.line(it.paused, listed=cfg.lease.pause_listed_files),
         }
+    if more := _unlanded(repo, cfg, it):
+        shown["unlanded"] = more
     if (why := WNR.derive(st, cfg, events_or_read(_log, st), item, now=now)) is not None:
         shown["why"] = why
     fixed = _corrected(st, "phase" if it.kind == "phase" else "task", item)
@@ -157,6 +160,16 @@ def show(
     )
 
 
+def _unlanded(repo: Path, cfg, it) -> str:
+    """What is said of an item that landed and has commits on its branch since: it is not called
+    landed as a whole. "" for a finished item: its record says what landed, and its branch may be
+    another's by now."""
+    if not it.merged_sha or it.terminal:
+        return ""
+    branch, base = unlanded_branch(cfg, it, repo)
+    return f"branch {branch} has commits not merged into {base}" if branch else ""
+
+
 def _item_row(repo: Path, loaded, it, defs) -> dict:
     """One line of facts of a work item for `show --compact`, from the loaded queue: ``needs`` are
     all its needs, its phase's too, ``unmet`` those that still stand in the way."""
@@ -179,7 +192,8 @@ def _item_row(repo: Path, loaded, it, defs) -> dict:
         "title": it.title,
         "unmet": [] if it.terminal else unmet,
         "blocker": blocker.detail if blocker else "",
-        "landed": it.merged_sha or it.landed_after,  # `correct --field sha` sets the first
+        # `correct --field sha` sets the first
+        "landed": "" if _unlanded(repo, cfg, it) else it.merged_sha or it.landed_after,
     }
 
 
