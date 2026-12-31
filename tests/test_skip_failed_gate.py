@@ -92,4 +92,4 @@ def test_merge_refusal_names_the_run_and_recording_unavailable_does_not_lift_it(
     )
     assert code == 0, out + err
     code, out, err = run_cli(repo, "merge", "T1", "--branch", "feat", "--allow-dirty")
-    assert code == 3 and "ci unavailable" in out + err, out + err
+    assert code == 3 and "then recorded unavailable by hand" in out + err, out + err
