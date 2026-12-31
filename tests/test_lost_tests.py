@@ -20,7 +20,7 @@ from ddflow.services import gates as G
 from ddflow.services.ci import runner_stages as RS
 from ddflow.services.cmdrunner import CommandRun
 from ddflow.services.gates import status_notes as SN
-from ddflow.services.testrunner import tally as TL
+from ddflow.services.testrunner import counts as TL
 
 GOOD = "bringing up nodes...\n...s..                         [100%]\n5 passed, 1 skipped in 1.2s\n"
 #: What pytest printed, with exit 0, when a worker broke on its last test.
@@ -233,6 +233,7 @@ def test_a_gate_that_runs_no_tests_says_nothing_of_them(repo):
     ],
 )
 def test_a_run_that_rightly_runs_fewer_keeps_its_true_outcome(repo, args, outcome, tests):
+    (repo / "pytest.ini").write_text("[pytest]\n")  # its own root, wherever the folder lies
     (repo / "test_y.py").write_text(
         "def test_bad(): assert 0\ndef test_good_1(): pass\ndef test_good_2(): pass\n"
     )
@@ -263,6 +264,7 @@ def test_gate_status_says_what_was_counted():
     stages["check"] = {"tests": {"not_counted": True}}
     said = _status("passed", {"ci_run": {"conditions": {"stages": stages}}})
     assert "7 of 7" in said and "TESTS NOT COUNTED in: check" in said
+    assert not _status("passed", {"tests": 12}), "a tree guard's own count, no record of a run"
     assert not _status("passed", {}) and not _status("passed", {"ci_run": {"scope": "full"}})
     it = SimpleNamespace(
         gates={"g": SimpleNamespace(outcome="passed", evidence={"tests": {"not_counted": True}, "waited_s": 9, "elapsed_s": 90})}

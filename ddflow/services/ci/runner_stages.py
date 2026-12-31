@@ -23,6 +23,7 @@ from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
 from ..gates.baseline import test_check
 from ..gates.pycache_warm import _ci_cache_held, _filled_by_the_tests
+from ..testrunner import counts as TL
 from . import conditions as CD
 from . import precommit as PC
 from . import suite_scope as SUITE_SCOPE
@@ -371,7 +372,7 @@ def _no_verdict(stage: str, p) -> str:
 
 
 def _tests_of(command: str, p: CommandRun, cfg: Config, tree: Path) -> str:
-    """What ran tests in a stage, for `tally.judge`: "pytest", "other" or "". Which runner a
+    """What ran tests in a stage, for `counts.judge`: "pytest", "other" or "". Which runner a
     pre-commit hook starts is not guessed from its file: what its output shows is counted, and
     where it shows nothing (pre-commit hides what a hook that passed printed) the record says so."""
     if (runner := TRN.resolve(command, cfg, tree)) is not None:
@@ -384,8 +385,6 @@ def _tests_of(command: str, p: CommandRun, cfg: Config, tree: Path) -> str:
 def _judged(scope, stage: str, p: CommandRun, runner: str = "") -> CommandRun:
     """``p``, its test numbers noted beside the cost of its ``stage``; a clean exit of a run that
     lost tests is no verdict (B748641defa)."""
-    from ..testrunner import tally as TL  # deferred: `gate status` starts without it
-
     tests, missing = TL.judge(p.output, runner)
     if not tests or not p.ran:
         return p

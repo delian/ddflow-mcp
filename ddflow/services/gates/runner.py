@@ -39,7 +39,7 @@ from .regression_env import isolate_regression_code_roots
 from .scoped import ScopeRefused, run_contained
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
 from .test_durations import capture_test_durations  # noqa: F401
-from .testcmd import suggested_test_command, summary_lines
+from .testcmd import _count_tests, suggested_test_command, summary_lines
 
 #: Where `gate run` keeps each run's full output, under the primary's `.ddflow/`.
 #: Machine-local: the directory ignores itself, so no project's .gitignore has to know.
@@ -447,8 +447,6 @@ def _run_command_gate_uncached(
     ev.update(env_evidence(conf))  # secret-shaped variable NAMES seen or lost, never values
     _keep_output_log(ev, out, keep_output, log_host)
     outcome, why = verdict or classify_exit(gdef, p.code, out)
-    from .counts import _count_tests  # deferred: `gate status` starts without it
-
     outcome, why = _count_tests(gdef, conf, cwd, out, ev, (outcome, why))
     if why:
         ev["reason"] = why

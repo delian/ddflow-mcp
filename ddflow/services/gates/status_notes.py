@@ -64,9 +64,13 @@ def _uncounted_tests(rec) -> str | None:
 
 
 def _test_numbers(rec) -> dict[str, dict]:
-    """stage -> its `tally` numbers; a gate that is no ci run has one stage, ""."""
+    """stage -> its `counts.tally` numbers; a gate that is no ci run has one stage, ""."""
     ev = (rec.evidence or {}) if rec is not None else {}
     run = ev.get("ci_run")
     held = (run.get("conditions") or {}).get("stages") if isinstance(run, dict) else None
     parts = held if isinstance(held, dict) else {"": {"tests": ev.get("tests")}}
-    return {k: v["tests"] for k, v in parts.items() if isinstance(v, dict) and v.get("tests")}
+    return {
+        k: v["tests"]
+        for k, v in parts.items()
+        if isinstance(v, dict) and isinstance(v.get("tests"), dict)
+    }
