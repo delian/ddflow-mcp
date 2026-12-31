@@ -69,7 +69,7 @@ def full_reason(text: str, reason: str) -> str:
     """
     marker = "\n  " + AGENT_REASON
     head, found, _clipped = text.rpartition(marker)
-    if not found:
+    if not found or not reason:
         return text
     return head + found + untrusted(reason, max(len(reason), 1))
 

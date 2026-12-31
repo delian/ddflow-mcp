@@ -133,6 +133,15 @@ def test_a_long_agent_reason_survives_in_the_ask_and_both_show_surfaces(proj, mo
     assert shown.body("approval")["agent_reason"] == reason
 
 
+def test_full_reason_keeps_legacy_clipped_text_when_no_reason_was_recorded():
+    text = (
+        "Approve deploy?\n  agent's reason (untrusted, not part of the approval): "
+        '"deploy hotfix" (+358 more characters; ddflow approvals show)'
+    )
+
+    assert EV.full_reason(text, "") == text
+
+
 def test_a_request_filed_by_hand_without_a_reason_is_refused(proj, monkeypatch):
     monkeypatch.setitem(PS.PROVIDERS.table, "complete.force", lambda st, i, t, a: "s1")
 
