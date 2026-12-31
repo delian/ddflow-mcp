@@ -29,6 +29,7 @@ from ...services.review.snapshot import (
     pause,
 )
 from .._base import _load
+from ..gates import item_tree
 from ..lifecycle.author import _author_model
 from ..review_supersede import round_evidence
 from .context import (
@@ -103,7 +104,6 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
 )
 from .scope import _cite_grant, _mark_partial_retry, _scope
 from .tier import _tier_evidence
-from ..gates import item_tree
 from .triaging import _reviewed_snapshot, _why_outcome
 
 
