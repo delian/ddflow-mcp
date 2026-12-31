@@ -73,6 +73,7 @@ from .deferred_outcome import (  # noqa: F401
     settle_deferred,
     settle_unit_tests,
     settled_by_run,
+    unchosen_reason,
 )
 from .defs import (  # noqa: F401
     DEFAULT_GATES,

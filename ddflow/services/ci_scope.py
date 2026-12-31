@@ -75,6 +75,8 @@ class Plan:
     deferred: bool = False
     #: every test file the change reaches: run in the selection, by a guard, or cut
     reached: int = 0
+    #: why none of the tests the change reaches was chosen (only the guards run); "" when some were
+    unchosen: str = ""
     #: the reached tests over the budget that a whole-tree check of this run takes anyway
     guarded: list[str] = field(default_factory=list)
     #: the files of failed tests no run has judged since (`_with_owed`): {} when there are none
@@ -103,6 +105,8 @@ class Plan:
             )
             if self.deferred:
                 ev["deferred"] = True
+            if self.unchosen:
+                ev["unchosen"] = self.unchosen
         if self.owed:
             ev["after_failure"] = self.owed
         if self.first_s:
@@ -265,12 +269,13 @@ def _no_test_reaches(entry: str, tree: Path, always: list[str], tier=None, tree_
 
 
 def _deferred_or_full(
-    cfg: Config, tree: Path, entry: str, why: str, tier=None, tree_checks=()
+    cfg: Config, tree: Path, entry: str, why: str, tier=None, tree_checks=(), sel=None
 ) -> Plan:
     """The plan for a change only the whole suite keeps recall for (infrastructure, suite
     configuration, an unknown file type, a hub): the whole suite while there is no deferral, else
     the guards run now and the suite is left to the scheduled run (`services.deferred`). Never
-    deferred without a guard to run in its place (a gate that ran nothing proves nothing)."""
+    deferred without a guard to run in its place (a gate that ran nothing proves nothing). What
+    ``sel`` found is not run, and counted as such (B-partial-hides-that-no-related-test-ran)."""
     full = Plan("full", f"{why}: only the whole suite keeps recall")
     if blocked := no_later_run(cfg, tree):
         return Plan("full", f"{full.why} (no scheduled run would take it: {blocked})")
@@ -278,19 +283,24 @@ def _deferred_or_full(
     cmd = run_command(entry, guards, tree) if guards else ""
     if not cmd and not _guarded(tree_checks):
         return full
+    reached = [t.path for t in (*sel.tests, *sel.cut)] if sel is not None else []
+    run = {*guards, *(f for c in tree_checks if c.command and not c.problem for f in c.files)}
+    left = [t for t in reached if t not in run]
     return Plan(
         "selected",
         f"{why}: the whole suite is deferred to the scheduled run, {len(guards)} always-run "
-        "guard file(s) run now",
+        f"guard file(s) run now, none of the {len(reached)} test file(s) it reaches was chosen",
         "",
         TESTS_HOOKS,
         [],
-        [],
+        left,
         [],
         list(guards),
         cmd,
         guard_tier=tier.evidence() if tier is not None else {},
         deferred=True,
+        reached=len(reached),
+        unchosen=why,
     )
 
 
@@ -328,13 +338,13 @@ def _scoped(cfg: Config, tree: Path, base: str, requested: str, tier, tree_check
     changed = changed_files(tree, base)
     if changed is None:
         return Plan("full", f"git could not say what changed since {base}")
-    if why := _infrastructure(changed):
-        return _deferred_or_full(cfg, tree, entry, why, tier, tree_checks)
     sel = select(tree, base, changed=changed, **limits(cfg))
+    if why := _infrastructure(changed):
+        return _deferred_or_full(cfg, tree, entry, why, tier, tree_checks, sel)
     if sel is None:
         return Plan("full", f"git could not say what changed since {base}")
     if sel.full:
-        return _deferred_or_full(cfg, tree, entry, sel.full, tier, tree_checks)
+        return _deferred_or_full(cfg, tree, entry, sel.full, tier, tree_checks, sel)
     return _selection_plan(cfg, tree, entry, sel, tier, tree_checks)
 
 

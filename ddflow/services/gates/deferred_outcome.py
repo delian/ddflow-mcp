@@ -42,6 +42,20 @@ def cut_reason(scope: Mapping[str, Any]) -> str:
     )
 
 
+def unchosen_reason(scope: Mapping[str, Any]) -> str:
+    """Why a run that chose none of the tests its change reaches is no ordinary partial ("" when it
+    chose some). It leads with that: the report keeps the first `[session].report_note_chars`."""
+    why = str(scope.get("unchosen") or "")
+    if not why:
+        return ""
+    reached, left = int(scope.get("reached") or 0), int(scope.get("cut") or 0)
+    return (
+        f"NO RELATED TEST WAS CHOSEN: {cut_counts(reached, reached - left, left)}, because {why}. "
+        "Only the guards passed; whether the change works, the scheduled whole-suite run has to "
+        f"show ([ci].full_suite_interval_s); {GO_ON}"
+    )
+
+
 def is_deferred(scope: Mapping[str, Any] | None) -> bool:
     """Whether a run's scope evidence says its whole suite was left to the scheduled run."""
     return isinstance(scope, Mapping) and scope.get("deferred") is True
@@ -51,7 +65,8 @@ def settle_deferred(outcome: str, scope: Mapping[str, Any] | None) -> tuple[str,
     """``(outcome, reason)`` of a ci run: a pass of a deferred run is partial; a failure, an
     unavailable run and every ordinary run keep their outcome."""
     if outcome == "passed" and is_deferred(scope):
-        return "partial", cut_reason(scope or {}) or REASON
+        scope = scope or {}
+        return "partial", unchosen_reason(scope) or cut_reason(scope) or REASON
     return outcome, ""
 
 
