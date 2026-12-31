@@ -16,7 +16,15 @@ from ...core.weights import has_model_name, same_weights
 from ...infra import git as GIT
 from ..approvals import hints
 from .defs import DEFAULT_GATES, GateDef
-from .review_author import _author_identity, _author_no_identity_refusal
+from .review_author import (
+    _AND,
+    _author_identity,
+    _author_no_identity_refusal,
+    _declared_family,
+    _families_in,
+    _pieces_of,
+    _some_outside,
+)
 
 
 def family_of(model: str, cfg: Config) -> str:
@@ -31,21 +39,6 @@ def family_of_name_or_value(model: str, cfg: Config) -> str:
     canonical form for both, so a configured value 'DeepSeek' and a `family_for` answer
     'deepseek' are one family, however they were spelled."""
     return family_name_of(model, cfg.agent.families) or family_of(model, cfg).strip().lower()
-
-
-def _declared_family(evidence: dict[str, Any]) -> str:
-    """The family `ddflow review` recorded from the operator's reviewer entry, or ``""``.
-
-    A served model name can belong to another family -- this project's Qwen critic is
-    served as `google/gemma-4-31B-it` -- which is why a reviewer entry declares one
-    (B6ed8b9edb8). Trusted only in evidence `ddflow review` wrote (it names the
-    `reviewer`); an agent's `gate record` cannot write a family, so a manual record is
-    judged by its model name as before.
-    """
-    if not evidence.get("reviewer"):
-        return ""
-    fam = str(evidence.get("family") or "").strip().lower()
-    return "" if fam == "unknown" else fam
 
 
 def _unapproved_reviewer(state: State, evidence: dict[str, Any]) -> str:
@@ -71,10 +64,6 @@ def _unapproved_reviewer(state: State, evidence: dict[str, Any]) -> str:
 #: whose definition declares `reviewer = "different_family"` counts too (`reviewer_gates`).
 #: `standards` is here without declaring it: roborev records the model that reviewed.
 REVIEWER_GATES = ("rubber_duck", "critic", "standards")
-
-#: An author of a single (unknown) family is guaranteed one reviewer outside it once the
-#: recorded panel comes from this many distinct families (bug B1a30dc3303).
-_CROSS_FAMILY_PANEL = 2
 
 
 def is_reviewer_gate(gate: str, gdef: GateDef | None) -> bool:
@@ -167,35 +156,57 @@ def _reviewer_fams(
         rec = it.gates.get(gname)
         if not rec or rec.outcome not in ("passed", "failed", "partial"):
             continue
-        if who := _unapproved_reviewer(state, rec.evidence):
-            unapproved.append((gname, who))
-            continue
-        model = str(rec.evidence.get("model", rec.by) or "").strip()
-        if MARKER.fullmatch(model):
-            # A redacted name retains the independent family evidence of an approved reviewer.
-            model = ""
-        bare_family = family_name_of(model, cfg.agent.families)
-        malformed = (
-            bool(model) and not bare_family and not has_model_name(model, cfg.agent.families)
-        )
-        fam = ""
-        if not malformed:
-            fam = _declared_family(rec.evidence) or bare_family or family_of(model, cfg)
-            fam = fam or _configured_reviewer_family(model, named_families or {})
-            fam = fam.strip().lower()
-        fam = fam or _verified_roborev_family(rec.evidence, cfg)
-        # An UNIDENTIFIED identifying reviewer stays anonymous, but does not erase the
-        # actual panel families the review recorded (bug B2110668745).
-        if not fam:
-            anonymous.append(f"{gname}={model or 'no model'}")
-        else:
-            fams.append((gname, fam))
-        # A gate dispatched to several reviewers records only its identifying pass above;
-        # the panel's other families are carried in `reviewer_families` so a clean
-        # cross-family round is still visible (bug B1a30dc3303).
-        panel = _panel_families(state, rec.evidence, omit_identifying=malformed)
-        fams += [(gname, ff) for ff in panel if ff != fam]
+        _judge_gate(state, cfg, gname, rec, named_families or {}, (fams, anonymous, unapproved))
     return fams, anonymous, unapproved
+
+
+def _judge_gate(
+    state: State, cfg: Config, gname: str, rec: Any, named: Mapping[str, str], into: tuple
+) -> None:
+    """Put the reviewers of one gate where they belong of (fams, anonymous, unapproved) in ``into``."""
+    fams, anonymous, unapproved = into
+    if who := _unapproved_reviewer(state, rec.evidence):
+        unapproved.append((gname, who))
+        return
+    if pieces := _pieces_of(rec.evidence, str(rec.evidence.get("reviewer") or "")):
+        _judge_shared(state, cfg, gname, pieces, (fams, anonymous, unapproved))
+        fams += [(gname, f) for f in _panel_families(state, rec.evidence, omit_identifying=True)]
+        return
+    model = str(rec.evidence.get("model", rec.by) or "").strip()
+    if MARKER.fullmatch(model):
+        # A redacted name retains the independent family evidence of an approved reviewer.
+        model = ""
+    bare_family = family_name_of(model, cfg.agent.families)
+    malformed = bool(model) and not bare_family and not has_model_name(model, cfg.agent.families)
+    fam = ""
+    if not malformed:
+        fam = _declared_family(rec.evidence) or bare_family or family_of(model, cfg)
+        fam = fam or _configured_reviewer_family(model, named)
+        fam = fam.strip().lower()
+    fam = fam or _verified_roborev_family(rec.evidence, cfg)
+    # An UNIDENTIFIED identifying reviewer stays anonymous, but does not erase the
+    # actual panel families the review recorded (bug B2110668745).
+    if not fam:
+        anonymous.append(f"{gname}={model or 'no model'}")
+    else:
+        fams.append((gname, fam))
+    # A gate dispatched to several reviewers records only its identifying pass above;
+    # the panel's other families are carried in `reviewer_families` so a clean
+    # cross-family round is still visible (bug B1a30dc3303).
+    panel = _panel_families(state, rec.evidence, omit_identifying=malformed)
+    fams += [(gname, ff) for ff in panel if ff != fam]
+
+
+def _judge_shared(state: State, cfg: Config, gate: str, pieces: list, into: tuple) -> None:
+    """Put a review that others completed where it belongs of (fams, anonymous, unapproved) in
+    ``into``: all of its reviewers stand for it, not the one the record names."""
+    fams, anonymous, unapproved = into
+    if who := next(filter(None, (_unapproved_reviewer(state, p) for p in pieces)), ""):
+        unapproved.append((gate, who))
+    elif fam := _families_in(pieces, cfg):
+        fams.append((gate, fam))
+    else:
+        anonymous.append(f"{gate}={', '.join(str(p.get('model')) for p in pieces)}")
 
 
 def _panel_member_families(state: State, panel: list, exclude: str | None) -> list[str]:
@@ -206,6 +217,7 @@ def _panel_member_families(state: State, panel: list, exclude: str | None) -> li
         member.get("family", "")
         for member in panel
         if isinstance(member, dict)
+        and not member.get("pieces")
         and str(member.get("reviewer") or "") != exclude
         and not _unapproved_reviewer(
             state,
@@ -293,9 +305,12 @@ def model_tier_of(state: State, cfg: Config, item_id: str, author_model: str, ga
     it = state.items[item_id]
     for g, fam in fams:
         rec = it.gates.get(g)
-        m = str((rec.evidence.get("model") if rec else "") or "").strip()
-        if m and review_tier(cfg, author_model, m, fam) == "model":
-            return m
+        named = (rec.evidence if rec else {}) or {}
+        who = _pieces_of(named, str(named.get("reviewer") or "")) or [{**named, "family": fam}]
+        said = [(str(p.get("model") or "").strip(), str(p.get("family") or "")) for p in who]
+        tiers = [review_tier(cfg, author_model, m, f) if m else "none" for m, f in said]
+        if "none" not in tiers and "model" in tiers:
+            return said[tiers.index("model")][0]
     return ""
 
 
@@ -396,7 +411,7 @@ def independence_tier(
         # family cannot be named (bug B1a30dc3303). A router author (`routed` is not None)
         # is a SET of families and is exempt: it may overlap every reviewer's family.
         families = {f for _g, f in fams}
-        if routed is None and len(families) >= _CROSS_FAMILY_PANEL:
+        if routed is None and _some_outside(families):
             return (
                 "family",
                 f"reviewers from {len(families)} families ({', '.join(sorted(families))}) "
@@ -410,7 +425,7 @@ def independence_tier(
     author_desc = author_fam if routed is None else f"{author_model} ({', '.join(author_set)})"
     if why := _no_reviewer_refusal(fams, anonymous, unapproved, author_desc):
         return "none", why
-    different = [(g, f) for g, f in fams if f not in author_set]
+    different = [(g, f) for g, f in fams if not set(f.split(_AND)) & set(author_set)]
     if different:
         return "family", f"{different[0][0]} was {different[0][1]} vs author {author_desc}"
     if routed is not None:

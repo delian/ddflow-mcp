@@ -9,6 +9,7 @@ from typing import Any
 
 from ...services.gates import reviewers as GR
 from ...services.leases.recovery import open_session_model
+from ...services.review import retry as RT
 from ...services.review.model import REVIEWED as RV_REVIEWED
 
 
@@ -39,8 +40,17 @@ def _tier_evidence(st, cfg, agent: str, best, results=None) -> dict[str, Any]:
     if not reviewed:  # nothing reviewed: a review that could not run establishes nothing
         return {"independence_tier": "none"}
     rank = {"family": 0, "model": 1, "none": 2}
-    tiers = [GR.review_tier(cfg, author, r.model, r.family) for r in reviewed]
+    # What several reviewers completed is as independent as its weakest piece.
+    tiers = [
+        max((GR.review_tier(cfg, author, m, f) for m, f in _served(r)), key=rank.__getitem__)
+        for r in reviewed
+    ]
     return {"independence_tier": min(tiers, key=rank.__getitem__)}
+
+
+def _served(res) -> list[tuple[str, str]]:
+    """(model, family) of every reviewer whose pieces count in ``res``."""
+    return [(p["model"], p["family"]) for p in RT.suppliers(res)] or [(res.model, res.family)]
 
 
 def _distance(author: str, model: str) -> int:
