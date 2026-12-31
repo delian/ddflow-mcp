@@ -19,6 +19,7 @@ from ..services import actors as A
 from ..services.approvals import advice as AD
 from ..services.approvals import audit as AU
 from ..services.approvals import class_states as CS
+from ..services.approvals import evidence as EV
 from ..services.approvals import gate_skip as GS
 from ..services.approvals import hints as HI
 from ..services.approvals import policy as PO
@@ -181,9 +182,13 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         if (usable := _usable_until(row)) is not None:
             tail += f"\n  usable until {clock.iso_at(usable)}"
     head = row["text"]
+    approval = _row(row, now)
     if question:
         head = fence("question", ask_id, head, Origin(AGENT, row["requested_by"]))
-    return O.ok("approvals.show", approval=_row(row, now), text=head + tail)
+    elif agent_reason := row.get("agent_reason"):
+        head = EV.full_reason(head, agent_reason)
+        approval["agent_reason"] = agent_reason
+    return O.ok("approvals.show", approval=approval, text=head + tail)
 
 
 def _answer_fence(row: dict[str, Any], cfg) -> str:

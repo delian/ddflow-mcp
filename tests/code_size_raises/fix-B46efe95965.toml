@@ -1,0 +1,2 @@
+bytes = 1403
+reason = "Persisting and rendering the complete untrusted approval reason requires additive event metadata and a full-view renderer while preserving the bounded pending request."
