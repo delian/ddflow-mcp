@@ -74,6 +74,8 @@ def _ruff_item(
 ) -> Path:
     """A repo with a claimed item whose branch's lone changed file carries format drift."""
     _fake_tools(tmp_path, monkeypatch)
+    # inside a ci gate this suite inherits it, and a run in a gate corrects nothing
+    monkeypatch.delenv("DDFLOW_RUNNING_GATE", raising=False)
     run_cli(repo, "init")
     (repo / ".pre-commit-config.yaml").write_text("repos: []\n")
     _git(repo, "add", "-A")

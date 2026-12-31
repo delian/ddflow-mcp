@@ -14,7 +14,11 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+from .. import logblobs as LB
+from ..testrunner import PYTEST, resolve
+from ..testrunner import counts as TL
 from ..testrunner.counts import _COUNT, _VERDICT, counts_of, last_count_line  # noqa: F401
 from ..testrunner.pyproject import (  # noqa: F401
     _COMMENT,
@@ -26,6 +30,8 @@ from ..testrunner.pyproject import (  # noqa: F401
     runs_pytest_serially,
     uses_pytest,
 )
+from .deferred_outcome import settle_deferred
+from .defs import GateDef
 
 # -- what a runner prints -------------------------------------------------------------
 
@@ -176,3 +182,34 @@ def detect(root: Path) -> Runner | None:
     if re.search(r"^test:", file_text(makefile), re.M):
         return Runner("make", "make test", str(makefile))
     return None
+
+
+# -- how many tests a gate's command counted (B748641defa) ---------------------------------------
+#
+# Ports and adapters: no new port and no IO of its own. The text of a finished run comes from the
+# command runner; which runner a project uses is read by `testrunner` (its config and manifests).
+
+
+def _test_runner(gdef: GateDef, cfg: Any, cwd: Path) -> str:
+    """What the gate's command runs its tests with, for `counts.judge`: "pytest", "other", "" for a
+    gate that need not run any (a `ci` run judges its own stages)."""
+    if gdef.id == "ci":
+        return ""
+    runner = resolve(gdef.command, cfg, cwd)
+    if runner is PYTEST or (gdef.id == "unit_tests" and runner is None and uses_pytest(cwd)):
+        return "pytest"
+    return "other" if runner is not None or gdef.id == "unit_tests" else ""
+
+
+def _count_tests(gdef: GateDef, cfg: Any, cwd: Path, out: str, ev: dict[str, Any], judged):
+    """``judged`` (outcome, reason), or unavailable for a pass whose tests are missing or not shown;
+    the numbers go into ``ev`` whatever the outcome (B0bfa32c361)."""
+    tests, missing = TL.judge(out, _test_runner(gdef, cfg, cwd), probe=gdef.id != "unit_tests")
+    if tests:
+        ev["tests"] = tests
+    if gdef.id == "ci":  # a deferred run's pass awaits the scheduled whole-suite run
+        outcome, later = settle_deferred(str(judged[0]), LB.value(ev, "ci_scope"))
+        judged = (outcome, later or judged[1])
+    if missing and judged[0] in ("passed", "partial"):
+        return "unavailable", missing
+    return judged

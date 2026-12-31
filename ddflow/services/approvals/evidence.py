@@ -68,10 +68,11 @@ def full_reason(text: str, reason: str) -> str:
     Legacy asks have no separately recorded reason and their text is left untouched.
     """
     marker = "\n  " + AGENT_REASON
-    head, found, _clipped = text.rpartition(marker)
+    head, found, rest = text.rpartition(marker)
     if not found or not reason:
         return text
-    return head + found + untrusted(reason, max(len(reason), 1))
+    _clipped, newline, below = rest.partition("\n")  # what a standing rule adds stays
+    return head + found + untrusted(reason, max(len(reason), 1)) + newline + below
 
 
 def _flat(text: str, limit: int, where: str = "ddflow approvals show") -> str:
