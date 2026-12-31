@@ -147,3 +147,12 @@ def test_tests_added_lately_are_read_from_git_newest_first(branch):  # noqa: F81
     _write(branch, {"pkg/new.py": "", "tests/test_one.py": "# changed, not added\n"})
     assert FF.added_lately(branch, 2) == ["tests/test_two.py", "tests/test_one.py"]
     assert FF.added_lately(branch / "nowhere", 2) == []
+
+
+def test_the_record_names_every_guard_that_ran():
+    """B-ci-evidence-guard-list-cut-at-120: unit_tests reads from it what ran already, so the guards
+    past the 120th were taken as not run."""
+    guards = [f"tests/test_g{n}.py" for n in range(CS.EVIDENCE_PATHS + 33)]
+    ev = CS.Plan("selected", "why", always=guards, cut=guards).evidence()
+    assert ev["always_tests"] == guards and ev["always"] == len(guards)
+    assert len(ev["cut_tests"]) == CS.EVIDENCE_PATHS and ev["cut"] == len(guards)
