@@ -273,14 +273,19 @@ class SuiteRun:
         self.search_why = "" if found.state == FOUND else found.why
         return found
 
+    def _by_file(self, failing: Sequence[str]) -> tuple[list[str], dict[str, list[str]]]:
+        """The failing tests main has not repaired since, and the same by their file."""
+        left = [i for i in failing if i not in self.repaired]
+        by_file: dict[str, list[str]] = {}
+        for test_id in left:
+            by_file.setdefault(self.runner.file_of(test_id), []).append(test_id)
+        return left, by_file
+
     def absorb(self, failing: Sequence[str], suspects: Sequence[str], agent: str) -> Sequence[str]:
         """Record a sighting on the open bug of each failing file that already has one
         (B20cd96b7d1), reopening the one closed as stopped failing (Bab89950626), and return the
         ids of the files that have neither."""
-        failing = [i for i in failing if i not in self.repaired]  # no bug of what main has fixed
-        by_file: dict[str, list[str]] = {}
-        for test_id in failing:
-            by_file.setdefault(self.runner.file_of(test_id), []).append(test_id)
+        failing, by_file = self._by_file(failing)
         log, cfg, st = _load(self.repo, agent)
         found: dict[str, list[str]] = {}
         for name, ids in by_file.items():
