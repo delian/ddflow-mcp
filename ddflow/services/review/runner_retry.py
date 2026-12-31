@@ -1,6 +1,7 @@
-"""The truncation retry of `review` (split out of `runner.py`, r-small-files): a chunk lost
-to its own size is halved and sent again, unless the reviewer has shown it cannot answer
-(B-review-retry-exceeds-request-cut-and-truncates-2026-12-09, B1c3df6ced6)."""
+"""The retries of `review` (split out of `runner.py`, r-small-files): a chunk lost to its own size
+is halved and sent again, unless the reviewer has shown it cannot answer
+(B-review-retry-exceeds-request-cut-and-truncates-2026-12-09, B1c3df6ced6), and one that came back
+empty is asked again by a request that no cache has seen (B58dbd5cedf)."""
 
 from __future__ import annotations
 
@@ -8,10 +9,46 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from ...adapters.entropy import DEFAULT as ENTROPY
 from ...core import unidiff
 from .engine import parse
 from .model import Reviewer
 from .runner_race import _retryable
+
+#: How often a chunk that came back empty is asked again.
+_EMPTY_RETRIES = 2
+
+
+def _marked(user: str, n: int) -> str:
+    """``user`` with a line that makes the request a new one and asks for nothing: an endpoint that
+    caches its replies gave the same empty answer to every identical retry."""
+    return (
+        f"{user.rstrip()}\n\n(retry {n}, {ENTROPY.token_hex()}: the last answer to this request was "
+        "empty; this line changes nothing in what is asked)\n"
+    )
+
+
+def _retry_empty(
+    rev: Reviewer,
+    system: str,
+    users: list[str],
+    results: list[tuple[str, str]],
+    started: float,
+    **race_kw: Any,
+) -> list[tuple[str, str]]:
+    """``results`` with each empty answer asked for again. What stays empty stays not reviewed. A
+    reviewer that has answered nothing at all is asked once more only."""
+    out = list(results)
+    for n in range(1, _EMPTY_RETRIES + 1):
+        lost = [i for i, (content, err) in enumerate(out) if not content and not err]
+        if not lost or (n > 1 and len(lost) == len(out)):
+            break
+        again = sys.modules[__package__]._race(
+            rev, system, [_marked(users[i], n) for i in lost], started, **race_kw
+        )
+        for i, (content, _err) in zip(lost, again, strict=True):
+            out[i] = (content, "")  # a retry that failed leaves the chunk as it was: empty
+    return out
 
 
 def _halves(piece: str) -> list[str]:

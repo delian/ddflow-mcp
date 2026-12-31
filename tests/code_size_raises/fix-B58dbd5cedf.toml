@@ -1,0 +1,2 @@
+bytes = 2028
+reason = "ask a chunk again that came back empty, by a request that no cache has seen"
