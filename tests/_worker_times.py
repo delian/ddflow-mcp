@@ -18,7 +18,8 @@ from typing import Any
 
 import pytest
 
-MARK = "worker time: "
+#: The line `ddflow ci run` keeps in its record (`ci_run.conditions.stages.*.measured`).
+MARK = "ddflow-measure: "
 END = "end of the run: "
 UNLISTED = "long tests not in long_tests.txt: "
 #: A test with a case of this many seconds belongs to the list a whole run starts with.
