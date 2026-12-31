@@ -361,6 +361,7 @@ def claim_body(out, a) -> Any:
             "paused",
             "restarted_abandoned",
             "one_test",
+            "took",
         )
         if out.data.get(k)
     )
@@ -381,6 +382,11 @@ def _bug_globs_line(note: dict, item: str) -> str:
 def _claimed_line(item: str, d: dict) -> str:
     via = f" (the fix task of bug {d['bug']})" if d.get("bug") else ""
     return f"claimed {item}{via} (lease {d['ttl_s']}s, renew every {d['heartbeat_s']}s)"
+
+
+def _slow(d: dict) -> str:
+    """Where the time of a slow claim went, or ""."""
+    return f"\n  {d['took']['said']}" if d.get("took") else ""
 
 
 def _one_test(d: dict) -> str:
@@ -486,7 +492,7 @@ def claim_text(out, a, ctx) -> str:
             f"\n  a tree of its own, because {d['tree']['why']}."
             f"\n  cd there and work."
         )
-    msg += _one_test(d) + _sync_warn(d) + _guard_notes(d)
+    msg += _one_test(d) + _slow(d) + _sync_warn(d) + _guard_notes(d)
     # Every claim says what it now covers: an agent that passed ten paths and was
     # recorded holding one had no way to tell (Bb3cb64444e).
     msg += f"\n  globs:    {', '.join(d['globs']) or '(none -- nothing is protected)'}"

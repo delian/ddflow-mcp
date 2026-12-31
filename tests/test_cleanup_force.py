@@ -603,7 +603,9 @@ def test_the_mcp_force_adds_no_parameter_to_the_family_tool():
     from ddflow.surfaces.tools import families as F
 
     own = {p.name for p in DECLARED["ddflow_cleanup"].params}
-    assert own == {"apply", "item", "force", "approval"}, own
+    assert own == {"apply", "item", "force", "approval", "tmp"}, own
+    hidden = {p.name for p in DECLARED["ddflow_cleanup"].params if not p.listed_in_family}
+    assert hidden == {"force", "approval", "tmp"}, "the family tool lists what it did before"
     family, _action = F.placement("ddflow_cleanup")
     siblings = set()
     for tool in TOOLS:

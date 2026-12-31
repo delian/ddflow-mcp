@@ -1216,18 +1216,19 @@
           interaction with what the base has become is tested (a parallel merge's
           effect). Empty (default): the repository's default branch.
       ci.ruff_autofix = True   [default]
-          Whether the `ci` gate auto-corrects ruff lint/format drift it finds on an
-          item's branch before it can merge. When a `ddflow ci run` for an item fails
-          on the PRE-COMMIT ruff hooks (`ruff check`, `ruff format --check`) and this
-          is on, the run also runs `ruff check --fix` then `ruff format` over the
-          changed Python files in the item's own worktree and records the corrections
-          (``reformatted``/``fixed`` files) in the gate evidence; the gate stays
-          failed until the agent commits them and re-runs, so a file with drift cannot
-          reach the merge (the recurring `git push` pre-commit failure, Bci-ruff-
-          format-check-ci-lint-*). Ruff is run as `uv run ruff` when the project has a
-          `uv.lock` (the pinned venv the `repo: local` hooks use), else as `ruff` when
-          it is on PATH; with neither the correction is recorded unavailable. false:
-          only report the failure.
+          Whether a `ddflow ci run` auto-corrects ruff lint/format drift it finds on
+          an item's branch before it can merge. When a `ddflow ci run` you start for
+          an item fails on the PRE-COMMIT ruff hooks (`ruff check`, `ruff format
+          --check`) and this is on, the run also runs `ruff check --fix` then `ruff
+          format` over the changed Python files in the item's own worktree and names
+          each file it changed in its output, its log and the gate evidence; the gate
+          stays failed until the agent commits them and re-runs, so a file with drift
+          cannot reach the merge (the recurring `git push` pre-commit failure, Bci-
+          ruff-format-check-ci-lint-*). Ruff is run as `uv run ruff` when the project
+          has a `uv.lock` (the pinned venv the `repo: local` hooks use), else as
+          `ruff` when it is on PATH; with neither the correction is recorded
+          unavailable. `ddflow gate run <id> ci` never writes in the tree it judges:
+          it names the commands to run. false: a `ci run` only names them too.
       ci.pins_precheck = True   [default]
           Before the default CI command runs, check the project's pinned outputs
           (`ddflow pins regenerate --check`, the recipes in `[pins].recipes_file`) in

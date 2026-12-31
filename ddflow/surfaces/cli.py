@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from contextlib import nullcontext
 
 from ..api import cap_blas_threads, deleted_cwd
 from ..api import items as A_ITEMS
@@ -142,8 +143,14 @@ def _run(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
     # Stamping `wave:N` (`[waves].auto_stamp`) and the controller registry (`[controllers]`),
-    # both only after a command that wrote.
-    with tmp_scope_of(ctx), scope_of(ctx, getattr(args, "cmd", "")), controller_scope_of(ctx):
+    # both only after a command that wrote, and in its one load of the log when it has one.
+    one_load = ctx.one_load if getattr(args.fn, "one_load", False) else nullcontext
+    with (
+        one_load(),
+        tmp_scope_of(ctx),
+        scope_of(ctx, getattr(args, "cmd", "")),
+        controller_scope_of(ctx),
+    ):
         with tolerating_conflicts(parsed_path(args) in CONFLICT_SAFE):
             return int(args.fn(args, ctx))
 

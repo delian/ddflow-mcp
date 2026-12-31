@@ -15,6 +15,7 @@ from ...services.gates import measured as GR
 from ...services.gates.failed_review import _cleared_after_delta
 from ...services.gates.review_author import _author_identity
 from ...services.review import lens as LENS
+from ...services.review import retry as RY
 from ..gates import item_tree
 
 PROGRESS_EVERY_S = 60
@@ -147,49 +148,56 @@ def _reviewer_families_of(results) -> list[str]:
     pass) as ``reviewer``/``family``, so a single record hid a clean cross-family panel —
     which is why reviewer independence could not see that grok AND gemini reviewed when
     the author's family is unknown (bug B1a30dc3303). The literal 'unknown' (a preset that
-    declares no family) is no family and never counts as a second one (B28cca10042)."""
-    return sorted(
-        f
-        for f in {
-            (r.family or "").strip().lower() for r in (results or []) if r.status == RV.REVIEWED
-        }
-        if f and f != _UNKNOWN_FAMILY
-    )
+    declares no family) is no family and never counts as a second one (B28cca10042). A reviewer that
+    completed another's review is listed as well."""
+    served = {_family(p) for r in _whole(results) for p in RY.suppliers(r) or [vars(r)]}
+    return sorted(served - {""})
 
 
-def _reviewer_panel_of(results, digest_of: Callable[[str], str]) -> list[dict[str, str]]:
+def _whole(results) -> list:
+    return [r for r in results or [] if r.status == RV.REVIEWED]
+
+
+def _family(who: dict[str, Any]) -> str:
+    """The family in ``who``, "" when it is not known."""
+    fam = (who.get("family") or "").strip().lower()
+    return "" if fam == _UNKNOWN_FAMILY else fam
+
+
+def _reviewer_panel_of(results, digest_of: Callable[[str], str]) -> list[dict[str, Any]]:
     """Every REVIEWED panel member with a known family: its name, family and the digest of
     its reviewer entry now (`digest_of`), so independence can check each member's approval
     as it checks the identifying reviewer's (B28cca10042: an unapproved tool-written
-    reviewer listed second contributed its family)."""
-    rows = {
-        (r.reviewer, fam)
-        for r in (results or [])
-        if r.status == RV.REVIEWED
-        and (fam := (r.family or "").strip().lower())
-        and fam != _UNKNOWN_FAMILY
-    }
-    return [
-        {"reviewer": name, "family": fam, "reviewer_digest": digest_of(name) or ""}
-        for name, fam in sorted(rows)
-    ]
+    reviewer listed second contributed its family). A member whose review others completed carries
+    ``pieces``: who reviewed which chunks (B-review-independence-by-piece)."""
+
+    def entry(who: dict[str, Any]) -> dict[str, Any]:
+        name = who["reviewer"]
+        return {"reviewer": name, "family": _family(who), "reviewer_digest": digest_of(name) or ""}
+
+    rows = []
+    for r in _whole(results):
+        pieces = [{**entry(p), "model": p["model"], "chunks": p["chunks"]} for p in RY.suppliers(r)]
+        row = {**entry(vars(r)), **({"pieces": pieces} if pieces else {})}
+        if (pieces or row["family"]) and row not in rows:
+            rows.append(row)
+    return sorted(rows, key=lambda row: (row["reviewer"], row["family"]))
 
 
 def _reviewed_findings(results) -> list[dict[str, Any]]:
-    """The `chunk_findings` of every reviewer that was heard, in venue order. The gate blocks
+    """The `chunk_findings` of every reviewer, in venue order. The gate blocks
     on a finding from ANY of them (`_gate_outcome`), so the record keeps them all: recording
     ``best``'s alone left a failed round whose finding count named a finding the record
     did not show (bug B0419c114ef). A PARTIAL reviewer was heard too: what its finished
     chunks raised is real, and leaving it out let the `--chunk` re-run of the lost chunk
     pass over it (bug B-main-red-review-records). Each reviewer's `evidence()` builds the
-    dicts with the detail truncation `_merge_delta` and triage already read.
+    dicts with the detail truncation `_merge_delta` and triage already read. What a reviewer found
+    before it could go on is kept too, the gate `unavailable` all the same.
 
     Each finding carries its reviewer's ``reviewer`` and ``family``: the same-family
     discount of bug B7dbf432caa reads a confirmed finding's family from the record."""
     out: list[dict[str, Any]] = []
     for r in results or []:
-        if r.status not in _HEARD:
-            continue
         for fd in r.evidence()["chunk_findings"]:
             # `evidence()` names the reviewer on each finding: `_stamp_raised_by` stamps the
             # one a reviewer raised, and `merge_rerun` carries a peer's (or an old record's
@@ -222,8 +230,6 @@ def _finding_rows(results) -> list[dict[str, str]]:
     while the record blocked on one (bug B-review-drops-a-reviewers-finding)."""
     rows: list[dict[str, str]] = []
     for r in results or []:
-        if r.status not in _HEARD:
-            continue
         rows.extend(
             {
                 "severity": f.severity,
