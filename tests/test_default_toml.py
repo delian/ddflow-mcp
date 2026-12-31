@@ -11,7 +11,6 @@ import dataclasses
 import os
 import subprocess
 import sys
-import time
 import tomllib
 from pathlib import Path
 
@@ -359,14 +358,20 @@ def test_load_adds_no_work_when_the_file_matches(monkeypatch):
 def test_the_load_cost_stays_inside_its_budget():
     """CONFORMANCE: the hook path must not get slower than this. Best of five and scaled by
     `slow_factor`, so a busy host reads as the cost and not as the load on it; the counters
-    above are what gate hard (r-perf-budget)."""
-    best = float("inf")
-    for _ in range(5):
-        _packaged.packaged.cache_clear()
-        start = time.perf_counter()
-        _packaged.apply_packaged(Config())
-        best = min(best, time.perf_counter() - start)
-    assert best * 1000 < LOAD_BUDGET_MS * slow_factor()
+    above are what gate hard (r-perf-budget). In a process of its own, as a command is: here an
+    audit hook of `conftest.py` resolves every path that is opened, which no command does."""
+    code = (
+        "import time; from ddflow.config import Config, _packaged as P; took = []\n"
+        "for _ in range(5):\n"
+        "    P.packaged.cache_clear(); start = time.perf_counter()\n"
+        "    P.apply_packaged(Config()); took.append(time.perf_counter() - start)\n"
+        "print(min(took) * 1000)"
+    )
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True
+    )
+    assert float(done.stdout) < LOAD_BUDGET_MS * slow_factor()
 
 
 # -- the surfaces ---------------------------------------------------------------------
@@ -510,10 +515,10 @@ def test_an_unstatable_path_reads_as_missing(tmp_path, monkeypatch, how):
         folder.mkdir()
         (folder / "lease.toml").write_text("[lease]\n", "utf-8")
 
-        def deny(self):
+        def deny(_folder):
             raise PermissionError(13, "denied")
 
-        monkeypatch.setattr(Path, "is_file", deny)
+        monkeypatch.setattr(DT, "dropin_files", deny)
     assert DT.current() == ""
     assert DT.main(["--check"]) == 1
 

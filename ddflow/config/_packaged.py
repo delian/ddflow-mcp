@@ -70,7 +70,7 @@ def _read_joined(found: list[Path]) -> dict[str, Any]:
     per file took twice as long. `{}` when that would not surely read as file by file (a file that does
     not begin with a table, conflict markers, a table in two files, bad TOML): `read_dropin_dir` then
     reads them one at a time and names the file at fault."""
-    texts = [p.read_text("utf-8").lstrip() for p in found]
+    texts = [p.read_text(encoding="utf-8").lstrip() for p in found]
     for text in texts:
         first = next((ln for ln in text.splitlines() if ln and not ln.startswith("#")), "")
         if not first.startswith("["):
