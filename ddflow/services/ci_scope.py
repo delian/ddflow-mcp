@@ -75,7 +75,7 @@ class Plan:
     deferred: bool = False
     #: every test file the change reaches: run in the selection, by a guard, or cut
     reached: int = 0
-    #: why none of the tests the change reaches was chosen (only the guards run); "" when some were
+    #: why no test was chosen for this change (only what runs on every change does); "" when one was
     unchosen: str = ""
     #: the reached tests over the budget that a whole-tree check of this run takes anyway
     guarded: list[str] = field(default_factory=list)
@@ -286,12 +286,12 @@ def _deferred_or_full(
     reached = [t.path for t in (*sel.tests, *sel.cut)] if sel is not None else []
     run = {*guards, *(f for c in tree_checks if c.command and not c.problem for f in c.files)}
     left = [t for t in reached if t not in run]
-    none = bool(left) or not reached  # guards that are all it reaches are related tests that ran
+    none = bool(left) or not reached  # guards that are all it reaches leave nothing out
+    left_out = f", {len(reached)} test file(s) reached: none chosen, {len(left)} not run"
     return Plan(
         "selected",
         f"{why}: the whole suite is deferred to the scheduled run, {len(guards)} always-run "
-        "guard file(s) run now"
-        + (f", none of the {len(reached)} test file(s) it reaches was chosen" if none else ""),
+        "guard file(s) run now" + (left_out if none else ""),
         "",
         TESTS_HOOKS,
         [],

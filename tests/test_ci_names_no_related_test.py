@@ -27,7 +27,7 @@ def _said(plan) -> str:
 
 
 @pytest.mark.parametrize("guards", [("tests/test_guard.py",), ("tests/test_mod.py",)])
-def test_a_hub_change_says_that_no_related_test_was_chosen(branch, monkeypatch, guards):  # noqa: F811
+def test_a_hub_change_says_that_no_test_was_chosen_for_it(branch, monkeypatch, guards):  # noqa: F811
     _hub(branch, monkeypatch)
     plan = _plan(branch, _cfg(branch, guards=guards))
     assert plan.deferred and not plan.tests, plan.why
@@ -38,7 +38,8 @@ def test_a_hub_change_says_that_no_related_test_was_chosen(branch, monkeypatch, 
     assert "a hub module changed" in ev["unchosen"]
     reason = _said(plan)
     head = reason[:200]  # what the report keeps
-    assert head.startswith("NO RELATED TEST WAS CHOSEN") and f"{ev['reached']} test file(s)" in head
+    assert head.startswith("NO TEST WAS CHOSEN FOR THIS CHANGE")
+    assert f"of {ev['reached']} test file(s) it reaches, {ev['cut']} did not run and 1 ran" in head
     assert "tests it could name" not in reason and "at the budget" not in reason, reason
     assert DO.GO_ON in reason  # nobody is sent to start the whole suite
 
@@ -48,10 +49,10 @@ def test_so_does_a_change_of_test_infrastructure(branch):  # noqa: F811
     plan = _plan(branch, _cfg(branch, guards=("tests/test_guard.py",)))
     ev = plan.evidence()
     assert ev["reached"] >= 1 and "tests/test_mod.py" in ev["cut_tests"], ev
-    assert _said(plan).startswith("NO RELATED TEST WAS CHOSEN")
+    assert _said(plan).startswith("NO TEST WAS CHOSEN FOR THIS CHANGE")
 
 
-def test_guards_that_are_all_the_change_reaches_are_related_tests(branch, monkeypatch):  # noqa: F811
+def test_guards_that_are_all_the_change_reaches_leave_nothing_out(branch, monkeypatch):  # noqa: F811
     _hub(branch, monkeypatch)
     every = ("tests/test_b.py", "tests/test_guard.py", "tests/test_mod.py")
     plan = _plan(branch, _cfg(branch, guards=every))
