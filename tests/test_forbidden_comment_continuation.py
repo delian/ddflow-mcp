@@ -32,6 +32,7 @@ def _refused(text: str) -> bool:
         'echo "$(true # c\\\ngit push origin main)"',
         'echo "x $(echo "y" # c\\\ngit push origin main) z"',
         'echo "${X:-$(true # c\\\ngit push origin main)}"',
+        "echo x \\\n# c\\\ngit push origin main",
     ],
 )
 def test_the_line_after_a_comment_is_judged(text):
@@ -62,6 +63,9 @@ def test_a_real_continuation_is_still_joined(text):
         "echo hi # git push",
         "echo hi # c\\\necho done",
         "echo a#b \\\ngit push",
+        # the `#` is glued to what came before the continuation: no comment, one line
+        "echo foo\\\n#bar\\\ngit push",
+        "echo \\ \\\n# c\\\ngit push",
         "cat <<'E'\n# c\\\ngit push\nE",
     ],
 )

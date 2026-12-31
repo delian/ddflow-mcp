@@ -245,6 +245,15 @@ def _join_dquoted(text: str, n: int, i: int, out: list[str], comments: bool = Fa
     return j
 
 
+def _starts_word(out: list[str]) -> bool:
+    """What has been read so far, continuations gone, ends where a word may start: nothing, or
+    a `_COMMENT_BOUNDARY` char that no backslash quotes."""
+    if not out:
+        return True
+    last = out[-1]
+    return last[-1] in _COMMENT_BOUNDARY and not (len(last) == 2 and last[0] == "\\")
+
+
 def _strip_continuations(text: str, comments: bool = False) -> str:
     """`text` with a backslash-newline removed (a line continuation joins a `$` / backtick over
     the break, so it is still a command substitution). A single quote keeps its backslash; `'`
@@ -252,10 +261,9 @@ def _strip_continuations(text: str, comments: bool = False) -> str:
     none, so the line after it is a command of its own."""
     out: list[str] = []
     i, n = 0, len(text)
-    escaped: set[int] = set()
     while i < n:
         c = text[i]
-        if comments and c == "#" and _comment_here(text, i, escaped):
+        if comments and c == "#" and _starts_word(out):
             j = text.find("\n", i)
             j = n if j < 0 else j
             out.append(text[i:j])
@@ -273,7 +281,6 @@ def _strip_continuations(text: str, comments: bool = False) -> str:
         elif c == "\\" and i + 1 < n and text[i + 1] == "\n":
             i += 2
         elif c == "\\" and i + 1 < n:  # an escape: the quoted char is not a quote opener
-            escaped.add(i + 1)
             out.append(text[i : i + 2])
             i += 2
         else:
