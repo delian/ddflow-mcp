@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
 from conftest import run_cli
 from test_na_required_gate import _state
 
 from ddflow.config import Config
 from ddflow.services import completion as CO
 from ddflow.services import gates as G
+from ddflow.surfaces.declared.queue import BY_TOOL
 
 
 def _commit(repo, msg: str) -> str:
@@ -100,6 +102,35 @@ def test_a_landing_restricted_to_the_items_own_paths_runs_the_doc_pipeline(repo)
     assert changed == ["docs/decision.md"], changed
     s = G.status(st, cfg, "T1", None, diff=lambda: CO.changed_paths(repo, it))
     assert s.pipeline == list(cfg.gates.doc_pipeline), s.pipeline
+
+
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
+def test_comma_separated_landed_paths_are_split_on_cli_and_mcp(repo, surface):
+    """Be4e50723ee: two declared paths must not become one literal comma-containing glob."""
+    paths = "docs/decision.md,src/code.py"
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "mixed work", "--globs", paths)
+    sha = _mixed_landing(repo)
+    if surface == "cli":
+        code, out, err = run_cli(
+            repo,
+            "update",
+            "T1",
+            "--landed",
+            sha,
+            "--landed-paths",
+            paths,
+            agent="a1",
+        )
+        assert code == 0, out + err
+    else:
+        result = BY_TOOL["ddflow_update"].call(
+            repo, {"id": "T1", "landed": sha, "landed_paths": paths}, "a1"
+        )
+        assert result.exit == 0, result
+    it = _state(repo).items["T1"]
+    assert it.landed_paths == ["docs/decision.md", "src/code.py"]
+    assert CO.changed_paths(repo, it) == ["docs/decision.md", "src/code.py"]
 
 
 def test_the_paths_can_be_recorded_after_the_landing(repo):
