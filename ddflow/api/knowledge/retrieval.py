@@ -219,9 +219,9 @@ def _semantic_bug_rows(repo: Path, cfg, st, text: str, rows: list[dict]) -> str:
 
 
 def _near_miss_rows(
-    st, matcher, text: str, scope: list[str], floor: float, grace_s: int
+    st, matcher, text: str, scope: list[str], floor: float, max_rows: int, grace_s: int
 ) -> list[dict]:
-    """The best three OPEN records just under ``floor``, explicitly marked for inspection.
+    """The best OPEN records just under ``floor``, capped and marked for inspection.
 
     This is only the read-only ``similar`` fallback. Add-time duplicate policy stays with
     ``sim.assess``: a near miss here never becomes a reason to refuse an add.
@@ -229,7 +229,7 @@ def _near_miss_rows(
     cands = []
     query = {"kind": scope[0], "title": text, "body": ""}
     for rid, score in matcher.query(query, limit=None, kinds=scope):
-        if len(cands) == 3:
+        if len(cands) == max_rows:
             break
         doc = matcher.doc(rid)
         if doc is None or score >= floor or not _is_open(st, {"id": rid, "kind": doc.kind}):
@@ -252,7 +252,7 @@ def similar(
     whatever ``[dedupe].on_match`` says: that setting governs what an ADD does, not whether
     one may look. ``kinds`` narrows to some of ``[dedupe].kinds``. ``floor`` overrides the
     score show floor for this call (None = ``[dedupe].show_floor``), so a near miss below
-    the default is still surfaced (B76826fc2be). When nothing reaches that floor, the best
+    the default is still surfaced (B76826fc2be). When nothing reaches that floor, up to
     three OPEN positive matches are shown as near misses, marked below the limit; this
     read-only fallback does not change the add-time policy (B-similar-hides-near-miss).
     """
@@ -288,7 +288,15 @@ def similar(
         rows = DD.rows(st, matcher, cands, text, grace_s=cfg.lease.grace_s)
         note = _semantic_bug_rows(repo, scoped, st, text, rows) if "bug" in scope else ""
         if not rows:
-            rows = _near_miss_rows(st, matcher, text, scope, dd.show_floor, cfg.lease.grace_s)
+            rows = _near_miss_rows(
+                st,
+                matcher,
+                text,
+                scope,
+                dd.show_floor,
+                min(3, dd.max_candidates),
+                cfg.lease.grace_s,
+            )
     data = {
         "text": text,
         "kinds": scope,

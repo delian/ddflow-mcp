@@ -58,10 +58,17 @@ def test_delta_review_near_miss_is_listed_without_changing_the_add_policy(repo, 
     assert rows[0]["score"] == score
     assert BELOW_FLOOR in rows[0]["flags"]
 
-    # This is a read-only fallback, not a lower duplicate threshold: a distinct add below
-    # the configured ask threshold still proceeds without a --new answer.
+    # This is a read-only fallback, not a lower duplicate threshold: an addition above
+    # the show floor but below the ask threshold still proceeds without a --new answer.
+    addition = DELTA_REVIEW_BUG + " postmortem"
+    code, out, err = run_cli(
+        repo, "--json", "similar", addition, "--kind", "bug", "--floor", "0"
+    )
+    assert code == 0, err
+    add_score = json.loads(out)[0]["score"]
+    assert floor <= add_score < 1.0, (floor, add_score)
     code, _out, err = run_cli(
-        repo, "bug", "found", "--id", "B-distinct", "--summary", QUERY, "--no-task"
+        repo, "bug", "found", "--id", "B-distinct", "--summary", addition, "--no-task"
     )
     assert code == 0, err
 
@@ -96,3 +103,12 @@ def test_fallback_is_open_only_best_first_and_bounded_to_three(repo):
         (r["score"] for r in rows), reverse=True
     )
     assert all(BELOW_FLOOR in r["flags"] for r in rows)
+
+    # The fallback is capped at three, and still honors the existing display-count knob.
+    run_cli(repo, "config", "dedupe.max_candidates", "1")
+    code, out, err = run_cli(
+        repo, "--json", "similar", "delta review earlier commits", "--kind", "bug"
+    )
+    assert code == 0, err
+    one = json.loads(out)
+    assert [r["id"] for r in one] == [rows[0]["id"]]
