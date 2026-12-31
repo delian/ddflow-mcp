@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import pass_pipeline, run_cli
+from helpers import checks_have_commands, run_checks
 from helpers import rpc_call as _call
 
 from ddflow.infra.log import EventLog
@@ -119,6 +120,8 @@ def _ready_to_complete(repo: Path, monkeypatch, agent: str) -> None:
     for git in (["add", "b.py"], ["commit", "-qm", "T2"]):
         subprocess.run(["git", "-C", str(tree), *git], check=True, capture_output=True)
     pass_pipeline(repo, "T2", omit=("merge",))  # cross-family reviewer: gemini-2.5-pro
+    checks_have_commands(repo)
+    run_checks(repo, agent, "T2")
     code, out, err = run_cli(repo, "merge", "T2")  # `complete` refuses work that never landed
     assert code == 0, out + err
 

@@ -17,29 +17,77 @@ from ...config_sections.hooks import HooksConfig
 from ...core.digest import content_digest
 
 #: Bump when the template text changes: an approval names the digest of the TEMPLATE.
-VERSION = 3
+VERSION = 4
 FILE_NAME = "ddflow-lane-hook.js"
 _ARGV, _AGENT = "__DDFLOW_ARGV__", "__DDFLOW_AGENT__"
 _TIMEOUT = "__DDFLOW_TIMEOUT__"
 
-TEMPLATE = """// ddflow lane pre-tool hook v3 -- lane-private; written and removed by ddflow swarm lanehooks.
+#: The asynchronous check both plugin templates include (the project one too): it needs ``spawn``
+#: imported and ``TIMEOUT_MS`` defined, and it is part of the text a person approves.
+ASK = """// Runs argv with `input` on stdin without blocking the client; the caller awaits the answer. It
+// resolves as the blocking call did: {status, stdout, stderr, error}. Past TIMEOUT_MS the process is
+// killed outright and error.code is ETIMEDOUT, also when a child of it still holds the pipes.
+const MAX_OUTPUT = 1024 * 1024; // bytes, on each stream
+
+function ask(argv, input, env) {
+  return new Promise((resolve) => {
+    let child;
+    let timer;
+    let settled = false;
+    const out = [[], []]; // stdout and stderr, as the bytes came
+    const size = [0, 0];
+    const done = (status, code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const [stdout, stderr] = out.map((chunks) => Buffer.concat(chunks).toString("utf8"));
+      resolve({ status, stdout, stderr, error: code ? { code } : undefined });
+    };
+    const giveUp = (code) => {
+      child.kill("SIGKILL");
+      for (const stream of [child.stdin, child.stdout, child.stderr]) if (stream) stream.destroy();
+      child.unref();
+      done(null, code);
+    };
+    const keep = (stream) => (bytes) => {
+      size[stream] += bytes.length;
+      if (size[stream] > MAX_OUTPUT) return giveUp("ENOBUFS");
+      out[stream].push(bytes);
+    };
+    try {
+      child = spawn(argv[0], argv.slice(1), { env });
+    } catch (e) {
+      return done(null, e.code || "EUNKNOWN");
+    }
+    child.on("error", (e) => done(null, e.code || "EUNKNOWN"));
+    child.on("close", (status) => done(status));
+    if (!child.stdin || !child.stdout || !child.stderr) return; // the error event follows
+    child.stdout.on("data", keep(0));
+    child.stderr.on("data", keep(1));
+    child.stdin.on("error", () => {}); // a check that exits without reading its input
+    // a timer past 2^31 - 1 ms fires at once, which would end every check unjudged
+    timer = setTimeout(() => giveUp("ETIMEDOUT"), Math.min(TIMEOUT_MS, 2147483647));
+    child.stdin.end(input);
+  });
+}
+"""
+
+_HEAD = """// ddflow lane pre-tool hook v4 -- lane-private; written and removed by ddflow swarm lanehooks.
 // Before a tool runs, ask the lane's lease check; a refusal (exit 2) throws, which blocks the call.
 // A check that cannot run allows the call (fails open), as ddflow's other hooks do.
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 
 const ARGV = __DDFLOW_ARGV__;
 const AGENT = __DDFLOW_AGENT__;
 const TIMEOUT_MS = __DDFLOW_TIMEOUT__;
 
+"""
+
+_CHECK = """
 // Throws when the check refuses the call; returns when it allows it.
-function check(tool, args, cwd) {
-  const r = spawnSync(ARGV[0], ARGV.slice(1), {
-    input: JSON.stringify({ tool_name: tool, tool_input: args || {}, cwd }),
-    encoding: "utf8",
-    env: { ...process.env, DDFLOW_AGENT: AGENT },
-    timeout: TIMEOUT_MS,
-    killSignal: "SIGKILL", // a check that ignores SIGTERM would hold the call all the same
-  });
+async function check(tool, args, cwd) {
+  const input = JSON.stringify({ tool_name: tool, tool_input: args || {}, cwd });
+  const r = await ask(ARGV, input, { ...process.env, DDFLOW_AGENT: AGENT });
   if (r.error && r.error.code === "ETIMEDOUT") {
     const waited = TIMEOUT_MS / 1000 + " s";
     console.error("ddflow lane hook: no answer from the check within " + waited + "; the call is allowed (not checked).");
@@ -55,7 +103,7 @@ function check(tool, args, cwd) {
 // kilo and opencode 1.x: a plugin is a function returning its hooks.
 export const DdflowLaneHook = async (ctx) => ({
   "tool.execute.before": async (input, output) => {
-    check(input.tool, output.args, (ctx && (ctx.worktree || ctx.directory)) || process.cwd());
+    await check(input.tool, output.args, (ctx && (ctx.worktree || ctx.directory)) || process.cwd());
   },
 });
 
@@ -70,6 +118,8 @@ export default {
   },
 };
 """
+
+TEMPLATE = _HEAD + ASK + _CHECK
 
 
 def digest() -> str:

@@ -310,7 +310,7 @@ ddflow/core/watch.py
 ddflow/core/weights.py
   42b9cb5b0b6bf0bf
 ddflow/infra/log/__init__.py
-  d568fda82d453295
+  d897224d92e9b21d
 ddflow/infra/log/_agent.py
   7ecbd270fc60a030
 ddflow/infra/log/_busy.py
@@ -320,7 +320,7 @@ ddflow/infra/log/_catchup.py
 ddflow/infra/log/_dead_temps.py
   d95fca90e541e10d
 ddflow/infra/log/_eventlog.py
-  9c91221c4bdc122e
+  ad87a427b01f9529
 ddflow/infra/log/_eventlog_redact.py
   1aaf413830e260e4
 ddflow/infra/log/_guard.py

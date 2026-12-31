@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from test_recovery_guards import _iso, _pg, _recover_cfg, _resume
 from test_recovery_safe_pass import _expired_plan
@@ -14,6 +16,7 @@ from ddflow.core.events import Event
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import recovery as SR
+from ddflow.services import recovery_guards as GUARDS
 from ddflow.services.leases.common import record_expiry_attempt
 
 
@@ -317,6 +320,11 @@ def test_evidence_shapes_are_distinct_and_mixups_fail_clearly(repo):
     with pytest.raises(TypeError, match="guard evidence"):
         SR.guard_facts(log, cfg, guard_evidence={})
     assert SR.guard_facts(log, cfg, guard_evidence=({}, {}), now=1)["undated_items"] == []
+    for bad in ((), {}):  # every reader of a handed snapshot refuses it the same way
+        with pytest.raises(TypeError, match="guard evidence"):
+            SR.operator_plan([], log, cfg, "reader", guard_evidence=bad)
+        with pytest.raises(TypeError, match="guard evidence"):
+            SR.attempt_counts(log, guard_evidence=bad)
 
 
 def test_guarded_expiry_has_a_docstring():
@@ -330,3 +338,70 @@ def test_after_effects_run_only_in_safe_mode(repo, auto, expected):
     cfg = _recover_cfg(repo, auto=auto)
     SR.apply(repo, log, "recovery-test", [], cfg, after_effects=lambda: calls.append(1))
     assert len(calls) == expected
+
+
+def test_one_plan_folds_the_log_once_for_its_guards(repo, monkeypatch):
+    """The plan `delta` and `digest` read asks for attempts three times (B508bbe50f6): the kill
+    switch, the counts and the operator plan. One fold serves them."""
+    log = _pg(repo)
+    _resume(log, "T1", "first", 100)
+    state = fold(log.read_all())
+    folds = []
+    real = GUARDS.fold
+    monkeypatch.setattr(GUARDS, "fold", lambda *a, **k: folds.append(1) or real(*a, **k))
+
+    facts, _recoveries, _actions = REPORTING.plan_actions(
+        repo, log, _recover_cfg(repo), state, "reader"
+    )
+
+    assert facts.attempts == {"T1": 1}
+    assert len(folds) == 1, f"{len(folds)} folds for one plan"
+
+
+def test_shared_guard_evidence_is_read_again_once_the_log_grows(repo):
+    log = _pg(repo)
+    _resume(log, "T1", "first", 100)
+    assert SR.attempt_counts(log) == {"T1": 1}
+    EventLog(repo, "another").append("recovery.resumed", "T2", {"lease": "second", "at": _iso(110)})
+    assert SR.attempt_counts(log) == {"T1": 1, "T2": 1}
+
+
+def test_a_plan_judges_one_snapshot_however_often_the_log_grows(repo, monkeypatch):
+    log = _pg(repo)
+    _resume(log, "T1", "first", 100)
+    state = fold(log.read_all())
+    other = EventLog(repo, "another")
+    folds, grown = [], []
+    real_fold, real_triage = GUARDS.fold, RP.triage
+    real_counts = SR.attempt_counts
+    monkeypatch.setattr(GUARDS, "fold", lambda *a, **k: folds.append(1) or real_fold(*a, **k))
+
+    def counts_after_another_writer(*a, **k):
+        grown.append(other.append("recovery.resumed", "T2", {"lease": "x", "at": _iso(110)}))
+        return real_counts(*a, **k)
+
+    monkeypatch.setattr(SR, "attempt_counts", counts_after_another_writer)
+    monkeypatch.setattr(RP, "triage", real_triage)
+
+    facts, _recoveries, _actions = REPORTING.plan_actions(
+        repo, log, _recover_cfg(repo), state, "reader"
+    )
+
+    assert grown and len(folds) == 1, f"{len(folds)} folds while the log grew"
+    assert facts.attempts == {"T1": 1}
+
+
+def test_the_evidence_a_pass_hands_over_wins_over_an_older_folded_state(repo, monkeypatch):
+    log = _pg(repo)
+    seen = []
+    state = fold(log.read_all())
+    state._recovery_attempt_evidence = {"T1": {"old": 100.0}}
+    newer = ({"T1": {"old": 100.0, "new": 110.0}}, {})
+    monkeypatch.setattr(
+        GUARDS, "_attempt_stop", lambda *a, **k: seen.append(k["attempt_evidence"]) or {}
+    )
+    action = SimpleNamespace(item="T1", evidence={"effect": "expire"})
+
+    SR.operator_plan([action], log, _recover_cfg(repo), "reader", state=state, guard_evidence=newer)
+
+    assert seen == [newer[0]]

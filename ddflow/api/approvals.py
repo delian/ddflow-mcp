@@ -117,7 +117,11 @@ def approvals_pending(repo: Path, *, agent: str = "") -> O.Outcome:
     _log, _cfg, st = _load(repo, agent)
     now = time.time()
     rows = V.waiting_for_a_person(st, now)
-    out_rows = [{**r, "answer": _answer_form(r)} for r in rows]
+    # the text carries the reason cut to `[approvals].reason_chars`; `show` has the whole of it
+    out_rows = [
+        {**{k: v for k, v in r.items() if k != "agent_reason"}, "answer": _answer_form(r)}
+        for r in rows
+    ]
     text = "\n".join(_pending_line(r, now) for r in rows) or "no approval requests pending"
     return O.ok("approvals.pending", approvals_pending=out_rows, text=text)
 

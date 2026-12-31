@@ -11,7 +11,6 @@ from pathlib import Path
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.git import GitError
 from ..core import outcome as O
-from ..core.globs import match
 from ..infra import worktree as W
 from ..services import ci as CI
 from ..services import ci_marker as CM
@@ -224,35 +223,6 @@ def output_logs(
     return O.ok("ci.log", item=item, keep_log=cfg.ci.keep_log, logs=OL.newest(repo, item))
 
 
-def _auto_fix_ruff(repo: Path, cfg, st, item: str, res: CI.Result, data: dict) -> None:
-    """The `[ci].ruff_autofix` auto-correction (DX-ci-ruff-gate): when this failed item run's
-    failing checks are the pre-commit ruff hooks, run `ruff format` + `ruff check --fix` over
-    the changed Python files in the item's own worktree and record the corrections in ``data``."""
-    if not item or not cfg.ci.ruff_autofix:
-        return
-    ruff = CI.failing_ruff(res.checks)
-    if not ruff:
-        return
-    it = st.items.get(item)
-    if it is None or not getattr(it, "worktree", ""):
-        return
-    root = W.load_path(repo, it.worktree)
-    if not root.is_dir():
-        return
-    # Own edits only (three-dot, B-autoformat-stages-outside-lease) AND within the item's
-    # lease globs: a file ``sha`` edited outside its declared globs must not be reformatted.
-    owned = [
-        f
-        for f in CI.changed_python(repo, res.sha, res.merged_with, own=True)
-        if any(match(f, g) for g in it.globs)
-    ]
-    ready = CI.auto_fix(root, owned)
-    if ready.get("unavailable"):
-        data["corrections_unavailable"] = ready["unavailable"]
-    elif ready:
-        data["corrections"] = {"ruff": ruff, **ready}
-
-
 def _marker_lines(data: dict, res, cfg=None, full=False) -> None:
     """The lines a ci gate reads from the printed output."""
     if res.scope:
@@ -405,15 +375,15 @@ def run(
         # cannot prove that any signal was delivered.
         return O.nothing("ci.run", "CI was interrupted before a verdict", status="unavailable")
     _hold_to_the_branch(repo, held, res)
+    ruff = CI.on_drift(repo, cfg, st.items.get(item), res, write=not in_ci_gate)
     if res.output:  # the printed and recorded tail is `[ci].tail_chars` long
         res.output_tail = OL.tail_of(res.output, cfg)
-    data = res.as_data()
+    data = {**res.as_data(), **ruff}
     if kept := _keep_output(repo, cfg, res, item, log_to):
         data["output_log"] = kept
     data.update(_keep_failing_ids(repo, res))
     _note_unmeasured_baseline(item, data, res.checks, in_ci_gate=in_ci_gate)
     _marker_lines(data, res, cfg, full)
-    _auto_fix_ruff(repo, cfg, st, item, res, data)
     if records:
         why = _record_gate(repo, item, res, agent, called_from, data)
         data["recorded"] = {
