@@ -100,6 +100,7 @@ def h_requested(st: State, ev: Event) -> None:
         "uses": _int(d.get("uses")) or (1 if d.get("verb") or d.get("type") == QUESTION else 0),
         "use_ttl_s": _int(d.get("use_ttl_s")),
         "canon": str(d.get("canon", "")),
+        **({"agent_reason": str(d["agent_reason"])} if d.get("agent_reason") else {}),
         "used": 0,
         "consumed": [],
         "bot_answerable": d.get("bot_answerable") is True,
