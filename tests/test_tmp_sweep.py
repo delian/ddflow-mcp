@@ -411,7 +411,10 @@ def test_a_process_is_in_a_lane_by_its_folder_or_by_its_command(root, monkeypatc
 
 
 @needs_proc
-def test_no_removal_begins_after_the_limit_however_long_the_last_question_took(root, monkeypatch):
+@pytest.mark.parametrize("slow", ["who lives", "who owns it"])
+def test_no_removal_begins_after_the_limit_however_long_the_last_question_took(
+    root, monkeypatch, slow
+):
     run, at, asked = _run(root, "old"), [0.0], []
 
     class Clock:
@@ -420,9 +423,12 @@ def test_no_removal_begins_after_the_limit_however_long_the_last_question_took(r
 
     def live() -> dict[str, str]:
         asked.append(1)
-        at[0] += 50.0 * (len(asked) > 1)
+        at[0] += 50.0 * (len(asked) > 1 and slow == "who lives")
         return {}
 
+    real = TL.in_use
+    if slow == "who owns it":
+        monkeypatch.setattr(TL, "in_use", lambda left: at.__setitem__(0, 50.0) or real(left))
     monkeypatch.setattr(SW, "CLOCK", Clock)
     got = _sweep(root, apply=True, live=live, limit_s=20.0)
     assert run.exists() and not got.whole and got.lanes[0].goes == ["pytest-of-me/pytest-0"]

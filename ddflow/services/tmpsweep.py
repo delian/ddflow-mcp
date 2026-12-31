@@ -225,12 +225,10 @@ class _Pass:
         """Remove ``left``, unless the time is over or its lane has come to life since the look."""
         if self.over():
             self.later(left, lane)
-        elif why := self.alive(folder.name):
+        elif why := self.alive(folder.name) or TL.in_use(left):
             lane.kept.append({"name": left.name, "why": why})
-        elif self.over():  # that question took the rest of the time
+        elif self.over():  # those questions took the rest of the time
             self.later(left, lane)
-        elif why := TL.in_use(left):
-            lane.kept.append({"name": left.name, "why": why})
         elif stays := remove(self.repo, folder, left, self.scratch):
             lane.goes.append(stays)
             lane.measured = False
