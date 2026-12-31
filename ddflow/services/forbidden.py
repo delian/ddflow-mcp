@@ -224,14 +224,21 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
     return lines, bodies
 
 
+def _readings(text: str, part: int) -> list[str]:
+    """`_scan`'s ``part``, comments left whole, plus what only dropping every
+    backslash-newline finds (a `#` glued to a `)` is no comment)."""
+    whole = _scan(_strip_continuations(text, comments=True))[part]
+    return whole + [x for x in _scan(_strip_continuations(text))[part] if x not in whole]
+
+
 def _logical_lines(text: str) -> list[str]:
     """The command-position spans of `text`: `_scan` at its newlines, continuations stripped."""
-    return _scan(_strip_continuations(text))[0]
+    return _readings(text, 0)
 
 
 def _substitutions(text: str) -> list[str]:
     """The interiors of the `$(` ... `)` / backquoted command substitutions in `text`."""
-    return _scan(_strip_continuations(text))[1]
+    return _readings(text, 1)
 
 
 def _split(text: str) -> list[list[str]]:
