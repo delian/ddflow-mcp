@@ -19,6 +19,7 @@ from ..core.handlers.recovery import merge_legacy_attempts, resumed_at
 from ..core.model import fold
 from ..core.records import GATE_OUTCOMES
 from ..services.leases.common import _wall_now
+from .logview import view_events
 
 
 def _config(repo: Path, cfg):
@@ -32,9 +33,26 @@ def _attempts(events) -> dict[str, dict[str, float | None]]:
     return merge_legacy_attempts(fold(events, strict=False), events)
 
 
-def attempt_counts(log) -> dict[str, int]:
+def _guard_evidence(log):
+    """(attempts, progress), one fold for every guard of a pass (B508bbe50f6). Cached by the
+    log's mark, never a time-sensitive stop or health verdict."""
+    mark = log.mark()
+    cached = getattr(log, "_recovery_guard_evidence", None)
+    if cached is not None and cached[0] == mark:
+        return cached[1]
+    events = view_events(log)
+    evidence = (_attempts(events), _progress_index(events))
+    log._recovery_guard_evidence = (mark, evidence)
+    return evidence
+
+
+def attempt_counts(log, *, guard_evidence=None) -> dict[str, int]:
     """item -> unique recovery effects. Unrelated jobs and duplicate applies count zero."""
-    return {item: len(events) for item, events in _attempts(log.read_all()).items()}
+    if guard_evidence is None:
+        guard_evidence = _guard_evidence(log)
+    _check_guard_evidence(guard_evidence)
+    entries = guard_evidence[0]
+    return {item: len(events) for item, events in entries.items()}
 
 
 def _check_guard_evidence(evidence) -> None:
@@ -175,13 +193,16 @@ def _attempt_stop(
     }
 
 
-def operator_plan(actions, log, cfg, agent: str, *, state=None, clock: Clock | None = None):
+def operator_plan(
+    actions, log, cfg, agent: str, *, state=None, guard_evidence=None, clock: Clock | None = None
+):
     """Share cap/undated operator outcomes across plan and apply, without effects."""
-    attempt_evidence = (
-        getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
-    )
-    if attempt_evidence is None:
-        attempt_evidence = _attempts(log.read_all())
+    held = getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
+    if guard_evidence is not None:  # the pass's own snapshot, as its counts and switch read it
+        _check_guard_evidence(guard_evidence)
+        attempt_evidence = guard_evidence[0]
+    else:
+        attempt_evidence = held if held is not None else _guard_evidence(log)[0]
     out = []
     for action in actions:
         is_cap = action.evidence.get("effect") == "block" and "cap" in action.evidence
