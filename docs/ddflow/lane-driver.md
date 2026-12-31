@@ -145,6 +145,11 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   `[lanes] run_wall_s` (default 0, off) and records class `idle_timeout` (the end record's detail says
   which bound): an agent can hide a rate-limit retry inside itself for minutes, so its own stream cannot
   be trusted to end (`services/lanes/watchdog.py`, a pure verdict and one timer loop).
+- **the hook plugins do not block the client** (fix-B-hook-plugin-blocks-client): the lane and
+  project plugins of opencode and Kilo start the pre-tool check asynchronously (`pluginask.ASK`),
+  so parallel calls overlap; each call still waits for its own answer. Past
+  `[hooks].plugin_timeout_s` the check is killed outright and the call goes on unchecked. The
+  project plugin's session hooks still wait in place, so that none is lost when the client exits.
 - **a call that failed but may have run** (fix-Bbca8f4dec9): a descriptor's `[headless]
   ran_anyway_errors` maps a tool error text to a known ddflow bug. opencode names one: its process
   daemon is given 5 s per request, after which the shell tool reports "opencode-pty request timed
