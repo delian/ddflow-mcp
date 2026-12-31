@@ -64,6 +64,12 @@ def test_dispatch_and_the_recovery_pass_give_the_same_verdict(repo, case):
         assert [r for r in takes if _adopt_call(r)], rows
     else:
         assert not takes and not [r for r in rows if _adopt_call(r)], rows
+        reason = {
+            "live": "not proven dead",
+            "unknown": "not proven dead",
+            "older than the claim": "older than the claim",
+        }[case]
+        assert reason in str(rows), rows
     report = RTR.run_pass(repo, agent="op")
     assert (report["planned"] == ["expire:T1"]) == bool(takes), (report, rows)
 
