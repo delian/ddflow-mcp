@@ -44,15 +44,15 @@ def cut_reason(scope: Mapping[str, Any]) -> str:
 
 def unchosen_reason(scope: Mapping[str, Any]) -> str:
     """Why a run that chose no test for its change is no ordinary partial ("" when it chose one). A
-    file the change reaches may have run all the same, as a guard that every change runs: it is
-    counted. This comes first: the report keeps the first `[session].report_note_chars`."""
+    file the change reaches may have run all the same, with the checks that every change runs (the
+    guards, the whole-tree checks): it is counted. This comes first: the report keeps the first `[session].report_note_chars`."""
     why = str(scope.get("unchosen") or "")
     if not why:
         return ""
     reached, left = int(scope.get("reached") or 0), int(scope.get("cut") or 0)
     return (
         f"NO TEST WAS CHOSEN FOR THIS CHANGE: of {reached} test file(s) it reaches, {left} did not "
-        f"run and {reached - left} ran as guards, because {why}. Whether the change works, the "
+        f"run and {reached - left} ran with the checks every change runs, because {why}. Whether the change works, the "
         f"scheduled whole-suite run has to show ([ci].full_suite_interval_s); {GO_ON}"
     )
 
