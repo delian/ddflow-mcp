@@ -14,7 +14,7 @@ from ...services import progress_line as PL
 from ...services.digest import eta as ETA
 from ...services.digest import progress as DP
 from ...services.digest.queue import Queue
-from ...services.metrics.facts import collect
+from ...services.metrics.facts import collect_spans
 from .delta import _OneRead, _parse_since, _render_delta, _section, _trim
 from .delta_sections import DeltaContext
 
@@ -26,7 +26,7 @@ def _names(text: str) -> list[str]:
 def _phases(ctx: DeltaContext, queue: Queue) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """The phases with movement and their estimates: as data, as lines, and what was not shown."""
     cfg, st = ctx.cfg, ctx.st
-    facts = collect(ctx.events, st, ctx.now, cfg)
+    facts = collect_spans(ctx.events, st, ctx.now, cfg)
     window = clock.parse_duration(cfg.digest.eta_window)
     watch = _names(cfg.digest.watch)
     notes = [f"[digest].watch names no phase {p!r}" for p in watch if not DP.is_phase(st, p)]
