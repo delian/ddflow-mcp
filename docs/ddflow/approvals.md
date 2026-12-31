@@ -14,8 +14,9 @@ it: [decisions/remote-approvals.md](decisions/remote-approvals.md),
    on by default), prints its id and names the route. An agent can also file one with
    `ddflow approvals request` (MCP: `ddflow_session action=ask`) or re-run with `--approval request`.
 2. You see it. `ddflow approvals list` (also `pending`, `show ID`) prints what ddflow rendered: the
-   canonical command, the state it applies to, the digest. The agent's own reason is quoted and cut
-   (`reason_chars`); it is never part of what you approve.
+   canonical command, the state it applies to, the digest. The agent's own reason is quoted, and it is never
+   part of what you approve: a list and the question put to you cut it at `reason_chars`, `show ID` has
+   the whole of it, also for what a standing rule approved or ddflow accepted by itself.
 3. You approve. At a terminal, over ssh included:
    `ddflow approvals approve ID --digest XXXXXXXX`, typing the first characters of the digest
    (`min_digest_chars`, default 8) so you cannot approve a request you did not read. Or in the agent's
