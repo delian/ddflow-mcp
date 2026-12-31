@@ -236,10 +236,11 @@ def _brought(m: _Merge, paths: tuple[str, ...], diffs: Mapping[tuple[str, str], 
     return tuple(p for p in paths if p in keep or p in competing)
 
 
-def _commits(tree: Path, *rng: str, only: Iterable[str] = ()) -> tuple[Commit, ...] | None:
-    """The commits of ``rng`` with their paths. A merge lists the paths it brought (against its first
-    parent), not nothing, excluding echoes of changes already reachable from the range's negative
-    refs. With ``only`` (globs) a merge that touches none of them either way keeps the echoes too."""
+def _listed(
+    tree: Path, rng: tuple[str, ...]
+) -> tuple[list[Commit], dict[str, tuple[str, ...]]] | None:
+    """The commits of ``rng``, a merge with the paths that differ from its first parent, and the
+    parents of each."""
     r = git(tree, "-c", "core.quotepath=off", "log", "--diff-merges=first-parent", "--no-renames", "--name-only",
             "--format=%x01%H%x1f%P%x1f%s", *rng)  # fmt: skip
     if not r.ok:
@@ -255,7 +256,38 @@ def _commits(tree: Path, *rng: str, only: Iterable[str] = ()) -> tuple[Commit, .
         parents_of.setdefault(sha, tuple(parents_raw.split()))
         paths = seen.setdefault(sha, (subject, []))[1]
         paths.extend(p for p in rest.splitlines() if p and p not in paths)
-    commits = [Commit(sha, subject, tuple(paths)) for sha, (subject, paths) in seen.items()]
+    return [Commit(sha, subj, tuple(paths)) for sha, (subj, paths) in seen.items()], parents_of
+
+
+def _without_echoes(
+    tree: Path, neg: str, tip: str, commits: list[Commit], merges: dict[str, tuple[str, ...]]
+) -> list[Commit] | None:
+    """``commits`` (all of ``neg..tip``), each of ``merges`` with the paths it brought alone."""
+    at = git(tree, "rev-parse", "--verify", f"{neg}^{{commit}}")
+    if not at.ok:
+        return None
+    listed = _Range(tree, at.out.strip(), tip, {c.sha for c in commits})
+    asked: dict[str, _Merge] = {}
+    for sha, parents in merges.items():
+        if (question := _question(listed, sha, parents)) is None:
+            return None
+        asked[sha] = question
+    diffs = _diffs(tree, list(dict.fromkeys(p for m in asked.values() for p in _pairs(m))))
+    if diffs is None:
+        return None
+    return [
+        c._replace(paths=_brought(m, c.paths, diffs)) if (m := asked.get(c.sha)) else c
+        for c in commits
+    ]
+
+
+def _commits(tree: Path, *rng: str, only: Iterable[str] = ()) -> tuple[Commit, ...] | None:
+    """The commits of ``rng`` with their paths. A merge lists the paths it brought (against its first
+    parent), not nothing, excluding echoes of changes already reachable from the range's negative
+    refs. With ``only`` (globs) a merge that touches none of them either way keeps the echoes too."""
+    if (got := _listed(tree, rng)) is None:
+        return None
+    commits, parents_of = got
     globs = tuple(only)
     merges = {
         c.sha: parents_of[c.sha]
@@ -263,21 +295,9 @@ def _commits(tree: Path, *rng: str, only: Iterable[str] = ()) -> tuple[Commit, .
         if len(parents_of[c.sha]) > 1 and c.paths and (not globs or _touches(c, globs))
     }
     for neg, tip in _ranges(rng) if merges else ():
-        at = git(tree, "rev-parse", "--verify", f"{neg}^{{commit}}")
-        if not at.ok:
+        if (cleared := _without_echoes(tree, neg, tip, commits, merges)) is None:
             return None
-        listed = _Range(tree, at.out.strip(), tip, seen.keys())
-        asked = {sha: _question(listed, sha, parents) for sha, parents in merges.items()}
-        if None in asked.values():
-            return None
-        todo = [m for m in asked.values() if m is not None]
-        diffs = _diffs(tree, list(dict.fromkeys(p for m in todo for p in _pairs(m))))
-        if diffs is None:
-            return None
-        commits = [
-            c._replace(paths=_brought(m, c.paths, diffs)) if (m := asked.get(c.sha)) else c
-            for c in commits
-        ]
+        commits = cleared
     return tuple(commits)
 
 
