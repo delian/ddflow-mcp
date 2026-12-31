@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _templates import installed_project
 from conftest import run_cli
 from helpers import git as _git
 from test_ci_selected_scope import _write, project, stubs  # noqa: F401 - fixtures
@@ -32,7 +33,7 @@ EDIT = "echo 'x = 2' > x.py"
 
 
 def _setup(repo: Path, gate: str, script: str) -> None:
-    run_cli(repo, "init")
+    installed_project(repo)
     (repo / ".ddflow" / "config.toml").write_text(
         '[worktree]\nenabled = false\n[gates]\nrequired = ["implement", "merge"]\n'
         f'[gate.{gate}]\ncommand = "sh .gate.sh"\n'
