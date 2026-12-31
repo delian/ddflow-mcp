@@ -1,6 +1,6 @@
 # ddflow
 
-<!-- ddflow:begin rules/work-queue ddflow=0.2.15 fmt=1 sha=e0eb4553f4b1 -->
+<!-- ddflow:begin rules/work-queue ddflow=0.2.16 fmt=1 sha=e0eb4553f4b1 -->
 ## Work queue — ddflow
 
 Work is a queue of **phases** and **tasks** with dependencies and write globs. The
