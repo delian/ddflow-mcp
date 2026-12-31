@@ -503,9 +503,10 @@ def _settle(res: ReviewResult) -> None:
     """Status and reason from coverage: every chunk, some, or none."""
     _name_unreviewed(res)
     res.degraded = classify_exhaustion(res.reason) if res.reason else ""
-    misread = any(u["reason"] == PC.MISREAD for u in res.unreviewed)
-    # a misread chunk did bring an answer, and so did one with findings: they are kept
-    if res.chunks_reviewed == 0 and not misread and not res.findings:
+    # a misread chunk did bring an answer, and so did one that is off contract with findings
+    whys = [u["reason"] for u in res.unreviewed]
+    said = res.findings and any(why.startswith(OFF_CONTRACT) for why in whys)
+    if res.chunks_reviewed == 0 and not said and PC.MISREAD not in whys:
         res.status = UNAVAILABLE
         res.reason = res.reason or "no chunk produced a usable review"
     elif res.chunks_reviewed < res.chunks_total:

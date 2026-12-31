@@ -52,6 +52,7 @@ def _reply(*heads: str, declared: int | None = None) -> str:
         ("    FINDING LOW tests/test_auto_heartbeat.py:102", "LOW", "tests/test_auto_heartbeat.py:102"),
         # lan-kimi-gates
         ("FINDING: LOW tests/test_harness_session.py:575", "LOW", "tests/test_harness_session.py:575"),
+        ("FINDING 1 HIGH **ddflow/x.py:12**", "HIGH", "ddflow/x.py:12"),
         # the exact form, of all
         ("FINDING HIGH ddflow/a.py:1", "HIGH", "ddflow/a.py:1"),
     ],
@@ -96,8 +97,20 @@ def test_a_clean_reply_that_quotes_one_stays_clean(quoted):
         (f"FINDING HIGH a.py:1\n{TEXT}\n", 1),
         (f"FINDING <severity: HIGH> <a.py:1>\n{TEXT}\n", 1),
         ("I thought about it.\n", 0),
+        ("STATUS: NO FINDINGS\nSTATUS: FINDINGS 1\n", 0),
+        ("STATUS: FINDINGS 2\nSTATUS: FINDINGS 1\nFINDING HIGH a.py:1\nbad\n", 1),
     ],
-    ids=["prose", "nothing", "no severity", "one of two", "no status", "no status, near", "none"],
+    ids=[
+        "prose",
+        "nothing",
+        "no severity",
+        "one of two",
+        "no status",
+        "no status, near",
+        "none",
+        "two that differ",
+        "two sums",
+    ],
 )
 def test_what_cannot_be_read_is_off_contract_and_what_can_is_kept(text, read):
     findings, on_contract = parse(text)
@@ -116,6 +129,14 @@ def test_a_status_said_first_or_twice_is_read():
     first = parse(f"STATUS: FINDINGS 1\n\nFINDING <severity: HIGH> <a.py:1>\n{TEXT}\n")
     assert first[1] and [f.location for f in first[0]] == ["a.py:1"]
     assert parse(_reply("FINDING HIGH a.py:1") + "STATUS: FINDINGS 1\n")[1]
+
+
+def test_a_half_that_says_its_status_first_is_counted():
+    first = "STATUS: FINDINGS 1\nFINDING <severity: HIGH> <b.py:1>\nbad\n"
+    findings, on_contract = parse(f"STATUS: NO FINDINGS\n\n{first}")
+    assert on_contract and [f.location for f in findings] == ["b.py:1"]
+    findings, on_contract = parse(f"{_reply('FINDING HIGH a.py:1')}\n\n{first}")
+    assert on_contract and [f.location for f in findings] == ["a.py:1", "b.py:1"]
 
 
 def _says(reply: str) -> str:

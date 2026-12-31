@@ -552,7 +552,7 @@ def _chat_openai(rev: Reviewer, system: str, user: str, timeout_s: float) -> tup
 def _place(said: str) -> str:
     """The location without the marks around it (`<a.py:1>`, `[a.py:1]`, the end of a bold line), and
     a rule's id that stands before it put behind."""
-    said = re.sub(r"(?:\*\*|__)[ \t]*$", "", said.strip()).strip()
+    said = re.sub(r"^(?:\*\*|__)|(?:\*\*|__)[ \t]*$", "", said.strip()).strip()
     said = re.sub(r"^(\[[\w-]+\])[ \t]+(\S.*)$", r"\2 \1", said)
     return re.sub(r"^(?:<([^<>\n]+)>|\[([^\[\]\n]*[./][^\[\]\n]*)\])", r"\1\2", said).strip()
 
@@ -597,17 +597,21 @@ def _read(text: str, declared: int) -> list[Finding]:
 
 def _counted(text: str) -> tuple[int, list[Finding]] | None:
     """(findings declared, findings read) in ``text``, None without a STATUS block. A chunk that was
-    halved joins several replies, so the blocks add up; one repeated with nothing in between is the
-    same one said twice. Some models put the block first: what follows the last one counts too."""
-    declared, found, at = None, [], 0
-    for m in _STATUS_RE.finditer(text):
-        part, n = text[at : m.start()], int(m.group(2) or 0)
-        if part.strip() or declared is None:
-            declared = (declared or 0) + n
-            found += _read(part, n)
-        at = m.end()
-    if declared is None:
+    halved joins several replies, so the blocks add up; only the last one, written again with nothing
+    around it, is the same one said twice. Some models put the block first: what follows counts."""
+    blocks = [(m.start(), m.end(), int(m.group(2) or 0)) for m in _STATUS_RE.finditer(text)]
+    while len(blocks) > 1 and not text[blocks[-1][1] :].strip():
+        (_s, end, n), (start, last, again) = blocks[-2:]
+        if n != again or text[end:start].strip():
+            break
+        blocks.pop()
+        text = text[:end] + text[last:]
+    if not blocks:
         return None
+    declared, found, at = sum(n for _s, _e, n in blocks), [], 0
+    for start, end, n in blocks:
+        found += _read(text[at:start], n)
+        at = end
     return declared, found + _read(text[at:], declared - len(found))
 
 
