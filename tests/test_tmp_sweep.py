@@ -19,6 +19,7 @@ from ddflow.api import cleanup_tmp as CT
 from ddflow.api import operations as A
 from ddflow.api._base import _load
 from ddflow.config import Config
+from ddflow.infra import harness_identity as HI
 from ddflow.services import tmpleft as TL
 from ddflow.services import tmproot as TR
 from ddflow.services import tmpsweep as SW
@@ -120,6 +121,43 @@ def test_a_lane_that_came_to_life_after_the_look_stays(root):
     got = _sweep(root, apply=True, live=live)
     assert not first.exists() and second.exists(), got
     assert "it holds a lease" in _whys(got)
+
+
+@needs_proc
+@pytest.mark.parametrize("before", [GONE, None], ids=["dead owner", "no owner"])
+def test_a_run_that_got_a_live_owner_after_the_listing_stays(root, before):
+    """The owners are read once more right before a removal: a pass may last for hours."""
+    run, asked = _run(root, "old", mark=before), []
+
+    def live() -> dict[str, str]:
+        asked.append(1)
+        if len(asked) == 2:  # the question right before the removal
+            (run / f"{TR.RUN_MARK}{procscan.snapshot()[0].pid}").write_text("", encoding="utf-8")
+        return {}
+
+    got = _sweep(root, apply=True, live=live)
+    assert run.exists() and not got.removed and "a live pytest run owns it" in _whys(got)
+
+
+@needs_proc
+def test_a_lane_cleaning_itself_reads_the_owners_right_before_too(root, monkeypatch):
+    first, second = _run(root, "me", "pytest-0"), _run(root, "me", "pytest-1")
+    real = TL.remove
+
+    def remove(*a) -> str:
+        (second / f"{TR.RUN_MARK}{procscan.snapshot()[0].pid}").write_text("", encoding="utf-8")
+        return real(*a)
+
+    monkeypatch.setattr(TL, "remove", remove)
+    TR.clean_lane(root.parent, root / "me", RULE, now=LATER, quiet_after_s=DAY)
+    assert not first.exists() and second.exists()
+
+
+def test_declared_agents_that_cannot_be_read_are_not_none(tmp_path, monkeypatch):
+    monkeypatch.setattr(HI, "_dir", lambda _repo: tmp_path / "ids")
+    assert HI.running(tmp_path) == set(), "nobody has declared anything yet"
+    (tmp_path / "ids").write_text("not a folder", encoding="utf-8")
+    assert HI.running(tmp_path) is None
 
 
 @needs_proc
@@ -467,6 +505,24 @@ def test_the_list_of_the_lanes_is_under_the_limit_too(root, monkeypatch):
     got = _sweep(root, limit_s=20.0)
     assert "no time to look at any folder" in got.unknown and not got.whole
     assert clock.at <= 25
+
+
+@needs_proc
+def test_asking_each_name_whether_it_is_a_folder_is_under_the_limit_too(root, monkeypatch):
+    """The names come at once, what they are does not: on a slow disk that is most of the time."""
+    for n in range(40):
+        (root / f"lane-{n}").mkdir()
+    clock, real, asked = _Ticks(), SW.is_folder, []
+
+    def slow(d: Path) -> bool:
+        asked.append(d)
+        clock.at += 10.0
+        return real(d)
+
+    monkeypatch.setattr(SW, "CLOCK", clock)
+    monkeypatch.setattr(SW, "is_folder", slow)
+    got = _sweep(root, limit_s=80.0)
+    assert len(asked) < 10 and not got.whole
 
 
 @needs_proc

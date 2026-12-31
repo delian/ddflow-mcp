@@ -18,7 +18,7 @@ from ..adapters.entropy import DEFAULT as ENTROPY
 from ..infra import fsio as IFS
 from ..infra import worktree as _W
 from .tmpcache import TooMuch
-from .tmproot_usage import _pytest_runs, counted, is_folder, run_in_progress, run_marks
+from .tmproot_usage import _RUN_DIR, _pytest_runs, counted, is_folder, run_in_progress, run_marks
 
 #: What a run is renamed to, in its lane's folder, before it is removed: a removal that was cut short is
 #: known by it, and the next clean finishes it.
@@ -28,6 +28,7 @@ _GONE_NAME = re.compile(re.escape(GONE) + r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f
 
 #: Why something stays that nobody could judge.
 UNREADABLE = "could not be read (permissions)"
+OWNED = "a live pytest run owns it"
 
 
 @dataclass(frozen=True)
@@ -150,7 +151,7 @@ def _judged(
     if marks is None:
         return Left(d, name, UNREADABLE)
     if run_in_progress(d, marks):
-        return Left(d, name, "a live pytest run owns it")
+        return Left(d, name, OWNED)
     if marks:
         return Left(d, name)
     recent = Left(d, name, "no owner marker and changed recently")
@@ -171,6 +172,17 @@ def size_of(left: Left, each: Callable[[], None]) -> int | None:
         return look(left.path, math.inf, math.inf, each) if left.size is None else left.size
     except OSError:
         return None
+
+
+def in_use(left: Left) -> str:
+    """Why ``left``, which might go when it was judged, stays now: the owners of a run are read once more
+    right before it is removed, as one may have come since the folder was listed. "" when it may go."""
+    if not _RUN_DIR.fullmatch(left.path.name):
+        return ""  # a scratch tree is judged at its turn, what is half removed has no owner
+    marks = _marks(left.path, lambda: None)
+    if marks is None:
+        return UNREADABLE if _there(left.path) else ""
+    return OWNED if run_in_progress(left.path, marks) else ""
 
 
 def remove(repo: Path, lane: Path, left: Left, scratch: ScratchRule) -> str:
@@ -218,8 +230,8 @@ def clean_lane(
     if not lane.is_dir():
         return removed, kept
     for left in leftovers(lane, scratch, now=now, quiet_after_s=quiet_after_s):
-        if left.why:
-            kept.append({"name": left.name, "why": left.why})
+        if why := left.why or in_use(left):
+            kept.append({"name": left.name, "why": why})
         elif stays := remove(repo, lane, left, scratch):
             kept.append({"name": stays, "why": NOT_REMOVED})
         else:

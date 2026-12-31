@@ -78,7 +78,8 @@ def _folders(root: Path, only: str | None, each: Callable[[], None]) -> list[Pat
     if only is not None:
         return [root / only] if has_folder(root, only) else []
     try:
-        return [d for d in sorted(counted(root.iterdir(), each)) if is_folder(d)]
+        names = sorted(counted(root.iterdir(), each))
+        return [d for d in counted(iter(names), each) if is_folder(d)]
     except FileNotFoundError:  # no such root
         return []
     except OSError as exc:
@@ -228,6 +229,8 @@ class _Pass:
             lane.kept.append({"name": left.name, "why": why})
         elif self.over():  # that question took the rest of the time
             self.later(left, lane)
+        elif why := TL.in_use(left):
+            lane.kept.append({"name": left.name, "why": why})
         elif stays := remove(self.repo, folder, left, self.scratch):
             lane.goes.append(stays)
             lane.measured = False
