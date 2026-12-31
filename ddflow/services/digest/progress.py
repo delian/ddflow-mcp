@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...core import progress as PR
-from ...core.model import ABANDONED, DONE, RUNNING, State
+from ...core.model import RUNNING, State
 from ...core.schedule import Plan
 
 BAR = 10
@@ -35,7 +35,7 @@ def is_phase(st: State, pid: str) -> bool:
 
 
 def is_open(st: State, pid: str) -> bool:
-    return is_phase(st, pid) and st.items[pid].state not in (DONE, ABANDONED)
+    return is_phase(st, pid) and not st.items[pid].terminal
 
 
 def moving(st: State, touched: Collection[str], watch: Collection[str] = ()) -> list[str]:
