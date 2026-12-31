@@ -3,12 +3,14 @@ claim on a log of 380,000 events), and still decides from every event there is w
 
 from __future__ import annotations
 
+import importlib
 import json
 import threading
 import time
 
 import pytest
 from _cli_helpers import run_cli_here, run_setup
+from _templates import installed_project
 from conftest import run_cli
 from test_write_single_load import ME, Cost
 
@@ -17,13 +19,17 @@ from ddflow.infra.log import EventLog, contention
 from ddflow.services import leases as L
 from ddflow.services import logview as LV
 
+CL = importlib.import_module(
+    "ddflow.api.lifecycle.claim"
+)  # the package has a function of that name
+
 
 @pytest.fixture
 def proj(repo, monkeypatch):
     monkeypatch.setenv("DDFLOW_AGENT", ME)
+    installed_project(repo)
     run_setup(
         repo,
-        ["init"],
         ["phase", "add", "P1", "--title", "one"],
         ["task", "add", "T1", "--phase", "P1", "--title", "T1", "--globs", "a.py"],
         ["task", "add", "T2", "--phase", "P1", "--title", "T2", "--globs", "a.py,b.py"],
@@ -127,6 +133,14 @@ def test_what_the_item_was_before_the_claim_is_still_told(proj):
     assert run_cli(proj, "abandon", "T3", "--reason", "not now", agent=ME)[0] == 0
     code, out, err = _claim(proj, "T3")
     assert code == 0 and "not now" in json.loads(out)["restarted_abandoned"], out + err
+
+
+def test_a_claim_that_comes_past_the_door_works_and_loads_once(proj, monkeypatch):
+    """The recovery of a crashed lane calls the inner claim."""
+    cost = Cost(proj, monkeypatch)
+    out = CL._claim_once(proj, "T1", no_worktree=True, agent=ME)
+    assert out.ok, out.reason
+    assert (cost.reads, cost.folds, cost.locked) == (1, 1, 0)
 
 
 def test_a_slow_claim_says_where_its_time_went(proj, monkeypatch):

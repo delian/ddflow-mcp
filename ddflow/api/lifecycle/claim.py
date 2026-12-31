@@ -311,6 +311,7 @@ def _no_globs_warning(globs: list[str], item: str, agent: str) -> list[str]:
     ]
 
 
+@log_view()  # also for a caller that comes past `claim` (the recovery of a lane)
 def _claim_once(  # noqa: PLR0913 -- the door's own flags
     repo: Path,
     item: str,
@@ -324,7 +325,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     agent: str = "",
     queue: bool = False,
     break_lease: bool = False,
-    took: _Took,
+    took: _Took | None = None,
 ) -> O.Outcome:
     """Acquire a lease and (optionally) bind a worktree. Exit 3 if refused.
 
@@ -333,6 +334,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     is read by a human later, while a refused claim is read by the agent now.
     """
 
+    took = took or _Took({"wait_s": 0.0, "again": 0.0})
     log, cfg, _ = _load(repo, agent)
     events = view_events(log)
     # One load for the whole claim (B71603d3742). The view brings its State forward in place and puts
