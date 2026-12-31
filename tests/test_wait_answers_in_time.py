@@ -4,10 +4,10 @@ right before the deadline. A lane whose shell ends a command after 110 seconds g
 
 from __future__ import annotations
 
-import json
 import time
 
 import pytest
+from _cli_helpers import _python, run_cli_here
 from _templates import installed_project
 from conftest import run_cli
 
@@ -18,6 +18,8 @@ from ddflow.api.lifecycle import wait_asks as WK
 from ddflow.core import outcome as O
 from ddflow.infra.log import EventLog
 from ddflow.services import jobs as J
+from ddflow.surfaces import startup
+from ddflow.surfaces.commands import lifecycle as LC
 
 LOAD_S = 15.0
 
@@ -99,12 +101,23 @@ def test_an_item_wait_counts_what_went_before_it(repo):
     assert out.data["holders"][0]["holder"] == "holder"
 
 
-def test_the_command_counts_its_own_start(repo):
-    installed_project(repo)
-    for item in ("T1", "T2"):
-        run_cli(repo, "task", "add", item, "--title", f"{item} fixture", "--globs", "src/a.py")
-    assert A.claim(repo, "T1", no_worktree=True, agent="holder").ok
-    code, out, err = run_cli(
-        repo, "--json", "wait", "--item", "T2", "--timeout", "0.01", agent="lane"
+def test_the_command_hands_over_when_it_started(repo, monkeypatch):
+    got = {}
+    answer = O.nothing("wait", "still blocked")
+    monkeypatch.setattr(LC.A, "wait", lambda _repo, **kw: got.update(kw) or answer)
+    monkeypatch.setattr(startup, "STARTED", [123.0])
+    assert run_cli_here(repo, "wait", "--timeout", "5")[0] == O.NOTHING
+    assert got["began"] == 123.0 and got["timeout_s"] == 5
+    monkeypatch.setattr(startup, "STARTED", [])  # inside a longer process nothing is known of it
+    run_cli_here(repo, "wait", "--timeout", "5")
+    assert got["began"] is None
+
+
+def test_a_process_of_its_own_notes_its_start_once(repo):
+    code = (
+        "import sys, time; from ddflow.surfaces import startup; before = time.monotonic();"
+        "sys.argv = ['ddflow', 'wait', '--help']; startup.main();"
+        "assert len(startup.STARTED) == 1 and before <= startup.STARTED[0] <= time.monotonic()"
     )
-    assert code == O.NOTHING and json.loads(out)["waited_s"] >= 1, out + err  # 2 s of imports
+    done = _python(repo, ["-c", code], "the start of a process")
+    assert done.returncode == 0, done.stderr

@@ -260,7 +260,9 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
     """Block until ``item`` (or, without one, anything) can be started. Exit 0 on wake.
 
     The time given counts from ``began`` (`time.monotonic`, when the command started; default: now),
-    so what the start and the first read of the log take is part of it.
+    so what the start and the first read of the log take is part of it. One read is the least a wait
+    takes, however short its time: without it nothing can be answered. ``waited_s`` is 0 when the
+    answer was there at that first look, else the time since ``began``.
 
     ``approval`` (instead of ``item``/``lease``) waits until the operator answers the approval,
     or the question: the answer of a question is handed over in ``answer``, once.
