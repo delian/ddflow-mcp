@@ -184,6 +184,9 @@ def _left_alone(repo: Path, text: str, installs: int = 0) -> None:
     hook.write_text(text)
     for _ in range(installs):
         E.install(repo)
+        ours = {E.HOOK_MARKER, *OLD_LINES}
+        mine = [x for x in text.splitlines() if x not in ours]
+        assert [x for x in hook.read_text().splitlines() if x in mine] == mine
     was = hook.read_bytes()
     said = E.uninstall(repo)
     assert "REFUSED" in said and "by hand" in said, said
