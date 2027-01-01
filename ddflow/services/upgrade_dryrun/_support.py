@@ -153,7 +153,7 @@ def _pipeline(shown: P.Captured) -> list[str]:
         return []
 
 
-def _open_phase(repo: Path, ddflow: Callable[..., object]) -> str:
+def _open_phase(repo: Path, ddflow: Callable[..., P.Captured]) -> str:
     """The first phase of the project that takes a new task; with none, one that ``ddflow`` (a run of
     it in the copy) makes."""
     items = folded_state(repo).items
@@ -161,7 +161,9 @@ def _open_phase(repo: Path, ddflow: Callable[..., object]) -> str:
         if item.kind == "phase" and not item.terminal and not item.removed:
             return item.id
     own = next(f"DRY-P{n}" for n in count() if f"DRY-P{n}" not in items)
-    ddflow("phase", "add", own, "--title", "dry run")
+    made = ddflow("phase", "add", own, "--title", "dry run")
+    if made.returncode != 0:
+        raise CouldNotRun(f"no phase is open and none could be made: {made.stderr or made.error}")
     return own
 
 

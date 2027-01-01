@@ -19,10 +19,12 @@ from upgrade_dry_run_support import (
     project,
 )
 
+from ddflow.adapters import proc as P
 from ddflow.config import Config
 from ddflow.infra.log import EventLog
 from ddflow.services import upgrade_dryrun as DR
 from ddflow.services.upgrade_dryrun import _read as _DR_READ
+from ddflow.services.upgrade_dryrun._model import CouldNotRun
 from ddflow.services.upgrade_dryrun._support import _open_phase, require_no_check
 
 # -- the lines the mutation sample found surviving (U4, 2026-10-10) --------------------
@@ -288,6 +290,13 @@ def test_the_rehearsal_files_its_task_in_a_phase_that_is_open(repo):
     log.append("item.completed", "P-open", {"forced": True})
     log.append("phase.added", "DRY-P0", {"title": "of an earlier project"})
     log.append("item.completed", "DRY-P0", {"forced": True})
-    own = _open_phase(repo, lambda *argv: run_cli(repo, *argv))
-    assert run_cli(repo, "task", "add", "DRY-1", "--title", "t", "--phase", own)[0] == 0
+    with pytest.raises(CouldNotRun, match="the disk is full"):
+        _open_phase(repo, lambda *_argv: P.Captured(1, "", "the disk is full"))
+
+    def ddflow(*argv):
+        return P.Captured(*run_cli(repo, *argv))
+
+    own = _open_phase(repo, ddflow)
+    assert own == "DRY-P1", "the first name that is free"
+    assert ddflow("task", "add", "DRY-1", "--title", "t", "--phase", own).returncode == 0
     assert _open_phase(repo, never) == own
