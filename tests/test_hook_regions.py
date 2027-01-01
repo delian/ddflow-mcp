@@ -139,7 +139,7 @@ def test_a_line_that_only_looks_like_ddflows_is_a_persons(repo, mine):
 def test_any_byte_of_an_old_hook_that_is_not_utf8_is_left_alone(repo, where):
     hook = _hook(repo)
     sane = where.replace(b"XX/", b"").replace(b"XX", b"")
-    raw = _old_hook(OLD_LINES[0]).encode().replace(sane, where.replace(b"XX", b"\xff"), 1)
+    raw = _old_hook(OLD_LINES[1]).encode().replace(sane, where.replace(b"XX", b"\xff"), 1)
     assert b"\xff" in raw
     hook.write_bytes(raw)
     assert E.install(repo).startswith("REFUSED") and hook.read_bytes() == raw
