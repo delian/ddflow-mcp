@@ -277,6 +277,8 @@ def read_joined(found: list[Path]) -> dict[str, Any]:
         whole = "\n".join(f"[{m}]\n{_layer_text(p)}" for m, p in zip(marks, found, strict=True))
         if _TABLE_LIST.search(whole) or has_conflict_markers(whole):
             return {}
+        if whole.count("ddflow-file-") != len(found):  # a file that writes a marker itself
+            return {}
         read = TomlLibIo().loads(whole)
     except (OSError, ValueError):  # unreadable, no UTF-8, bad TOML
         return {}

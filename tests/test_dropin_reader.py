@@ -450,8 +450,16 @@ def test_a_file_that_is_no_text_is_named(tmp_path, layout, capsys):
         ("[[x]]\na = 1\n", "[[x]]\nb = 2\n"),
         ("[a]\nx = 1\n", "y = 2\n"),
         ('[a]\nx = """\n', '[b]\ny = """\n'),
+        ('[a]\nx = """\n', '"""\n[ddflow-file-1]\n'),
     ],
-    ids=["open-array", "open-array-with-items", "table-list-in-two", "key-before-table", "string"],
+    ids=[
+        "open-array",
+        "open-array-with-items",
+        "table-list-in-two",
+        "key-before-table",
+        "string",
+        "marker-written-in-a-file",
+    ],
 )
 def test_what_only_reads_joined_is_left_to_the_reader_of_single_files(tmp_path, first, second):
     """The joined text of each pair is good TOML, yet the files do not say that one by one."""
