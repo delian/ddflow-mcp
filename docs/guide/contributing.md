@@ -78,8 +78,8 @@ irreversible:
   (decided by the operator, Q3fbc40c0af). It runs on the commit before the push, by the [pre-push hook](#what-ci-checks).
   GitHub cannot see whether it did: release from a clone that has the hook, and never with
   `--no-verify`;
-* the wheel must **install into a clean venv and run**, and carry its templates (checked
-  before the push, by `scripts/ci/build-probe.sh`) —
+* the wheel must **install into a clean venv and run**, and carry its templates
+  (`scripts/ci/build-probe.sh`, in the workflow and before each push) —
   `uv build` succeeding proves the metadata parses, not that `ddflow help` works;
 * the image must answer `initialize` over stdio. A built image that cannot is a broken
   release every marketplace will happily offer.
