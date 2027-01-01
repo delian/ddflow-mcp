@@ -6,11 +6,13 @@ Ports and adapters: none new. Each test works in pytest's disposable repository.
 from __future__ import annotations
 
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 from conftest import run_cli
 
+from ddflow.api.lifecycle.complete import finish
 from ddflow.infra.log import EventLog
 
 
@@ -88,3 +90,25 @@ def test_a_repeat_of_a_finished_completion_adds_nothing_to_the_log(repo):
     for _ in range(2):
         assert run_cli(repo, "complete", "T1", "--model", "some-model")[0] == 2
     assert [e.kind for e in EventLog(repo).read_all()] == before
+
+
+def test_the_caller_that_waited_reports_the_completion_recorded_meanwhile(repo, monkeypatch):
+    for step in (
+        ["init"],
+        ["task", "add", "T1", "--title", "work"],
+        ["claim", "T1", "--no-worktree"],
+    ):
+        code, out, err = run_cli(repo, *step)
+        assert code == 0, f"{step}: {out}{err}"
+    real = finish._record_lock
+
+    @contextmanager
+    def another_finished_first(root, item):
+        with real(root, item):
+            EventLog(repo, "other").append("item.completed", item, {"sha": "", "kind": "task"})
+            yield
+
+    monkeypatch.setattr(finish, "_record_lock", another_finished_first)
+    out = finish.complete(repo, "T1", force=True, model="some-model")
+    assert out.exit == 2 and "already completed (" in out.reason, out.reason
+    assert "(None)" not in out.reason and _completions(repo) == 1, out.reason
