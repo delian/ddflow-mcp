@@ -332,7 +332,7 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
 def _check_question(row, outcome: str, text: str, proven: bool) -> None:
     """``proven``: the channel keeps a proof of the person's own words, which may then answer a
     question with options too, as what they are (outcome `ANSWERED_WORD`), never as an option."""
-    words = outcome == ANSWERED_WORD and bool(text)
+    words = outcome == ANSWERED_WORD and bool(text.strip())
     if row["options"]:
         own_words = proven and words and text not in row["options"]
         if outcome not in row["options"] and not own_words:
