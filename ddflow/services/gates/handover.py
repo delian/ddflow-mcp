@@ -22,8 +22,10 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from ...adapters import env, fsio, proc
+from ...adapters import fsio, proc
 from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.digest import content_digest
+from ...adapters.env import DEFAULT as ENV
 from ...core import outcome as O
 from ...core.events import SkewRefused, is_older
 from ...infra.log import running_version
@@ -38,6 +40,7 @@ RENEW_TIMEOUT_S = 60
 #: Tries of a fresh process that met a package half replaced, and the pause between two.
 TRIES = 5
 PAUSE_S = 3.0
+_OUTCOMES = ("passed", "failed", "partial", "unavailable", "skipped")
 
 __all__ = [
     "TAKING_UP",
@@ -61,15 +64,21 @@ class KeptResult(NamedTuple):
     started_at: str
 
 
+def _stem(item: str, gate: str) -> str:
+    return ".".join(re.sub(r"[^A-Za-z0-9_-]", "_", part) for part in (item, gate))
+
+
 def _kept_file(repo: Path, item: str, gate: str, agent: str) -> Path:
-    name = ".".join(re.sub(r"[^A-Za-z0-9_-]", "_", part) for part in (item, gate, agent))
-    return Path(repo) / ".ddflow" / "local" / "handover" / f"{name}.json"
+    """One file per item, gate and agent. The digest keeps names apart that read alike."""
+    mine = content_digest(f"{item}\0{gate}\0{agent}".encode())[:12]
+    return Path(repo) / ".ddflow" / "local" / "handover" / f"{_stem(item, gate)}.{mine}.json"
 
 
 def keep_result(repo: Path, item: str, gate: str, agent: str, kept: KeptResult) -> None:
     """Best effort: a result that cannot be kept is still recorded the usual way."""
     path = _kept_file(repo, item, gate, agent)
-    body = {**kept._asdict(), "version": running_version()}
+    named = {"item": item, "gate": gate, "agent": agent, "command": kept.evidence.get("command")}
+    body = {**named, **kept._asdict(), "version": running_version()}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fsio.replace_text(path, json.dumps(body, default=str), fsync=False)
@@ -81,13 +90,10 @@ def drop_result(repo: Path, item: str, gate: str, agent: str) -> None:
     _kept_file(repo, item, gate, agent).unlink(missing_ok=True)
 
 
-def result_pending(repo: Path, item: str, gate: str) -> bool:
-    """Whether this process was started to record a kept result, or one waits for such a run:
-    the branch is then not synced first, which would make the result out of date."""
-    if env.SystemEnv().get(TAKING_UP):
-        return True
-    stem = _kept_file(repo, item, gate, "")
-    return any(stem.parent.glob(f"{stem.stem}*.json"))
+def result_pending(log, repo: Path, item: str, gate: str) -> bool:
+    """Whether this process was started to record a kept result, or one will be taken up: the
+    branch is then not synced first, which would make that result out of date."""
+    return bool(ENV.get(TAKING_UP)) or taken_up_result(log, repo, item, gate) is not None
 
 
 def recorded_outcome(log, item: str, gate: str, started_at: str) -> str:
@@ -97,8 +103,10 @@ def recorded_outcome(log, item: str, gate: str, started_at: str) -> str:
     for event in log.read_all():
         if event.subject != item or event.data.get("gate") != gate or event.ts < started_at:
             continue
+        if event.agent != log.agent_id:
+            continue
         kind = event.kind.removeprefix("gate.")
-        if kind in ("passed", "failed", "partial", "unavailable", "skipped"):
+        if kind in _OUTCOMES:
             said = kind
     return said
 
@@ -113,22 +121,25 @@ def taken_up_result(log, repo: Path, item: str, gate: str) -> KeptResult | None:
         return None
     except OSError:
         return None
-    if not isinstance(kept.evidence, dict):
+    words = (kept.result, kept.started_on, kept.started_at)
+    if not isinstance(kept.evidence, dict) or not all(isinstance(w, str) for w in words):
         drop_result(repo, item, gate, log.agent_id)
         return None
-    started = False
-    for event in log.read_all():
-        if event.subject != item or event.data.get("gate") != gate:
-            continue
-        if event.kind != "gate.started" and event.ts >= kept.started_at:
-            drop_result(repo, item, gate, log.agent_id)  # settled since: the file is history
-            return None
-        started = started or (
-            event.kind == "gate.started"
-            and event.agent == log.agent_id
-            and event.ts <= kept.started_at
-        )
-    return kept if started else None
+    mine = [e for e in log.read_all() if e.subject == item and e.data.get("gate") == gate]
+    started = max(
+        (
+            e.ts
+            for e in mine
+            if e.kind == "gate.started" and e.agent == log.agent_id and e.ts <= kept.started_at
+        ),
+        default="",
+    )
+    if not started:
+        return None
+    if any(e.kind.removeprefix("gate.") in _OUTCOMES and e.ts >= started for e in mine):
+        drop_result(repo, item, gate, log.agent_id)  # settled since: the file is history
+        return None
+    return kept
 
 
 def preload() -> None:
@@ -148,8 +159,8 @@ def hand_over(repo: Path, item: str, gate: str, agent: str, refused: SkewRefused
     for marker in RUN.live_runs(repo, item):  # this run is over: its successor is no twin
         if marker.gate == gate and marker.pid == proc.current_pid():
             RUN.clear_started(marker)
-    again = f"ddflow --agent {agent} gate run {item} {gate}"
-    if not _newer_installed() or env.SystemEnv().get(TAKING_UP):
+    again = f"ddflow --repo {repo} --agent {agent} gate run {item} {gate}"
+    if not _newer_installed() or ENV.get(TAKING_UP):
         why = (
             f"{refused}\nThe result of this run is kept in {kept}: nothing need be run again. "
             f"After upgrading ddflow, record it with `{again}`."
@@ -157,7 +168,7 @@ def hand_over(repo: Path, item: str, gate: str, agent: str, refused: SkewRefused
         return O.refused("gate.run", why, id=item, gate=gate, outcome="", evidence={})
     child, data = _record_afresh(repo, item, gate, agent)
     if data is None:
-        said = child.stderr[-2000:]
+        said = (child.stderr or "")[-2000:] or str(getattr(child, "error", ""))
         why = f"{refused}\nThe newer ddflow could not record the result kept in {kept}: {said}"
         return O.refused("gate.run", why, id=item, gate=gate, outcome="", evidence={})
     data.pop("schema", None)
@@ -172,14 +183,12 @@ def hand_over(repo: Path, item: str, gate: str, agent: str, refused: SkewRefused
 
 def _new_process(repo: Path, agent: str, words: list[str], timeout_s: int):
     """A new ddflow process of the package now installed, as ``agent``."""
-    return proc.run(
+    return proc.capture(
         [sys.executable, "-P", "-m", "ddflow", "--repo", str(repo), "--agent", agent, *words],
-        env={**env.SystemEnv().snapshot(), TAKING_UP: "1"},
-        capture_output=True,
-        text=True,
+        timeout=timeout_s,
+        env={**ENV.snapshot(), TAKING_UP: "1"},
         encoding="utf-8",
         errors="replace",
-        timeout=timeout_s,
     )
 
 
@@ -193,7 +202,7 @@ def _record_afresh(repo: Path, item: str, gate: str, agent: str):
         except (ValueError, TypeError):
             data = None
         half = data is None or (child.returncode == O.NOTHING and "two versions" in child.stdout)
-        if not half or not left:
+        if not half or not left or getattr(child, "timed_out", False):
             break
         CLOCK.sleep(PAUSE_S)
     return child, data
@@ -201,5 +210,5 @@ def _record_afresh(repo: Path, item: str, gate: str, agent: str):
 
 def renew_fresh(repo: Path, item: str, agent: str) -> None:
     """Renew ``agent``'s lease on ``item`` through a newer ddflow, when one is installed."""
-    if _newer_installed() and not env.SystemEnv().get(TAKING_UP):
+    if _newer_installed() and not ENV.get(TAKING_UP):
         _new_process(repo, agent, ["heartbeat", item], RENEW_TIMEOUT_S)

@@ -10,6 +10,7 @@ Each test runs ddflow from a COPY of the package, which the gate's own command r
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -18,6 +19,7 @@ from types import SimpleNamespace
 import pytest
 from _templates import installed_project
 
+import ddflow
 from ddflow.adapters import env as ENV
 from ddflow.adapters import proc
 from ddflow.config import Config
@@ -103,11 +105,14 @@ def test_a_newer_ddflow_arriving_mid_run_still_records_the_result_once(repo, tmp
 
 def test_a_newer_format_level_arriving_mid_run_is_handed_over_too(repo, tmp_path):
     copy = _copy(tmp_path)
-    _project(repo, copy, "99.0.0", fmt=99)
+    major, minor, patch = ddflow.__version__.split(".")
+    # a newer PATCH writes along with older ones, so only the format level can refuse
+    _project(repo, copy, f"{major}.{minor}.{int(patch) + 1}", fmt=99)
 
     code, said = _ddflow(copy, repo, "gate", "run", "T1", "unit_tests")
 
     assert code == 0, said
+    assert "\nFORMAT_LEVEL = 99\n" in (copy / "ddflow" / "__init__.py").read_text()
     assert [e.kind for e in _outcomes(repo)] == ["gate.passed"]
     assert (repo / "ran.log").read_text() == "ran\n"
 
@@ -119,7 +124,9 @@ def _refused_for_want_of_a_newer_one(repo: Path, tmp_path: Path) -> Path:
     code, said = _ddflow(copy, repo, "gate", "run", "T1", "unit_tests")
 
     (kept,) = (repo / ".ddflow" / "local" / "handover").glob("*.json")
-    assert code == 3 and str(kept) in said and "gate run T1 unit_tests" in said, said
+    assert code == 3 and str(kept) in said and f"--repo {repo}" in said, said
+    body = json.loads(kept.read_text())
+    assert (body["item"], body["agent"], body["command"]) == ("T1", "lane", "sh .gate.sh"), body
     assert not _outcomes(repo)
     return copy
 
@@ -223,3 +230,61 @@ def test_a_lease_is_renewed_through_the_newer_ddflow(repo, monkeypatch):
     leasekeep.keeper(EventLog(repo, "lane"), Config(), it)()
 
     assert asked == [["heartbeat", "T1"]]
+
+
+def test_agents_whose_names_read_alike_keep_their_own_results(repo):
+    log_of = {name: EventLog(repo, name) for name in ("a.b", "a_b")}
+    installed_project(repo)
+    for name, log in log_of.items():
+        log.append("gate.started", "T1", {"gate": "unit_tests"})
+        HO.keep_result(repo, "T1", "unit_tests", name, _kept(clock.now_iso())._replace(result=name))
+
+    taken = {n: HO.taken_up_result(log, repo, "T1", "unit_tests") for n, log in log_of.items()}
+
+    assert {n: kept.result for n, kept in taken.items()} == {"a.b": "a.b", "a_b": "a_b"}
+    assert HO.result_pending(log_of["a.b"], repo, "T1", "unit_tests")
+    assert not HO.result_pending(EventLog(repo, "someone"), repo, "T1", "unit_tests")
+
+
+def test_another_agents_outcome_is_not_this_runs_and_a_bad_time_is_damage(repo):
+    log = _log(repo)
+    started_at = clock.now_iso()
+    EventLog(repo, "other").append("gate.passed", "T1", {"gate": "unit_tests"})
+
+    assert HO.recorded_outcome(log, "T1", "unit_tests", started_at) == ""
+
+    HO.keep_result(repo, "T1", "unit_tests", "lane", _kept(None))
+    assert HO.taken_up_result(log, repo, "T1", "unit_tests") is None
+    assert not list((repo / ".ddflow" / "local" / "handover").glob("*.json"))
+
+
+@pytest.mark.parametrize("error", ["timeout", "cannot start"])
+def test_a_fresh_process_that_does_not_finish_leaves_the_kept_result_named(
+    repo, monkeypatch, error
+):
+    tries: list = []
+
+    def never(*_args, **_kwargs):
+        tries.append(1)
+        return SimpleNamespace(
+            returncode=None, stdout="", stderr="", error=error, timed_out=error == "timeout"
+        )
+
+    monkeypatch.setattr(HO, "_new_process", never)
+    monkeypatch.setattr(HO, "PAUSE_S", 0)
+    monkeypatch.setattr(HO, "_newer_installed", lambda: "99.0.0")
+
+    got = HO.hand_over(repo, "T1", "unit_tests", "lane", HO.SkewRefused("newer"))
+
+    assert got.exit == 3 and "kept in" in got.reason and error in got.reason, got
+    assert len(tries) == (1 if error == "timeout" else HO.TRIES)
+
+
+def test_a_start_already_settled_does_not_vouch_for_a_later_file(repo):
+    log = _log(repo)
+    log.append("gate.started", "T1", {"gate": "unit_tests"})
+    log.append("gate.failed", "T1", {"gate": "unit_tests", "reason": "x"})
+    HO.keep_result(repo, "T1", "unit_tests", "lane", _kept(clock.now_iso()))
+
+    assert HO.taken_up_result(log, repo, "T1", "unit_tests") is None
+    assert not HO.result_pending(log, repo, "T1", "unit_tests")
