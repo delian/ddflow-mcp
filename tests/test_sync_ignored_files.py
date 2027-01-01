@@ -92,3 +92,12 @@ def test_ignored_files_that_lose_nothing_do_not_stop_a_sync(repo):
     out = sync(repo, item="T1", agent=ME)
     assert out.data["status"] == "merged", out.reason
     assert (wt / "local-other.txt").read_text() == MINE
+
+
+def test_the_bases_text_with_other_line_ends_is_the_same_text(repo):
+    wt = _ignoring(repo)
+    _git(repo, "config", "core.autocrlf", "true")
+    _git(repo, "config", "core.safecrlf", "false")
+    (wt / "local.txt").write_bytes(b"the base's\r\n")
+    _base_adds(repo, "local.txt")
+    assert sync(repo, item="T1", agent=ME).data["status"] == "merged"

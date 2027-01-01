@@ -123,7 +123,9 @@ _NAMED = 20
 
 def _would_lose(out: SyncResult, tree: Path) -> SyncResult | None:
     """The refusal when the base puts something where the tree has a file git ignores: git would
-    replace the only copy and say nothing (B-sync-overwrites-ignored-files)."""
+    replace the only copy and say nothing (B-sync-overwrites-ignored-files). One made between this
+    look and the merge is not seen: git's --no-overwrite-ignore holds only for a fast-forward
+    (B-sync-ignored-file-made-during-check)."""
     try:
         files = SA.lost_to(tree, out.base)
     except SA.SetAsideError as exc:
