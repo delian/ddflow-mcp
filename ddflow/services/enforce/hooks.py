@@ -10,6 +10,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from ...adapters.digest import content_digest
 from ...core import clock
 from ...infra import git as G
 from ...infra import proc as P
@@ -251,9 +252,38 @@ def _generated(name: str) -> re.Pattern[str]:
     )
 
 
-#: Put below a person's last line where that line was the end of the script: ddflow's line comes after
-#: it now, and a commit it refused must stay refused.
-_STILL_DECIDES = "[ $? -eq 0 ] || exit 1  # the lines above ended this hook: their answer counts"
+_GUARD = "[ $? -eq 0 ] || exit 1  # ddflow:guard "
+
+
+def _guard(above: str) -> str:
+    """Put below a person's last line where that line was the end of the script: ddflow's line comes
+    after it now, and a commit it refused must stay refused. It names what it was put under, so that
+    `_unguarded` can show ddflow wrote it."""
+    sha = content_digest(above, "sha256", length=16)
+    return f"{_GUARD}{sha} (the lines above ended this hook: their answer counts)\n"
+
+
+def _unguarded(head: str) -> tuple[str, str]:
+    """``head``, the lines above the region, without the guard ddflow put there, and what to say of one
+    that stays: only the line that fits what is above it, or stands right above the region, is ddflow's."""
+    lines = head.splitlines(keepends=True)
+    guards = [n for n, line in enumerate(lines) if line.startswith(_GUARD)]
+    ours = [n for n in guards if n == len(lines) - 1 or lines[n] == _guard("".join(lines[:n]))]
+    if ours:
+        del lines[ours[-1]]
+    stays = "; a `# ddflow:guard` line stays, take it out if you did not write it"
+    return "".join(lines), stays if guards and not ours else ""
+
+
+def _without_region(text: str, name: str) -> tuple[str, str]:
+    """(the hook without its region and the guard above it, what to say of a guard that stays); the
+    text itself when it has no region. Raises `RegionError` when the markers are broken."""
+    rest = hook_region(name).remove(text)
+    head, mark, _ = text.partition(f"# ddflow:begin hooks/{name} ")
+    if rest == text or not mark or not rest.startswith(head):
+        return rest, ""
+    above, stays = _unguarded(head)
+    return _without(above, rest[len(head) :]), stays
 
 
 def _around_old(text: str, name: str) -> tuple[str, str, str, bool]:
@@ -323,7 +353,7 @@ def _replace_old(repo: Path, hook: Path, name: str, region: str, existing: str, 
     shebang, before, after, met = _around_old(existing, name)
     if before and not before.endswith("\n"):
         before += "\n"
-    decides = f"{_STILL_DECIDES}\n" if before.strip() and not met else ""
+    decides = _guard(shebang + before) if before.strip() and not met else ""
     try:
         saved = _save_old(repo, hook)
     except OSError as exc:
@@ -485,12 +515,7 @@ def uninstall(repo: Path) -> str:
             out.append(f"REFUSED: {hook} is not managed by ddflow; leaving it alone")
             continue
         try:
-            begin = f"# ddflow:begin hooks/{name} "  # the guard right above it came with it
-            text = text.replace(f"{_STILL_DECIDES}\n{begin}", begin, 1)
-            rest = hook_region(name).remove(text)
-            head = text.partition(begin)[0]
-            if rest != text and rest.startswith(head):
-                rest = _without(head, rest[len(head) :])
+            rest, stays = _without_region(text, name)
         except RegionError:  # broken markers: nothing here says what is ours to cut
             out.append(f"REFUSED: {hook} has broken ddflow markers; leaving it alone")
             continue
@@ -519,7 +544,7 @@ def uninstall(repo: Path) -> str:
         else:  # a person's own lines share the file: only the region goes
             replace_text(hook, rest)
             out.append(
-                f"removed the ddflow {name} hook from {hook}; the lines around it stay{saved}"
+                f"removed the ddflow {name} hook from {hook}; the lines around it stay{saved}{stays}"
             )
     return "\n".join(out) or "no ddflow hook installed"
 

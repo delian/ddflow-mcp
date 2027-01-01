@@ -269,15 +269,50 @@ def test_a_last_line_that_opens_no_block_keeps_its_answer(repo, last, installs):
     assert proc.run([str(hook)], cwd=repo, capture_output=True).returncode == 1
 
 
-def test_a_persons_own_guard_line_is_not_taken_with_ddflows(repo):
+def _unmarked(repo: Path, mine: str) -> Path:
+    """An old hook without ddflow's own line: install puts a guard between ``mine`` and its region."""
     hook = _hook(repo)
-    guard = E.hooks._STILL_DECIDES
-    mine = f"make check\n{guard}\nmake tidy\n"
     hook.write_text(f"#!/bin/sh\n{E.HOOK_MARKER}\n{mine}")
     E.install(repo)
-    assert hook.read_text().count(guard) == 2
+    E.install(repo)
+    assert hook.read_text().count("# ddflow:guard ") == 1 + mine.count("# ddflow:guard ")
+    return hook
+
+
+def test_ddflows_guard_goes_when_a_person_wrote_below_it(repo):
+    """Regression for B-hooks-uninstall-leaves-guard-after-edit."""
+    hook = _hook(repo)
+    hook.write_text(f"#!/bin/sh\n{E.HOOK_MARKER}\nfalse\n")
+    E.install(repo)
+    text = hook.read_text()
+    hook.write_text(text.replace("# ddflow:begin", "true\n# ddflow:begin", 1))
     E.uninstall(repo)
-    assert hook.read_text() == f"#!/bin/sh\n{mine}"
+    assert hook.read_text() == "#!/bin/sh\nfalse\ntrue\n"
+    hook.chmod(0o755)
+    assert proc.run([str(hook)], cwd=repo).returncode == 0
+
+
+@pytest.mark.parametrize("below", ["", "make more\n"])
+@pytest.mark.parametrize("whose", ["their own", "a copy that fits", "a copy from elsewhere"])
+def test_a_persons_own_guard_line_is_not_taken_with_ddflows(repo, whose, below):
+    guard = {
+        "their own": lambda: "[ $? -eq 0 ] || exit 1\n",
+        "a copy that fits": lambda: E.hooks._guard("#!/bin/sh\nmake check\n"),
+        "a copy from elsewhere": lambda: E.hooks._guard("other"),
+    }[whose]()
+    mine = f"make check\n{guard}make tidy\n"
+    hook = _unmarked(repo, mine)
+    hook.write_text(hook.read_text().replace("# ddflow:begin", f"{below}# ddflow:begin", 1))
+    E.uninstall(repo)
+    assert hook.read_text() == f"#!/bin/sh\n{mine}{below}"
+
+
+def test_a_guard_that_cannot_be_shown_to_be_ddflows_stays_and_is_named(repo):
+    hook = _unmarked(repo, "make check\n")
+    text = hook.read_text().replace("make check", "make other")
+    hook.write_text(text.replace("# ddflow:begin", "make more\n# ddflow:begin", 1))
+    said = E.uninstall(repo)
+    assert "# ddflow:guard " in hook.read_text() and "ddflow:guard" in said
 
 
 def test_a_persons_shebang_stays_as_it_does_beside_a_region(repo):
