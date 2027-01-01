@@ -12,6 +12,7 @@ from ....core.events import parse_changelog
 from ....core.model import DONE
 from ....services import completion as CM
 from ....services import gate_accept as GA
+from ....services import identity as ID
 from ....services import leases as L
 from ....services import ledger as LG
 from ....services import phase_release as PR
@@ -69,6 +70,15 @@ def _closing_tail(hard: bool, agent: str, it, gates: list[str], cfg=None) -> str
     return "--force overrides, and the override is recorded." + _ask_hint(agent)
 
 
+def _others_lease(log, cfg, item: str, agent: str) -> str:
+    """The holder of a live lease on ``item`` that completing would end and that is not the
+    caller's to end: another clone's, or, for an agent, a peer's of this clone. "" otherwise."""
+    held = L.foreign_live_lease(log, cfg, item)
+    if held is None and ID.is_agent(agent):
+        held = L.peer_live_lease(log, cfg, item, caller=log.agent_id)
+    return held.holder if held else ""
+
+
 def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.Outcome:
     """The `--check` answer (B7372065218): the completion's verdict, read-only.
 
@@ -112,7 +122,7 @@ def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.
 
 
 @log_view()  # one load, also for a caller that is no command
-def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion facet; the verdict is one story
+def complete(  # noqa: PLR0911, PLR0912, PLR0913, C901 -- one keyword per completion facet; the verdict is one story
     repo: Path,
     item: str,
     *,
@@ -179,6 +189,17 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
         if check:
             return O.nothing("item.checked", refusal.reason, check_only=True, id=item)
         return refusal
+    held_why = ""
+    if held := _others_lease(log, cfg, item, agent):
+        # As `merge` (Bddda807b51): completing releases the lease, here the holder's own work
+        # (B-complete-no-holder-check). `--check` reads on, and names it among what stands.
+        held_why = (
+            f"cannot complete {item}: it is leased by {held} and the lease is live; "
+            "completing releases their lease. Ask them, wait for the lease to lapse, or "
+            "release it first."
+        )
+        if not check:
+            return O.refused("item.completed", held_why, id=item)
     umbrella = _umbrella_children(st, it)
     closed: list[str] = []
     tests = [regression_test] if isinstance(regression_test, str) else list(regression_test)
@@ -225,7 +246,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     hard = _failed_review(repo, cfg, st, item, v, umbrella)
     hard += CM._own_branch_unmerged(st, cfg, it, repo)
     if check:
-        return _check_report(item, v, hard, it, agent, cfg)
+        return _check_report(item, v, hard + [held_why] * bool(held_why), it, agent, cfg)
     if closing:
         # The one blocker the flag is about to clear; every other one still stands.
         v.blockers = [b for b in v.blockers if not b.startswith(CM.OPEN_BUG_BLOCKER)]
