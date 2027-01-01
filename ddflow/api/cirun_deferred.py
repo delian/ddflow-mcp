@@ -166,8 +166,9 @@ class SuiteRun:
             self.ended(outcome, ev, "".join(outputs))
             if report.is_file():
                 self.report = report.read_text(encoding="utf-8", errors="replace")
+                self.ended(outcome, ev, "".join(outputs))  # again, with its report
         self.keep(outcome, ev, "".join(outputs))
-        self.ended(outcome, ev, self.output)  # again, now with its report and log
+        self.ended(outcome, ev, self.output)  # and with its log
         return outcome, ev, self.output
 
     def _evidence(self, ids: Sequence[str]) -> str:

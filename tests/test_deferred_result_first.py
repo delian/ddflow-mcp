@@ -152,6 +152,8 @@ def test_no_step_after_the_suite_can_lose_its_result(
             cirun.deferred(repo, run=True)
     store = DR.store_for(repo)
     assert store.finished()["outcome"] == said and said in store.finished()["output"]
+    # the per-test report too, when the step that broke came after it was read
+    assert bool(store.finished()["report"]) == (breaks is not _report)
     suites.clear()  # a run that broke inside the suite's own call is not counted
     cirun.deferred(repo, run=True)
     assert not suites and _outcome(repo, "ONE") == said and store.finished() == {}
