@@ -508,6 +508,17 @@ def test_a_prefixed_shared_reason_keeps_the_whole_id_list(repo):
         assert other not in line
 
 
+def test_a_bare_id_does_not_share_the_next_lines_reason(repo):
+    first = _refuse(repo)
+    second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
+    note = f"{first}\n{second}: only the merge refusal was expected"
+    assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
+
+    report = _report(repo)
+    assert f"{first}, not settled" in report
+    assert f"{second}, the lane's reason: {second}: only the merge refusal was expected" in report
+
+
 def test_an_id_without_a_reason_settles_nothing(repo):
     rid = _refuse(repo)
     assert run_cli(repo, "session", "note", "--text", f"{rid}:", agent=LANE)[0] == 0
