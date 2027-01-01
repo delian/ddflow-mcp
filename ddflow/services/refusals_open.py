@@ -29,6 +29,8 @@ _SECTION = re.compile(
     rf"(?P<ids>{_RID.pattern}(?:(?:[ \t]+and[ \t]+|[ \t]+|[ \t]*,[ \t]*(?:\r?\n[ \t]*)?)"
     rf"{_RID.pattern})*)[ \t]*:"
 )
+_JOINS = re.compile(r"\band[ \t]*$")
+_WORD = re.compile(r"[^\W\d_]+")
 #: Where one sentence of a note ends and the next begins.
 _SENTENCE = re.compile(r"[ \t]*\n+[ \t]*|(?<=[.!?])[ \t]+(?=[A-Z])")
 _HOOK = "the forbidden-commands hook"
@@ -149,9 +151,9 @@ def names(text: str, r: Refused) -> bool:
     return any(" ".join(why[i : i + WORDS]) in said for i in range(len(why) - WORDS + 1))
 
 
-def _says(text: str) -> str:
-    """What ``text`` holds besides refusal ids and punctuation."""
-    return _RID.sub("", text).strip(" \t\r\n;:-,.")
+def _says(text: str) -> bool:
+    """Whether ``text`` holds a word besides refusal ids: not "and", a bullet or a number."""
+    return any(w.lower() != "and" for w in _WORD.findall(_RID.sub(" ", text)))
 
 
 def _mention(text: str, rid: str) -> str:
@@ -170,7 +172,8 @@ def _reason(text: str, rid: str) -> str:
         end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
         segment = " ".join(text[own.start("ids") : end].split())
         reason = segment[len(heading) :].strip(" ;:-,.")
-        if i + 1 < len(marks):  # "A: x and B: y": the "and" belongs to neither
+        # "A: x and B: y": an "and" right before the next heading belongs to neither
+        if i + 1 < len(marks) and _JOINS.search(text, 0, end):
             reason = reason.removesuffix(" and").rstrip(" ;:-,.")
         if reason:
             parts.append(f"{rid}: {reason}")

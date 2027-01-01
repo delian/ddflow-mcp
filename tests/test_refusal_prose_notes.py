@@ -115,3 +115,23 @@ def test_a_note_of_bare_ids_gives_no_reason():
     assert _settled("RF00000001\nRF00000002: seen", ids=["RF00000001"]) == {
         "RF00000001": "named in a note of the lane"
     }
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "RF00000001 and RF00000002",
+        "RF00000001?",
+        "* RF00000001\n* RF00000002",
+        "1. RF00000001\n2. RF00000002",
+    ],
+    ids=["and", "question mark", "bullets", "numbers"],
+)
+def test_ids_with_no_word_give_no_reason(note):
+    assert _settled(note, ids=["RF00000001"]) == {"RF00000001": ""}
+
+
+def test_a_section_keeps_an_and_of_its_own():
+    got = _settled("RF00000001: read and; RF00000002: write", ids=["RF00000001"])
+
+    assert got["RF00000001"] == "the lane's reason: RF00000001: read and", got
