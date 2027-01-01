@@ -1,0 +1,8 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[resultcache]
+enabled = true
+keep_days = 14
+max_mb = 64
+reuse_failed = false
+probe_commands = ["pytest --version", "uv --version"]
+env_vars = []

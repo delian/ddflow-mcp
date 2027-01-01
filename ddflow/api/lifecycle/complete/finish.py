@@ -11,7 +11,6 @@ from ....core import outcome as O
 from ....core.events import parse_changelog
 from ....core.model import DONE
 from ....services import completion as CM
-from ....services import gate_accept as GA
 from ....services import leases as L
 from ....services import ledger as LG
 from ....services import phase_release as PR
@@ -36,14 +35,22 @@ from ..heartbeat import _commit_events, _inbox, _waiters
 from ..merge_pins import landed_unapproved
 from ..planning import plan_for
 from .approval import (
-    _ask_hint,
     _auto_complete_unavailable,
     _only_unavailable,
     _override_by_approval,
     _person_force,
     _spend_deferred,
 )
-from .checks import _failed_review, _na_map, _phase_suite, _refuted_extra, _umbrella_children
+from .checks import (
+    _closing_tail,
+    _failed_review,
+    _held_refusal,
+    _na_map,
+    _others_lease,
+    _phase_suite,
+    _refuted_extra,
+    _umbrella_children,
+)
 from .closing import (
     _already_completed,
     _close_arg_refusal,
@@ -55,18 +62,6 @@ from .closing import (
 )
 from .dispose import _dispose
 from .sha import _invalid_sha_outcome, _validated_completion_sha
-
-
-def _closing_tail(hard: bool, agent: str, it, gates: list[str], cfg=None) -> str:
-    """The close after the blockers: what lifts them. `gate_accept.person_only` names the route
-    for a person-only baseline-red partial ("Do NOT request an approval: ... `ddflow approve`"),
-    so the agent `_ask_hint` tail ("ask the operator to override these in chat") is dropped when
-    one of the unmet gates is that one (B-complete-refusal-contradicts-approval-advice)."""
-    if hard:
-        return "--force does not lift the review-gate blocker above."
-    if any(GA.person_only(it, g, cfg) for g in gates):
-        return "--force overrides, and the override is recorded."
-    return "--force overrides, and the override is recorded." + _ask_hint(agent)
 
 
 def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.Outcome:
@@ -112,7 +107,7 @@ def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.
 
 
 @log_view()  # one load, also for a caller that is no command
-def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion facet; the verdict is one story
+def complete(  # noqa: PLR0911, PLR0912, PLR0913, C901 -- one keyword per completion facet; the verdict is one story
     repo: Path,
     item: str,
     *,
@@ -179,6 +174,11 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
         if check:
             return O.nothing("item.checked", refusal.reason, check_only=True, id=item)
         return refusal
+    # As `merge` (Bddda807b51): completing releases the lease, here the holder's own work
+    # (B-complete-no-holder-check). `--check` reads on, and names it among what stands.
+    held = _others_lease(log, cfg, item, agent)
+    if held and not check:
+        return O.refused("item.completed", _held_refusal(item, held), id=item)
     umbrella = _umbrella_children(st, it)
     closed: list[str] = []
     tests = [regression_test] if isinstance(regression_test, str) else list(regression_test)
@@ -225,7 +225,9 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     hard = _failed_review(repo, cfg, st, item, v, umbrella)
     hard += CM._own_branch_unmerged(st, cfg, it, repo)
     if check:
-        return _check_report(item, v, hard, it, agent, cfg)
+        return _check_report(
+            item, v, hard + [_held_refusal(item, held)] * bool(held), it, agent, cfg
+        )
     if closing:
         # The one blocker the flag is about to clear; every other one still stands.
         v.blockers = [b for b in v.blockers if not b.startswith(CM.OPEN_BUG_BLOCKER)]
@@ -302,45 +304,53 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     refiled = refile_reported(log, cfg, item, CM.reported_against(st, item, cfg))
     waiting = _waiters(repo, item)  # before the release: see `release`
 
+    # Built before the locks: it asks git, and every other writer would wait for it.
+    done = {
+        "ledger": LG.git_facts(repo, sha, it),
+        "sha": sha,
+        "kind": it.kind,
+        "forced": forced,
+        "overridden": v.blockers if force else [],
+        **who,
+        **stamp,
+        # Optional: gates only the scheduled whole-suite run settles; not `forced`.
+        **CM.deferred_fields(v),
+        # Optional, like `changelog`: the sub-tasks a settled umbrella completed with.
+        **({"umbrella": umbrella} if umbrella else {}),
+        # Optional (B-complete-requires-model-even-when-recorded): the author model
+        # this judged against, and where it came from. The flag path has no session
+        # record to carry the id, so the event names both for any known source. A
+        # family-only author ([agent].family, a bare family after --model) records
+        # `author_family` instead: the family only, never a model id (DX-author-family).
+        **author_identity,
+        # Optional (D-export (4)): an absent key is the old shape, so an older ddflow
+        # folds this event exactly as before.
+        **({"changelog": entry} if entry else {}),
+        **_chore_event(v, st, cfg, it, repo),
+        # Optional, additive (no new event kind): the gates the ACTUAL diff excused,
+        # {gate: why}, so a required gate that did not run is accounted for on the
+        # durable record (B-na-required-gate). Absent = none excused.
+        **({"not_applicable": _na_map(v.na_evidence)} if v.na_evidence else {}),
+    }
     # Two calls at once must not both record: the state is read again under the item's lock.
     with _record_lock(repo, item):
         now = view_state(log).items[item]
         if now.state == DONE:
             _finish_cut_off(repo, log, cfg, item, agent)
             return _already_completed(now, pending, closing)
-        record_terminal(
-            log,
-            "item.completed",
-            item,
-            {
-                "ledger": LG.git_facts(repo, sha, it),
-                "sha": sha,
-                "kind": it.kind,
-                "forced": forced,
-                "overridden": v.blockers if force else [],
-                **who,
-                **stamp,
-                # Optional: gates only the scheduled whole-suite run settles; not `forced`.
-                **CM.deferred_fields(v),
-                # Optional, like `changelog`: the sub-tasks a settled umbrella completed with.
-                **({"umbrella": umbrella} if umbrella else {}),
-                # Optional (B-complete-requires-model-even-when-recorded): the author model
-                # this judged against, and where it came from. The flag path has no session
-                # record to carry the id, so the event names both for any known source. A
-                # family-only author ([agent].family, a bare family after --model) records
-                # `author_family` instead: the family only, never a model id (DX-author-family).
-                **author_identity,
-                # Optional (D-export (4)): an absent key is the old shape, so an older ddflow
-                # folds this event exactly as before.
-                **({"changelog": entry} if entry else {}),
-                **_chore_event(v, st, cfg, it, repo),
-                # Optional, additive (no new event kind): the gates the ACTUAL diff excused,
-                # {gate: why}, so a required gate that did not run is accounted for on the
-                # durable record (B-na-required-gate). Absent = none excused.
-                **({"not_applicable": _na_map(v.na_evidence)} if v.na_evidence else {}),
-            },
-            chain_ledger=cfg.lanes.chain_ledger,
-        )
+        # The holder is asked again under the append lock, with the record: a claim made while
+        # this completion was judged must not be released by it (B-complete-no-holder-check).
+        with log.transaction():
+            if held := _others_lease(log, cfg, item, agent):
+                _remember_declared_model(it, log, model, model_source)
+                return O.refused("item.completed", _held_refusal(item, held), id=item)
+            record_terminal(
+                log,
+                "item.completed",
+                item,
+                done,
+                chain_ledger=cfg.lanes.chain_ledger,
+            )
         L.release(log, item, note="completed")
         SF.settle_completed(log, st, cfg, item)
         said = keep_report(repo, item, agent=agent)

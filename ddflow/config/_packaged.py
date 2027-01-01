@@ -1,12 +1,12 @@
 """The packaged layer: `templates/default.d/` (or the single `default.toml`), read under every other layer (CE-defaults-file).
 
-The file is generated from the section declarations and pinned to them, so it normally says
+The files are generated from the section declarations and pinned to them, so they normally say
 what the dataclass defaults already say. Each knob is therefore COMPARED and only a value that
 differs goes through `Config._apply_knob`: coercing all of them costs more than the parse, on
 every load, for nothing (R555dc3c874). A differing value keeps the source name "default",
 because that is what the layer is to everything that asks whether anyone set a knob.
 
-The file is parsed once per process (`Config.load` runs several times per command). Until
+They are parsed once per process (`Config.load` runs several times per command). Until
 CE-defaults-source moves the values here the dataclasses are a complete fallback, so a file
 that can not be read, or a value no knob can take, warns and is passed over: refusing would
 also stop `ddflow pins regenerate`, the command that repairs it. A readable value that merely
@@ -20,6 +20,7 @@ import copy
 import functools
 import sys
 from dataclasses import fields
+from pathlib import Path
 from typing import Any
 
 from ..config_sections._layers import (
@@ -28,6 +29,7 @@ from ..config_sections._layers import (
     ConfigConflict,
     dropin_files,
     read_dropin_dir,
+    read_joined,
     read_toml,
 )
 
@@ -48,10 +50,18 @@ def _say(problem: str) -> None:
         print(f"ddflow: warning: {problem}; {_REPAIR}", file=sys.stderr)
 
 
+def _where() -> Path:
+    """The layout that is read, for a message: the folder when it holds files, else the single file."""
+    try:
+        return PACKAGED_DIR if dropin_files(PACKAGED_DIR) else PACKAGED_DEFAULTS
+    except OSError:
+        return PACKAGED_DIR
+
+
 def _say_drift(keys: list[str]) -> None:
     more = len(keys) - DRIFT_SHOWN
     named = ", ".join(keys[:DRIFT_SHOWN]) + (f" and {more} more" if more > 0 else "")
-    _say(f"the packaged {PACKAGED_DEFAULTS} is stale at {named}")
+    _say(f"the packaged {_where()} is stale at {named}")
 
 
 @functools.cache
@@ -60,8 +70,8 @@ def packaged() -> dict[str, Any]:
     `default.d` drop-in directory when it holds files, else the single `default.toml`."""
     source = PACKAGED_DIR  # what a failure names, from the probe on
     try:  # the probe is inside the try: an unreadable directory must warn, not crash
-        if dropin_files(PACKAGED_DIR):
-            return read_dropin_dir(PACKAGED_DIR)
+        if found := dropin_files(PACKAGED_DIR):
+            return read_joined(found) or read_dropin_dir(PACKAGED_DIR)
         source = PACKAGED_DEFAULTS
         return read_toml(source)
     except (OSError, ValueError, ConfigConflict) as exc:  # ValueError: bad UTF-8 or TOML
@@ -87,14 +97,14 @@ def _lay_section(cfg: Any, sec: str, table: dict[str, Any], drift: list[str]) ->
             have = getattr(target, knob)
             if isinstance(have, bool) is not isinstance(raw, bool):
                 want = "a boolean" if isinstance(have, bool) else f"a {type(have).__name__}"
-                bad = f"the packaged {PACKAGED_DEFAULTS} holds a bad {sec}.{knob}: not {want}"
+                bad = f"the packaged {_where()} holds a bad {sec}.{knob}: not {want}"
                 _say(f"{bad}; {_BUILT_IN}")
                 continue
             try:  # a copy: the parse is shared by every load in this process
                 cfg._apply_knob(sec, knob, copy.deepcopy(raw), "default", False)
                 drift.append(f"{sec}.{knob}")
             except (ValueError, TypeError) as exc:
-                bad = f"the packaged {PACKAGED_DEFAULTS} holds a bad {sec}.{knob}: {exc}"
+                bad = f"the packaged {_where()} holds a bad {sec}.{knob}: {exc}"
                 _say(f"{bad}; {_BUILT_IN}")
 
 
@@ -115,6 +125,6 @@ def apply_packaged(cfg: Any) -> None:
         elif isinstance(table, dict):
             _lay_section(cfg, sec, table, drift)
         else:
-            _say(f"the packaged {PACKAGED_DEFAULTS} holds a bad [{sec}]: not a table; {_BUILT_IN}")
+            _say(f"the packaged {_where()} holds a bad [{sec}]: not a table; {_BUILT_IN}")
     if drift:
         _say_drift(drift)

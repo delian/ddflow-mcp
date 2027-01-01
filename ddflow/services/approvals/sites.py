@@ -39,6 +39,8 @@ INFRASTRUCTURE: dict[str, int] = {
     # A refusal with NO approval route: an agent may not merge an item a same-clone peer holds
     # live (the operator recovering a crashed item is not an agent), so there is no verb to digest.
     "ddflow/api/lifecycle/merge.py:merge": 1,
+    # The same refusal on `complete`: no approval route, the holder releases or the lease lapses.
+    "ddflow/api/lifecycle/complete/checks.py:_others_lease": 1,
     # `gate cancel` reads the marker only to let a person end any lane's run; an agent ends its own
     # and is refused for another's, with no approval route: the owner or the operator does it.
     "ddflow/api/gates/_cancel.py:cancel": 1,

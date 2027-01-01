@@ -1,0 +1,4 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[freshness]
+warn_commits = 5
+block_commits = 0
