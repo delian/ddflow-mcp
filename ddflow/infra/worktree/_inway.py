@@ -145,7 +145,7 @@ def _moved(tree: Path, *args: str) -> list[tuple[str, str]]:
     found = []
     renames = ("--format=", "--name-status", "-M", "--diff-filter=R")
     raw = _git(tree, args[0], *renames[args[0] == "diff" :], *args[1:], z=True).out_bytes or b""
-    words = [w for w in (_name(r).strip("\n") for r in raw.split(b"\0")) if w]
+    words = [_name(r) for r in raw.split(b"\0") if r.strip(b"\n")]
     for old, new in zip(words[1::3], words[2::3], strict=True):
         a, b = Path(old).parent, Path(new).parent
         while a.name and a.name == b.name:
@@ -179,7 +179,8 @@ def written(tree: Path, rev: str, *, rebase: bool = False) -> tuple[set[str], st
         return _followed(paths, _moved(tree, "diff", ours) + _moved(tree, "diff", theirs)), rev
     replayed = f"{rev}..HEAD"
     each = _names(tree, "log", "--format=", "--name-only", "--no-renames", there, replayed)
-    paths = {p.strip("\n") for p in each}  # some answers part the commits with a line end
+    # a git may part the commits with a line end, and a name may have one of its own: look for both
+    paths = each | {p.strip("\n") for p in each}
     paths |= _diff(tree, there, "HEAD", rev) | (
         _diff(tree, there, "HEAD", result) if result else set()
     )

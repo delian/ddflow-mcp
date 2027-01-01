@@ -264,20 +264,23 @@ def test_a_link_to_a_folder_is_one_entry_and_not_followed(repo, tmp_path):
     assert WAY.lost_to(repo, "ddflow/T1") == ["local/link", "local/round"]
 
 
+@pytest.mark.parametrize("name", ["local.txt", "local.txt\n"])
 @pytest.mark.parametrize("keep_local", [False, True])
-def test_a_rebase_replays_a_file_that_a_later_commit_takes_back(repo, keep_local, monkeypatch):
+def test_a_rebase_replays_a_file_that_a_later_commit_takes_back(
+    repo, keep_local, name, monkeypatch
+):
     """Neither end has local.txt, a commit on the way does."""
     wt = _ignoring(repo)
     _land(wt, "src/before.py")
-    _base_adds(wt, "local.txt", "for a moment\n")
+    _base_adds(wt, name, "for a moment\n")
     _land(wt, "src/after.py")
-    _git(wt, "rm", "-q", "local.txt")
+    _git(wt, "rm", "-q", name)
     _git(wt, "commit", "-qm", "taken back")
-    at = _put(wt, "local.txt")
+    at = _put(wt, name)
     _land(repo, "src/a.py")
     out = _sync_by_rebase(repo, monkeypatch, keep_local=keep_local)
     if keep_local and out.data["status"] == "rebased":
-        at = at if at.exists() else Path(out.data["kept_copy"]) / "files/local.txt"
+        at = at if at.exists() else Path(out.data["kept_copy"]) / "files" / name
     else:
         assert out.data["status"] == "refused" and "local.txt" in out.reason
     assert at.exists() and at.read_text() == MINE
