@@ -140,12 +140,20 @@ def _trial(tree: Path, rev: str) -> str:
     return r.out.splitlines()[0].strip()
 
 
-def _moved(tree: Path, *args: str) -> list[tuple[str, str]]:
-    """The folders that the renames git lists for ``args`` lead from and to, the highest that fit."""
+def _replayed(tree: Path, rev: str, *how: str) -> list[str]:
+    """What git lists of each commit that a rebase onto ``rev`` replays, the oldest first."""
+    commits = _git(tree, "rev-list", "--reverse", "--no-merges", f"{rev}..HEAD").out
+    each = ("diff-tree", "--stdin", "--root", "--no-commit-id", "-r", *how)
+    return _words(_git(tree, *each, z=True, input=f"{commits}\n".encode())) if commits else []
+
+
+def _words(r: G.GitResult) -> list[str]:
+    return [_name(w) for w in (r.out_bytes or b"").split(b"\0") if w]
+
+
+def _moved(words: list[str]) -> list[tuple[str, str]]:
+    """The folders that git's list of renames leads from and to, the highest that fit."""
     found = []
-    renames = ("--format=", "--name-status", "-M", "--diff-filter=R")
-    raw = _git(tree, args[0], *renames[args[0] == "diff" :], *args[1:], z=True).out_bytes or b""
-    words = [_name(r) for r in raw.split(b"\0") if r.strip(b"\n")]
     for old, new in zip(words[1::3], words[2::3], strict=True):
         a, b = Path(old).parent, Path(new).parent
         while a.name and a.name == b.name:
@@ -169,32 +177,32 @@ def written(tree: Path, rev: str, *, rebase: bool = False) -> tuple[set[str], st
     Without it, every path that either side wrote counts, and every folder it may have followed. So it
     does for a ``rebase``, which first puts all of ``rev`` into the tree, then each commit of this side,
     one that a later commit takes back included."""
-    there = "--diff-filter=d"
+    there, renames = "--diff-filter=d", ("--name-status", "-M", "--diff-filter=R")
     theirs, ours = f"HEAD...{rev}", f"{rev}...HEAD"
     result = _trial(tree, rev)
     if result and not rebase:
         return _diff(tree, there, "HEAD", result), result
+    moved = _moved(_words(_git(tree, "diff", *renames, theirs, z=True)))
     if not rebase:
         paths = _diff(tree, there, theirs) | _diff(tree, there, ours)
-        return _followed(paths, _moved(tree, "diff", ours) + _moved(tree, "diff", theirs)), rev
-    replayed = f"{rev}..HEAD"
-    each = _names(tree, "log", "--format=", "--name-only", "--no-renames", there, replayed)
-    # a git may part the commits with a line end, and a name may have one of its own: look for both
-    paths = each | {p.strip("\n") for p in each}
+        return _followed(
+            paths, _moved(_words(_git(tree, "diff", *renames, ours, z=True))) + moved
+        ), rev
+    paths = set(_replayed(tree, rev, "--name-only", "--no-renames", there))
     paths |= _diff(tree, there, "HEAD", rev) | (
         _diff(tree, there, "HEAD", result) if result else set()
     )
-    moved = _moved(tree, "log", "--reverse", replayed) + _moved(tree, "diff", theirs)
-    return _followed(paths, moved), result or rev
+    return _followed(paths, _moved(_replayed(tree, rev, *renames)) + moved), result or rev
 
 
 def lost_to(tree: Path, rev: str, *, rebase: bool = False) -> list[str]:
     """The files of ``tree`` that git does not track and that merging ``rev`` in would replace. One that
-    says what the merge puts there loses nothing. Raises `GitError` or `OSError` when that cannot be told."""
+    says what the merge puts there loses nothing; in a ``rebase`` it does, when a later commit takes the
+    file back. Raises `GitError` or `OSError` when that cannot be told."""
     paths, result = written(tree, rev, rebase=rebase)
     found = _in_the_way(tree, paths)
     found = found - set(_index(tree)) if found else found
-    there = _commit(tree, result) if found else {}
+    there = _commit(tree, result) if found and not rebase else {}
     return sorted(
         p for p in found if p not in there or _on_disk(tree / p, tree, p, store=False) != there[p]
     )

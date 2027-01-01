@@ -264,7 +264,7 @@ def test_a_link_to_a_folder_is_one_entry_and_not_followed(repo, tmp_path):
     assert WAY.lost_to(repo, "ddflow/T1") == ["local/link", "local/round"]
 
 
-@pytest.mark.parametrize("name", ["local.txt", "local.txt\n"])
+@pytest.mark.parametrize("name", ["local.txt", "local.txt\n", "\n"])
 @pytest.mark.parametrize("keep_local", [False, True])
 def test_a_rebase_replays_a_file_that_a_later_commit_takes_back(
     repo, keep_local, name, monkeypatch
@@ -282,7 +282,7 @@ def test_a_rebase_replays_a_file_that_a_later_commit_takes_back(
     if keep_local and out.data["status"] == "rebased":
         at = at if at.exists() else Path(out.data["kept_copy"]) / "files" / name
     else:
-        assert out.data["status"] == "refused" and "local.txt" in out.reason
+        assert out.data["status"] == "refused" and name in out.reason
     assert at.exists() and at.read_text() == MINE
 
 
@@ -311,3 +311,25 @@ def test_a_rebase_is_followed_through_a_folder_renamed_and_renamed_back(repo, mo
     out = _sync_by_rebase(repo, monkeypatch)
     assert at.exists() and at.read_text() == MINE
     assert out.data["status"] == "refused" and "local/x.txt" in out.reason
+
+
+def test_a_rebase_takes_away_a_file_that_says_what_the_base_has(repo, monkeypatch):
+    """The branch added it and took it back, the base has the same text: the last commit deletes it."""
+    wt = _ignoring(repo)
+    _base_adds(wt, "local.txt", MINE)
+    _git(wt, "rm", "-q", "local.txt")
+    _git(wt, "commit", "-qm", "taken back")
+    at = _put(wt, "local.txt")
+    _land(repo, "src/a.py")  # else the two commits are one and the same
+    _base_adds(repo, "local.txt", MINE)
+    out = _sync_by_rebase(repo, monkeypatch)
+    assert at.exists() and at.read_text() == MINE
+    assert out.data["status"] == "refused" and "local.txt" in out.reason
+
+
+def test_a_rebase_past_an_odd_name_is_not_refused(repo, monkeypatch):
+    wt = _ignoring(repo)
+    _base_adds(wt, "\n", "x\n")
+    _land(repo, "src/a.py")
+    out = _sync_by_rebase(repo, monkeypatch)
+    assert out.data["status"] == "rebased", out.reason
