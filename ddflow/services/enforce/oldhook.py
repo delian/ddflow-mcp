@@ -6,11 +6,11 @@ Ports and adapters: the shell is asked through the process adapter, and only whe
 from __future__ import annotations
 
 import re
-import shutil
 from pathlib import Path
 
 from ...adapters import proc
 from ...adapters.digest import content_digest
+from ...adapters.fs import which
 
 
 def generated(check: str) -> re.Pattern[str]:
@@ -102,7 +102,7 @@ def _parses(script: str) -> bool:
     when there is no such shell to ask."""
     words = script.partition("\n")[0].removeprefix("#!").split()
     shell = next((w for w in words if Path(w).name in ("sh", "bash", "dash", "ksh", "zsh")), "")
-    found = shutil.which(shell) if shell else None
+    found = which(shell) if shell else None
     if not found:
         return True
     try:

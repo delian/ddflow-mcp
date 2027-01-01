@@ -24,7 +24,7 @@ from ...infra.paths import (
 )
 from ..backups import make_backup
 from ..install_info import running_from_source
-from . import oldhook as OLD
+from .oldhook import around, guard, unguarded, without
 from .precommit import (
     UnreadableYaml,
     _generated_args,
@@ -229,15 +229,13 @@ def _without_region(text: str, name: str) -> tuple[str, str]:
     head, mark, _ = text.partition(f"# ddflow:begin hooks/{name} ")
     if rest == text or not mark or not rest.startswith(head):
         return rest, ""
-    above, stays = OLD.unguarded(head)
-    return OLD.without(above, rest[len(head) :]), stays
+    above, stays = unguarded(head)
+    return without(above, rest[len(head) :]), stays
 
 
 def _around_old(text: str, name: str) -> tuple[str, str, str, bool]:
     template = _hooks()[name][0].splitlines()[2:]
-    return OLD.around(
-        text, HOOK_MARKER, [x for x in template if x.startswith("#")], _CHECK_FOR[name]
-    )
+    return around(text, HOOK_MARKER, [x for x in template if x.startswith("#")], _CHECK_FOR[name])
 
 
 def _save_old(repo: Path, hook: Path) -> str:
@@ -262,7 +260,7 @@ def _replace_old(repo: Path, hook: Path, name: str, region: str, existing: str, 
     shebang, before, after, met = _around_old(existing, name)
     if before and not before.endswith("\n"):
         before += "\n"
-    decides = OLD.guard(shebang + before) if before.strip() and not met else ""
+    decides = guard(shebang + before) if before.strip() and not met else ""
     try:
         saved = _save_old(repo, hook)
     except OSError as exc:
@@ -438,7 +436,7 @@ def uninstall(repo: Path) -> str:
                 out.append(_unsaved(hook, exc))
                 continue
             shebang, before, after, _ = _around_old(text, name)
-            rest = OLD.without(shebang + before, after)
+            rest = without(shebang + before, after)
             if rest == text:
                 out.append(f"REFUSED: {hook} only names ddflow's marker; leaving it alone")
                 continue
