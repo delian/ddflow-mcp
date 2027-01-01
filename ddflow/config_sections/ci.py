@@ -38,7 +38,9 @@ CI_KEEP_LOG_MODES = ("off", "failed", "always")
 
 def _one_in(v: object) -> str:
     """One in one would leave no place for a file that failed."""
-    return "" if v == 0 and type(v) is int else int_between(2, CI_FAILED_BEFORE_MAX)(v)
+    if v == 0 and type(v) is int:
+        return ""
+    return (why := int_between(2, CI_FAILED_BEFORE_MAX)(v)) and f"{why}, or 0 for none"
 
 
 @declare("ci")

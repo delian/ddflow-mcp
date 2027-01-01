@@ -1,2 +1,2 @@
-bytes = 7927
+bytes = 7979
 reason = "An ordinary change also runs the tests that failed most often before; three settings and their words."

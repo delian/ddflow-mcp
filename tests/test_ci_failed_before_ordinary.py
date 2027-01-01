@@ -5,6 +5,7 @@ budget the nearest half stays. A change whose tests all ran still counts as test
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace as NS
 
 import pytest
@@ -12,6 +13,7 @@ from _templates import installed_project
 from conftest import run_cli
 from helpers import git
 from test_ci_hub_deferral import _tests
+from test_ci_names_no_related_test import _hub
 from test_deferred_gates import _cfg, _write, branch, stubs  # noqa: F401
 
 from ddflow.infra.log import EventLog
@@ -197,6 +199,10 @@ def test_ddflow_tests_says_what_ci_takes_beside_them(branch):  # noqa: F811
     assert "1 file(s) above [gates].unit_tests_max_files = 1" in out, (
         "a whole-tree check runs the other"
     )
+    also = json.loads(run_cli(branch, "--json", "tests", "--base", "main")[1])["also_in_ci"]
+    assert also["tests"] == ["tests/test_often.py"] and also["kept"] == 1, (
+        "the added, not the reached"
+    )
     run_cli(branch, "config", "ci.failed_before", "0")
     assert "also takes" not in run_cli(branch, "tests", "--base", "main")[1]
 
@@ -227,7 +233,8 @@ def test_the_settings_reach_the_plan(branch):  # noqa: F811
 def test_one_place_in_one_is_refused(repo, value, fine):
     """It would leave no place for a file that failed."""
     installed_project(repo)
-    assert (run_cli(repo, "config", "ci.failed_before_new", value)[0] == 0) is fine
+    code, out, err = run_cli(repo, "config", "ci.failed_before_new", value)
+    assert (code == 0) is fine and ("or 0 for none" in out + err) is not fine
 
 
 def test_a_hook_that_cannot_take_test_files_still_means_the_whole_suite(branch, monkeypatch):  # noqa: F811
@@ -239,3 +246,14 @@ def test_a_hook_that_cannot_take_test_files_still_means_the_whole_suite(branch, 
     monkeypatch.setattr(CS, "run_command", lambda *_a: "")
     plan = _planned(branch)
     assert plan.scope == "full" and "cannot narrow its tests safely" in plan.why
+
+
+def test_a_hub_change_keeps_its_own_order_when_this_is_switched_off(branch, monkeypatch):  # noqa: F811
+    """`[ci].failed_before` is for an ordinary change, and its text says so; a hub change fills the
+    bound itself with what failed before."""
+    _tests(branch, "often")
+    git(branch, "branch", "-f", "main")
+    _hub(branch, monkeypatch)
+    plan = _planned(branch, "tests/test_often.py", most=2, places=0)
+    assert plan.narrowed and "tests/test_often.py" in plan.tests
+    assert "failed_before" not in plan.evidence()
