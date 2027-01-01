@@ -177,6 +177,36 @@ def not_an_answer(row: dict[str, Any], answer: str) -> bool:
     return row["type"] == QUESTION and not row["options"] and answer in dict(NO_CHOICES)
 
 
+#: What is said of an answer that is none of the options its question offers.
+OWN_WORDS = "own words, no option chosen"
+#: The one word that leaves a question open.
+LATER = "later"
+
+
+def own_words(row: dict[str, Any]) -> bool:
+    """Whether the person answered a question with options in their own words: the outcome is then
+    the engine's word and none of the options, so nobody takes the answer for one."""
+    return row["type"] == QUESTION and bool(row["options"]) and row["outcome"] == ANSWERED
+
+
+def not_their_words(row: dict[str, Any], answer: str, offered: tuple[str, ...] | None) -> str:
+    """Why ``answer``, which is none of the question's options, is not recorded as words of the
+    person, or "". ``offered``: the labels of the dialog that an agent opened for it. A transcript
+    does not tell a picked label from typed text, so what equals a label is a label; and words typed
+    beside other choices than the recorded ones are about those."""
+    qid = row["id"]
+    again = f"{qid} stays open: show them what `ddflow approvals ask {qid}` prints, unaltered"
+    if answer.strip().rstrip(".!").casefold() == LATER:
+        return f"the person said {LATER!r}: {qid} stays open"
+    if offered is None:
+        return f"the dialog for {qid} was no plain choice of one option; {again}"
+    if answer in offered:
+        return f"{answer!r} is a label the dialog had and {qid} does not offer; {again}"
+    if row["options"] and sorted(offered) != sorted(map(str, row["options"])):
+        return f"the dialog for {qid} had other options than the question; {again}"
+    return ""
+
+
 def surfaced(row: dict[str, Any]) -> str:
     """The exact text put to the person. The transcript scanners filter on the ask id, and a
     stored question does not carry its own, so it is embedded here."""
@@ -344,7 +374,7 @@ def why_not(row: dict[str, Any], agent: str, holds: bool, cfg: Config, now: floa
 
 
 def answer_text(row: dict[str, Any]) -> str:
-    """The person's words: the chosen option, or the free text."""
+    """The chosen option, or the person's words (`own_words` tells which, where both can be)."""
     return row["answer"] or row["outcome"]
 
 

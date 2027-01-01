@@ -286,7 +286,7 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
 ) -> dict[str, Any]:
     """Record a person's answer. Raises `AskRefused` unless every invariant holds. Returns the
     folded row. ``outcome`` is approved/denied for an approval, one of the options for a
-    question that has them, else 'answered' with the free text in ``text``; ``digest`` is what
+    question that has them, else 'answered' with the free text in ``text`` (also for one with options, where the channel proves the person's own words); ``digest`` is what
     the person saw."""
     if actor.source not in ANSWER_SOURCES:
         raise AskRefused(
@@ -300,7 +300,8 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
         if row is None:
             raise AskRefused(f"no ask {ask_id}")
         now = _now(now)
-        _check_answerable(row, actor, outcome, digest, code, text, now)
+        proven = bool(proof) and via in PROVES_WORDS
+        _check_answerable(row, actor, outcome, digest, code, text, now, proven)
         human = actor.source == "terminal" or actor.can(CAP_APPROVE)
         _record_answer(
             log,
@@ -328,7 +329,9 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
         return dict(get(_state(log), ask_id) or {})
 
 
-def _check_answerable(row, actor, outcome, digest, code, text, now) -> None:
+def _check_answerable(row, actor, outcome, digest, code, text, now, proven=False) -> None:
+    """``proven``: the channel keeps a proof of the person's own words, which may then answer a
+    question with options too, as what they are (outcome `ANSWERED_WORD`), never as an option."""
     ask_id = row["id"]
     state = status(row, now)
     if state == EXPIRED:
@@ -348,7 +351,8 @@ def _check_answerable(row, actor, outcome, digest, code, text, now) -> None:
                 "look at what is being approved and present its digest"
             )
     elif row["options"]:
-        if outcome not in row["options"]:
+        own_words = proven and outcome == ANSWERED_WORD and text and text not in row["options"]
+        if outcome not in row["options"] and not own_words:
             raise AskRefused(f"{ask_id} is answered with one of: {', '.join(row['options'])}")
     elif outcome != ANSWERED_WORD or not text:
         # free text goes in `text` (redacted in the log), never in the compared `outcome`
@@ -486,6 +490,8 @@ def verdict(state, subject: str, digest: str, now: float | None = None) -> Verdi
 #: when its channel registered one and it says yes: an answer line written by hand claims any
 #: level it likes.
 LEVEL_VERIFIERS: dict[str, Callable[[dict[str, Any], Config], bool]] = {}
+#: The channels whose verifier also proves the words of a person who chose none of the options.
+PROVES_WORDS: set[str] = set()
 #: An existing channel-specific assurance exception, consulted only for sibling status.
 ASSURANCE_EXCEPTIONS: dict[str, Callable[[dict[str, Any], Config, int], bool]] = {}
 
