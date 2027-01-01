@@ -216,5 +216,16 @@ def test_a_folder_that_cannot_be_read_stops_the_merge_with_its_name(repo):
         r = _merge(repo, wt)
     finally:
         at.parent.chmod(0o755)
-    assert not r.ok and not r.attempted and "could not tell" in r.err and "local/shut" in r.err
+    # root reads it all the same, and then the file in it is named
+    assert not r.ok and not r.attempted and "local/shut" in r.err
     assert at.read_text() == MINE
+
+
+def test_a_link_to_a_folder_is_one_entry_and_not_followed(repo, tmp_path):
+    wt = _ignoring(repo)
+    _base_adds(wt, "local", "the branch's\n")
+    _put(tmp_path, "elsewhere/.git/HEAD")
+    (repo / "local").mkdir()
+    (repo / "local/link").symlink_to(tmp_path / "elsewhere")
+    (repo / "local/round").symlink_to(repo / "local")
+    assert WAY.lost_to(repo, "ddflow/T1") == ["local/link", "local/round"]

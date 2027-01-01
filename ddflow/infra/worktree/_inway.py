@@ -38,6 +38,7 @@ def _is_there(at: Path) -> bool:
 
 
 def _is_folder(at: Path) -> bool:
+    """A folder of its own; a link to one is an entry like a file and is never walked."""
     return at.is_dir() and not at.is_symlink()
 
 
