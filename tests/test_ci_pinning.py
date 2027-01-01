@@ -371,8 +371,7 @@ def _scripts(job: str) -> str:
 
 def test_the_release_job_ends_within_githubs_limit():
     """B-github-runs-whole-suite-beyond-job-limit."""
-    runs = [ln for ln in _scripts("verify").splitlines() if "test" in ln and "uv" in ln]
-    assert [ln for ln in runs if "pytest" in ln] == RELEASE_TESTS
+    assert [ln for ln in _scripts("verify").splitlines() if "pytest" in ln] == RELEASE_TESTS
     assert not re.search(
         r"\b(unittest|tox|nox|pre-commit)\b|ddflow (ci|gate) run", _scripts("verify")
     )
@@ -394,6 +393,11 @@ def test_the_release_job_ends_within_githubs_limit():
 )
 def test_every_other_release_check_stays(job, check):
     assert check in _scripts(job)
+
+
+def test_no_step_of_the_release_job_can_be_skipped_or_fail_unheard():
+    for step in PUBLISH["jobs"]["verify"]["steps"]:
+        assert not {"if", "continue-on-error"} & set(step), step
 
 
 def test_the_suite_that_left_the_release_job_runs_before_a_push():
