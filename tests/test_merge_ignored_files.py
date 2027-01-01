@@ -436,3 +436,21 @@ def test_a_file_is_followed_through_a_rename_of_each_side_in_turn(repo, old_git,
     out = _sync_by_rebase(repo, monkeypatch)
     assert at.exists() and at.read_text() == MINE
     assert out.data["status"] == "refused" and "final/local.txt" in out.reason
+
+
+def test_a_rebase_that_moves_another_file_onto_such_a_one_is_refused(repo, monkeypatch):
+    """The base has old/local.txt and new/local.txt; the replayed rename of old to new brings them together."""
+    for n in range(4):
+        _put(repo, f"old/f{n}.txt").write_text(f"file {n}\n" * 5)
+    _git(repo, "add", "old")
+    _git(repo, "commit", "-qm", "a folder")
+    wt = _ignoring(repo)
+    _git(wt, "mv", "old", "new")
+    _git(wt, "commit", "-qm", "renamed")
+    _base_adds(repo, "old/local.txt", "another text\n")
+    _base_adds(repo, "new/local.txt", MINE)
+    at = _put(wt, "new/local.txt")
+    _git(repo, "config", "merge.directoryRenames", "true")
+    out = _sync_by_rebase(repo, monkeypatch)
+    assert at.exists() and at.read_text() == MINE
+    assert out.data["status"] == "refused" and "new/local.txt" in out.reason

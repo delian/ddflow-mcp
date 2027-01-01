@@ -206,16 +206,17 @@ def written(tree: Path, rev: str, *, rebase: bool = False) -> tuple[set[str], st
 
 def _settled(tree: Path, rev: str) -> dict[str, Blob]:
     """What a rebase onto ``rev`` puts in the tree and no replayed commit touches again: neither its path
-    nor a folder that one of them, or ``rev``, renames, which would take the file along."""
+    nor a folder that a rename of one of them, or of ``rev``, leaves or leads into: it takes files along
+    and brings others."""
     renames = ("--name-status", "-M", "--diff-filter=R")
     theirs = _moved(_words(_git(tree, "diff", *renames, f"HEAD...{rev}", z=True)))
     moved = _in_turn(_moved(_replayed(tree, rev, *renames)), theirs)
     touched = _followed(set(_replayed(tree, rev, "--name-only", "--no-renames")), moved)
-    left = tuple(old for old, _ in moved)
+    folders = tuple(folder for pair in moved for folder in pair)
     return {
         p: blob
         for p, blob in _commit(tree, rev).items()
-        if p not in touched and not p.startswith(left)
+        if p not in touched and not p.startswith(folders)
     }
 
 
