@@ -165,10 +165,16 @@ def _sub_open_at(text: str, n: int, k: int) -> bool:
     return (text[k] in "$<>" and k + 1 < n and text[k + 1] == "(") or _ansi_at(text, n, k)
 
 
+#: What stands in a line for an unquoted substitution: a word, or the part of one, that the line does
+#: not show (B1915a5d7f5). Every guard reads `$` as a variable and `?` as a pattern, and a quote
+#: that follows it starts as it did (a lone `$` would make `$'...'` of it).
+_UNSEEN = "$?"
+
+
 def _scan(text: str) -> tuple[list[str], list[str]]:
     """Split `text` at the newlines that ARE command separators, and note the interiors of the
-    `$(` ... `)` / backquoted command substitutions (whose commands run as commands). A newline
-    is data only inside a quote's literal body; a single-quoted `$(` or backtick is data. A
+    `$(` ... `)` / backquoted command substitutions (whose commands run as commands); `_UNSEEN`
+    takes the place of each in its line. A newline is data only inside a quote's literal body; a single-quoted `$(` or backtick is data. A
     comment (`#` to end of line) is data too: its characters are dropped from the lines, so a
     `;` or reserved word inside one is not a command (a `` `# ... ; git push` `` body is a
     comment, not a command -- critic #1, backtick comment)."""
@@ -177,6 +183,7 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
     drop = [False] * n
     bodies: list[str] = []
     sub_close: set[int] = set()
+    unseen: set[int] = set()
 
     i = 0
     while i < n:
@@ -200,6 +207,7 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
             k2 = _find_body(text, n, bodies, sub_close, i + 1, "`")
             bodies.append(text[i + 1 : k2])
             drop[i : min(k2 + 1, n)] = [True] * (min(k2 + 1, n) - i)
+            unseen.add(i)
             i = k2 + 1
         elif _sub_open_at(text, n, i):
             if _ansi_at(text, n, i):
@@ -208,6 +216,7 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
                 end = min(_sub_body(text, n, bodies, sub_close, i), n)
                 # an unclosed `$(` / `<(` / `>(` does not grow the line masks
                 drop[i:end] = [True] * (end - i)  # the body is captured in `bodies`, not inline
+                unseen.add(i)
                 i = end
         else:
             i += 1
@@ -218,6 +227,8 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
         if ch == "\n" and cut[i]:
             lines.append("".join(cur))
             cur = []
+        elif i in unseen:
+            cur.append(_UNSEEN)
         elif not drop[i]:
             cur.append(ch)
     if cur:
