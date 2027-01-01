@@ -284,10 +284,14 @@ def test_the_whole_log_is_not_read_while_others_wait_for_the_lock(repo, asked, m
 
     monkeypatch.setattr(EventLog, "transaction", transaction)
     monkeypatch.setattr(EventLog, "read_all", read_all)
+    real_events = LV.view_events
+
+    def view_events(log):
+        read.append(bool(held))
+        return real_events(log)
+
     for module in (LV, DEC):
-        monkeypatch.setattr(
-            module, "view_events", lambda log: read.append(bool(held)) or [], raising=False
-        )
+        monkeypatch.setattr(module, "view_events", view_events, raising=False)
     _add(repo, ask=asked, decision="Else.")
     assert True not in read
 
