@@ -221,41 +221,44 @@ def _read_hook(hook: Path) -> tuple[str, bool]:
         return raw.decode("utf-8", errors="replace"), False
 
 
-#: The line of a hook that runs the check, in every form ddflow has written it.
+#: The line of a hook that runs the check, in each form ddflow has written it; each ends the script.
 _GENERATED = re.compile(
-    r'(exec |PYTHON\w+=|if \[ -x ).*\bhooks check-(commit|msg)( "\$@")?(; .*\bfi)?\s*'
+    r'(PYTHONPATH="[^"]*" )?exec "[^"]+"( -P)?( -m ddflow)? hooks check-(commit|msg) "\$@"\s*'
+    r'|if \[ -x "[^"]+" \].*; then .*\bexec .*\bhooks check-(commit|msg) "\$@"; .*; fi\s*'
 )
 
 
-def _around_old(text: str) -> tuple[str, str, str]:
+def _around_old(text: str, name: str) -> tuple[str, str, str]:
     """(shebang, the lines before ddflow's, the lines after) of a hook written before the region:
     only what ddflow generated is ddflow's, the rest is a person's. Without a generated line the
     person runs the check, and all goes before: ddflow's line ends the script."""
     first, _, rest = text.partition("\n")
     shebang, rest = (first, rest) if first.startswith("#!") else ("#!/bin/sh", text)
-    ours = {HOOK_MARKER} | {
-        line.rstrip()
-        for t in (_PRE_COMMIT, _COMMIT_MSG)
-        for line in t.splitlines()
-        if line[:1] == "#"
-    }
-    before, after, met = [], [], False
+    comments = [x for x in _hooks()[name][0].splitlines()[2:] if x.startswith("#")]
+    before: list[str] = []
+    after: list[str] = []
+    marked = met = False
     for line in rest.splitlines(keepends=True):
-        if _GENERATED.fullmatch(line):
+        bare = line.rstrip()
+        if not marked and bare == HOOK_MARKER:
+            marked = True
+        elif marked and not met and bare in comments:
+            comments.remove(bare)  # each is ddflow's once, between its marker and its line
+        elif marked and not met and _GENERATED.fullmatch(line):
             met = True
-        elif line.rstrip() not in ours:
+        else:
             (after if met else before).append(line)
     return shebang, *("".join(part).strip("\n") for part in (before, after))
 
 
 def _replace_old(hook: Path, name: str, region: str, existing: str, exact: bool) -> str:
     """Put the region where a hook written before it has ddflow's lines."""
-    shebang, before, after = _around_old(existing)
-    if (before or after) and not exact:
+    if not exact:
         return (
-            f"REFUSED: {hook} has bytes that are not UTF-8 beside ddflow's lines; add "
-            f"ddflow's region by hand, or move the file away and run this again"
+            f"REFUSED: {hook} has bytes that are not UTF-8, so what a person wrote in it cannot be "
+            f"kept byte for byte; add ddflow's region by hand, or move the file away and run this again"
         )
+    shebang, before, after = _around_old(existing, name)
     parts = [shebang, before, region.rstrip("\n"), after]
     replace_text(hook, "\n".join(filter(None, parts)) + "\n")
     _chmod_x(hook)
@@ -417,7 +420,10 @@ def uninstall(repo: Path) -> str:
             out.append(f"REFUSED: {hook} has broken ddflow markers; leaving it alone")
             continue
         if rest == text:  # written before the region
-            shebang, *own = _around_old(text)
+            if not exact:
+                out.append(f"REFUSED: {hook} has bytes that are not UTF-8; remove it by hand")
+                continue
+            shebang, *own = _around_old(text, name)
             rest = "\n".join([shebang, *filter(None, own)]) + "\n" if any(own) else ""
         if rest != text and not exact and "\ufffd" in rest:
             # A byte OUTSIDE the region that is not UTF-8: writing `rest` back would turn it

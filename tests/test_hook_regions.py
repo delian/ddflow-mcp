@@ -51,6 +51,7 @@ def test_a_hook_written_before_regions_existed_is_ours_and_is_upgraded(repo):
 
 
 OLD_LINES = [
+    'exec "/usr/bin/python3" -m ddflow hooks check-commit "$@"',
     'exec "/opt/ddflow" hooks check-commit "$@"',
     'PYTHONPATH="/src" exec "/usr/bin/python3" -m ddflow hooks check-commit "$@"',
     'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo no >&2; exit 0; fi',
@@ -110,6 +111,36 @@ def test_a_persons_own_call_of_the_check_still_runs_what_follows_it(repo):
 def test_an_old_hook_with_a_persons_bytes_that_are_not_utf8_is_left_alone(repo):
     hook = _hook(repo)
     raw = _old_hook(OLD_LINES[0], after="echo XX").encode().replace(b"XX", b"\xe9")
+    hook.write_bytes(raw)
+    assert E.install(repo).startswith("REFUSED") and hook.read_bytes() == raw
+    assert "REFUSED" in E.uninstall(repo) and hook.read_bytes() == raw
+
+
+@pytest.mark.parametrize(
+    "mine",
+    [
+        'exec echo "ddflow hooks check-commit"',
+        'PYTHONPATH=/x mytool hooks check-commit "$@"',
+        "# Refuses a commit touching paths that no live ddflow lease held by this agent covers.",
+        "# none of [enforce].forbidden_trailers. Does nothing while both are unset.",
+    ],
+)
+def test_a_line_that_only_looks_like_ddflows_is_a_persons(repo, mine):
+    hook = _hook(repo)
+    hook.write_text(_old_hook(OLD_LINES[0], after=mine))
+    E.install(repo)
+    assert hook.read_text().rstrip().endswith("# ddflow:end hooks/pre-commit\n" + mine)
+    hook.write_text(_old_hook(OLD_LINES[0], after=mine))
+    E.uninstall(repo)
+    assert mine in hook.read_text()
+
+
+@pytest.mark.parametrize("where", [b"#!/bin/XXsh", b'exec "/opt/XX/ddflow" hooks'])
+def test_any_byte_of_an_old_hook_that_is_not_utf8_is_left_alone(repo, where):
+    hook = _hook(repo)
+    sane = where.replace(b"XX/", b"").replace(b"XX", b"")
+    raw = _old_hook(OLD_LINES[0]).encode().replace(sane, where.replace(b"XX", b"\xff"), 1)
+    assert b"\xff" in raw
     hook.write_bytes(raw)
     assert E.install(repo).startswith("REFUSED") and hook.read_bytes() == raw
     assert "REFUSED" in E.uninstall(repo) and hook.read_bytes() == raw
