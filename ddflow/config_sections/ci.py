@@ -30,6 +30,8 @@ CI_MAX_FAILED_RANGE = (1, 100_000)
 CI_MAX_TAILS_RANGE = (0, 10_000)
 CI_TAIL_LINES_RANGE = (1, 10_000)
 CI_LINE_CHARS_RANGE = (1, 100_000)
+#: The bounds of `[ci].failed_before` (0: none).
+CI_FAILED_BEFORE_RANGE = (0, 10_000)
 #: `[ci].keep_log`'s values.
 CI_KEEP_LOG_MODES = ("off", "failed", "always")
 
@@ -270,6 +272,11 @@ class CiConfig:
             "tests/test_mcp_parity.py",
         ],
         doc="Test-file globs a selected `ddflow ci run` (see `tests_scope`) runs for EVERY item in addition to the tests its change reaches, plus any test file declaring `ALWAYS = True` at module level. They are the repo-wide guards and pins (the constants ratchet, the layering guard, golden snapshots, the setup-ops and loop transcripts, the README table pins, the tool budget, CLI/MCP parity: the ones that have broken main past a selection; measured about 30 s plus the loop transcript's one long test). Left out of the default for their cost, add them when they bite: `tests/test_architecture_guards.py` (18 s), `tests/test_compat*.py`, `tests/test_uc_surf_registry_rule_transcript.py` (37 s): their input is the whole code base, so no import closure can know a change affects them. Recorded in the gate evidence as `always` (count, files) and `always_s` (the seconds they cost); an empty closure still runs the whole suite (which holds them). Empty list: only the selection (and any `ALWAYS = True` file) runs.",
+    )
+    failed_before: int = knob(
+        20,
+        doc="How many test files a selected `ddflow ci run` of an ordinary change (no hub module, no test infrastructure) takes beside the tests the change reaches: those that failed for the most items before, whatever the items changed, one in five of them a test file added lately (default 20; 0 = none). They catch what breaks far from the change. They come ON TOP of `[gates].unit_tests_max_files`, so a run can take that many files more than it; the run's record and `ddflow tests` say how many are above it. A change that reaches more files than that bound then runs the nearest half of the bound, and the tests it changes or that declare `GOVERNS`. With too few failures on record to fill the places no reached test is given up. Change it for the project (`ddflow config ci.failed_before 40`), for this machine (add --local), per run (DDFLOW_CI_FAILED_BEFORE), or over MCP with `ddflow_configure`.",
+        check=int_between(*CI_FAILED_BEFORE_RANGE),
     )
     preflight: list[str] = knob(
         factory=list,

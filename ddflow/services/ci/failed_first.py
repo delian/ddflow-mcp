@@ -24,7 +24,7 @@ every fifth place for a test file added lately, which had no time to fail. What 
 goes to the nearest.
 
 An ordinary change (`beside`, CI-failed-before-for-ordinary-changes) keeps the tests it reaches and
-takes the same order beside them, for a fifth of the budget. Over 36 red mains with one known culprit
+takes the same order beside them, for `[ci].failed_before` files on top of the budget. Over 36 red mains with one known culprit
 that runs a failing file for 27, the nearest alone for 20. A change that reaches more than the budget
 keeps the nearest half: that pays for the rest, and lost none of the 20. One that reaches less keeps
 them all, since a run that left a reached test out is no pass.
@@ -259,23 +259,23 @@ def _often(
 
 
 def beside(
-    sel: Any, failed: Collection[str], added: Collection[str], most: int,
+    sel: Any, failed: Collection[str], added: Collection[str], most: int, places: int,
     runs_anyway: Collection[str], over: bool,
 ) -> tuple[list[str], list[str]]:  # fmt: skip
     """(the reached tests to run, the tests to run beside them) for an ordinary change of which
-    ``sel`` (a `Selection`) holds what it reaches, ``over`` the budget ``most`` or not: see the
-    module, "An ordinary change". Nothing is added without a budget to take a fifth of, or for a
-    change of layout and comments. No reached test is given up while the history is too short to
-    fill its places."""
+    ``sel`` (a `Selection`) holds what it reaches within the budget ``most`` and, when it is
+    ``over`` it, what is past it: see the module, "An ordinary change". ``places`` is
+    `[ci].failed_before`. Nothing is added for a change of layout and comments. No reached test is
+    given up while the history is too short to fill the places."""
     paths = [t.path for t in sel.tests]
-    places = 0 if sel.neutral else most // SHARE
+    places = 0 if sel.neutral else places
 
     def taken(kept: list[str]) -> list[str]:
         free = set(sel.known).difference(kept, runs_anyway)
         return list(islice(_often(free, failed, added, fill=False), places))
 
     if over and places:
-        half = {*sel.near[: most // 2], *(t.path for t in sel.tests if _is_top(t))}
+        half = {*sel.near[: (most + 1) // 2], *(t.path for t in sel.tests if _is_top(t))}
         kept = [t for t in paths if t in half]
         often = taken(kept)
         if len(often) == places:

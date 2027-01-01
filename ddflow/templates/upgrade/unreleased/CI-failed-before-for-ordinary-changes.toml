@@ -2,5 +2,5 @@
 kind = "feature"
 key = "ci-failed-before-beside-the-reached"
 why = "The test files nearest to a change by import miss what it breaks far away: of 36 red mains on record with one known culprit, a selected ci run held a failing file for 20."
-effect = "A selected ci run also takes the test files that failed for the most items before, a fifth of [gates].unit_tests_max_files on top of it. A change that reaches more test files than that budget runs the nearest half of the budget instead of all of it, and stays partial; one within the budget runs every reached test as before. No knob changes; gates.unit_tests_max_files scales both."
+effect = "A selected ci run also takes the [ci].failed_before test files (default 20) that failed for the most items before, on top of [gates].unit_tests_max_files. A change that reaches more test files than that bound runs the nearest half of it instead of all of it, and stays partial; one within it runs every reached test as before. The record and `ddflow tests` say how many files are above the bound."
 impact = "additive"

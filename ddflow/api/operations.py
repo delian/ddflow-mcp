@@ -30,6 +30,7 @@ from ..core.plain import plain
 from ..infra import fsio
 from ..infra import worktree as W
 from ..infra.store import Store
+from ..services import ci_scope as CS
 from ..services import cleanup as CL
 from ..services import companions as C
 from ..services import enforce as E
@@ -43,6 +44,7 @@ from ..services import testscope as TSC
 from ..services import testselect as TS
 from ..services import workers as WK
 from ..services.cadence import DueContext, due_all, first_runs
+from ..services.ci import failed_first as FF
 from ..services.cleanup import salvage as SV
 from ..services.gates import load_gates, parallel_test_advice
 from ..services.roadmap_review.due import PASS_NAMES as ROADMAP_PASSES
@@ -500,6 +502,7 @@ def relevant_tests(
     data["command"], auto = WK.resolve(data["command"], cfg, len(files))
     if auto:
         data["workers"] = {"n": auto.n, **auto.inputs}
+    data["also_in_ci"] = CS.also_in_ci(cfg, tree, sel, FF.failed_most(st.items.values()))
     data["full_suite"] = WK.resolve(data["full_suite"], cfg)[0]
     if not show_full:  # the whole-suite command is the merge queue's and the phase end's
         data["full_suite"], data["advice"] = "", ""
