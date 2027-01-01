@@ -37,6 +37,7 @@ from ddflow.core.model import fold
 from ddflow.core.schedule import plan
 from ddflow.infra.log import EventLog
 from ddflow.services import leases as LEASES
+from ddflow.services.lanes import owner_scope as OS
 from ddflow.services.orchestrator import (
     Act,
     action_row,
@@ -398,6 +399,9 @@ def _own_recovery_lanes(repo: Path, monkeypatch) -> None:
     from test_lane_owner_epoch import _controller
 
     _controller(monkeypatch, repo.parent, "s-recovery-controller", PROC.current_pid())
+    # These tests are about admission; which owner counts as dead is judged, against the
+    # recovery pass, in tests/test_dispatch_owner_alive.py.
+    monkeypatch.setattr(OS, "refusal", lambda *_args: "")
 
 
 def _committed_paused_worktree(repo: Path) -> Path:

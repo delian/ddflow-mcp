@@ -291,7 +291,7 @@ def test_release_sh_checks_the_impact_and_the_surface_before_the_suite() -> None
     text = (ROOT / "scripts" / "release.sh").read_text()
     impact = text.index("release_impact.py check")
     surface = text.index("tests/compat/test_surface.py")
-    suite = text.index("pytest tests/ -q")
+    suite = text.index("python scripts/release_tests.py")
     assert impact < suite and surface < suite, "cheap refusals come before the twelve-minute suite"
     for option in ("alias", "upgrade manifest", 'impact = "breaking"', "DECLARED"):
         assert option in text[surface:suite], f"the refusal does not name its option: {option}"
