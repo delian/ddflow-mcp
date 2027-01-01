@@ -16,6 +16,7 @@ from _templates import installed_project
 from conftest import run_cli
 from helpers import git
 
+from ddflow.api import pin_carry as PCA
 from ddflow.api import pin_evidence as PEV
 from ddflow.api import pin_files as PF
 from ddflow.config import Config
@@ -29,6 +30,7 @@ from ddflow.services import pins_cover as PC
 from ddflow.services import pins_evidence as PE
 from ddflow.services import pins_same as PS
 from ddflow.services.approvals import policy as PO
+from ddflow.services.approvals.canon import Canon
 from ddflow.services.ask import engine as E
 
 #: Writes each OUT as the lines of its IN, in their order.
@@ -240,6 +242,25 @@ def test_another_recipe_is_never_covered(proj):
     assert _untouched(proj, ask) and "- mine" not in (proj / "other.txt").read_text()
 
 
+@pytest.mark.parametrize(
+    "now, same",
+    [
+        ("b:3, a:4", True),
+        ("a:1, b:9", True),
+        ("a:1", False),
+        ("a:1, b:2, c:3", False),
+        ("a:1, c:2", False),
+    ],
+)
+def test_a_set_of_recipes_is_the_same_in_any_order_and_no_other_is(now, same):
+    def canon(stale: str, state: str) -> Canon:
+        return Canon("pins.regenerate", "bot", args={"only": "", "stale": stale}, state=state)
+
+    was = canon("a:1, b:2", "s1")
+    row = {"canon": was.json(), "digest": was.digest()}
+    assert PCA.asked_as(row, canon(now, "s2")) == (was if same else None)
+
+
 def test_another_set_of_recipes_is_never_covered(proj):
     ask = _asked(proj, only="", all_pins=True)  # demo alone is stale
     _add(proj, "mine", "k03", name="in3.txt")
@@ -274,7 +295,7 @@ def test_the_same_text_in_one_of_two_like_blocks_is_another_change(repo):
 )
 def test_a_file_that_comes_goes_or_is_no_text_is_only_itself(repo, then, now):
     a, b = (PS.keep(repo, {"f": sides}, {}) for sides in (then, now))
-    assert PS.difference(repo, a, b) and PS.difference(repo, a, a) == ""
+    assert "1 file(s)" in PS.difference(repo, a, b) and PS.difference(repo, a, a) == ""
 
 
 def test_what_the_tree_held_unapproved_is_part_of_the_change(repo):

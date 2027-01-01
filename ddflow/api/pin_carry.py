@@ -20,8 +20,8 @@ from .pin_evidence import Previews
 
 
 def _names(stale: str) -> list[str]:
-    """The recipes of a `--all` listing, without the digest of each (`pin_all.listing`)."""
-    return [part.partition(":")[0] for part in stale.split(", ")]
+    """The recipes of a `--all` listing (`pin_all.listing`), whatever the digest and place of each."""
+    return sorted(part.partition(":")[0] for part in stale.split(", "))
 
 
 def asked_as(row: dict[str, Any], canon: Canon) -> Canon | None:
