@@ -9,6 +9,7 @@ from ...core import outcome as O
 from ...core import progress as PR
 from ...infra import worktree as W
 from ...services import gates as G
+from ...services.gates import handover as HO
 from ...services.gates import running as RUN
 from ...services.gates import suite_shape as SS
 from ._autosync import before_gate
@@ -200,5 +201,6 @@ def _refuse_before_start(log, cfg, repo, st, it, gate, agent, cwd, *, synced: bo
     twin = _refuse_live_twin(repo, it.id, gate, cwd)
     if twin is not None:
         return twin
+    synced = synced and not HO.result_pending(repo, it.id, gate)  # a kept result is of this tree
     stop = before_gate(repo, cfg, it, it.id, gate, agent, cwd) if synced else None
     return stop if stop is not None else _refuse_repeated_failure(log, cfg, st, it.id, gate, cwd)

@@ -18,48 +18,57 @@ from __future__ import annotations
 import json
 import re
 import sys
+from importlib import import_module
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from ...adapters import env, fsio, proc
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
 from ...core.events import SkewRefused, is_older
 from ...infra.log import running_version
-from .. import upgrade_notice as UN
 from . import running as RUN
 
 #: Set in the fresh process, which must not hand over again.
 TAKING_UP = "DDFLOW_HANDOVER"
 #: Seconds the fresh process may take to record a finished result.
 RECORD_TIMEOUT_S = 1800
+#: Seconds a lease renewal through a fresh process may take.
+RENEW_TIMEOUT_S = 60
+#: Tries of a fresh process that met a package half replaced, and the pause between two.
+TRIES = 5
+PAUSE_S = 3.0
 
 __all__ = [
-    "RECORD_TIMEOUT_S",
     "TAKING_UP",
-    "Kept",
+    "KeptResult",
     "SkewRefused",
-    "drop",
+    "drop_result",
     "hand_over",
-    "keep",
-    "taken_up",
+    "keep_result",
+    "preload",
+    "recorded_outcome",
+    "renew_fresh",
+    "result_pending",
+    "taken_up_result",
 ]
 
 
-class Kept(NamedTuple):
+class KeptResult(NamedTuple):
     result: str
     evidence: dict[str, Any]
     started_on: str
     started_at: str
 
 
-def _file(repo: Path, item: str, gate: str, agent: str) -> Path:
+def _kept_file(repo: Path, item: str, gate: str, agent: str) -> Path:
     name = ".".join(re.sub(r"[^A-Za-z0-9_-]", "_", part) for part in (item, gate, agent))
     return Path(repo) / ".ddflow" / "local" / "handover" / f"{name}.json"
 
 
-def keep(repo: Path, item: str, gate: str, agent: str, kept: Kept) -> None:
+def keep_result(repo: Path, item: str, gate: str, agent: str, kept: KeptResult) -> None:
     """Best effort: a result that cannot be kept is still recorded the usual way."""
-    path = _file(repo, item, gate, agent)
+    path = _kept_file(repo, item, gate, agent)
     body = {**kept._asdict(), "version": running_version()}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,24 +77,51 @@ def keep(repo: Path, item: str, gate: str, agent: str, kept: Kept) -> None:
         return
 
 
-def drop(repo: Path, item: str, gate: str, agent: str) -> None:
-    _file(repo, item, gate, agent).unlink(missing_ok=True)
+def drop_result(repo: Path, item: str, gate: str, agent: str) -> None:
+    _kept_file(repo, item, gate, agent).unlink(missing_ok=True)
 
 
-def taken_up(log, repo: Path, item: str, gate: str) -> Kept | None:
+def result_pending(repo: Path, item: str, gate: str) -> bool:
+    """Whether this process was started to record a kept result, or one waits for such a run:
+    the branch is then not synced first, which would make the result out of date."""
+    if env.SystemEnv().get(TAKING_UP):
+        return True
+    stem = _kept_file(repo, item, gate, "")
+    return any(stem.parent.glob(f"{stem.stem}*.json"))
+
+
+def recorded_outcome(log, item: str, gate: str, started_at: str) -> str:
+    """The outcome the log holds for the run started at ``started_at``, "" when none: a
+    refusal after it hit a follow-up write, and nothing is handed over or run again."""
+    said = ""
+    for event in log.read_all():
+        if event.subject != item or event.data.get("gate") != gate or event.ts < started_at:
+            continue
+        kind = event.kind.removeprefix("gate.")
+        if kind in ("passed", "failed", "partial", "unavailable", "skipped"):
+            said = kind
+    return said
+
+
+def taken_up_result(log, repo: Path, item: str, gate: str) -> KeptResult | None:
     """The kept result of a run of this agent's that recorded its start and no outcome."""
     try:
-        body = json.loads(_file(repo, item, gate, log.agent_id).read_text("utf-8"))
-        kept = Kept(**{name: body[name] for name in Kept._fields})
-    except (OSError, ValueError, KeyError, TypeError):
+        body = json.loads(_kept_file(repo, item, gate, log.agent_id).read_text(encoding="utf-8"))
+        kept = KeptResult(**{name: body[name] for name in KeptResult._fields})
+    except (ValueError, KeyError, TypeError):
+        drop_result(repo, item, gate, log.agent_id)  # damaged: never taken for a result
+        return None
+    except OSError:
         return None
     if not isinstance(kept.evidence, dict):
+        drop_result(repo, item, gate, log.agent_id)
         return None
     started = False
     for event in log.read_all():
         if event.subject != item or event.data.get("gate") != gate:
             continue
         if event.kind != "gate.started" and event.ts >= kept.started_at:
+            drop_result(repo, item, gate, log.agent_id)  # settled since: the file is history
             return None
         started = started or (
             event.kind == "gate.started"
@@ -95,14 +131,20 @@ def taken_up(log, repo: Path, item: str, gate: str) -> Kept | None:
     return kept if started else None
 
 
+def preload() -> None:
+    """Load what a hand-over needs while the package is still the one this process runs: called
+    before the command starts. At module level it closes an import cycle with the gates package."""
+    import_module("ddflow.services.upgrade_notice")
+
+
 def _newer_installed() -> str:
-    installed = UN.installed_version()
+    installed = import_module("ddflow.services.upgrade_notice").installed_version()
     return installed if installed and is_older(running_version(), installed) else ""
 
 
 def hand_over(repo: Path, item: str, gate: str, agent: str, refused: SkewRefused) -> O.Outcome:
     """Have a fresh process record the kept result, and answer what it answers."""
-    kept = _file(repo, item, gate, agent)
+    kept = _kept_file(repo, item, gate, agent)
     for marker in RUN.live_runs(repo, item):  # this run is over: its successor is no twin
         if marker.gate == gate and marker.pid == proc.current_pid():
             RUN.clear_started(marker)
@@ -113,18 +155,10 @@ def hand_over(repo: Path, item: str, gate: str, agent: str, refused: SkewRefused
             f"After upgrading ddflow, record it with `{again}`."
         )
         return O.refused("gate.run", why, id=item, gate=gate, outcome="", evidence={})
-    words = ["--repo", str(repo), "--agent", agent, "--json", "gate", "run", item, gate]
-    child = proc.run(
-        [sys.executable, "-P", "-m", "ddflow", *words],
-        env={**env.SystemEnv().snapshot(), TAKING_UP: "1"},
-        capture_output=True,
-        text=True,
-        timeout=RECORD_TIMEOUT_S,
-    )
-    try:
-        data = dict(json.loads(child.stdout))
-    except (ValueError, TypeError):
-        why = f"{refused}\nThe newer ddflow could not record the result kept in {kept}: {child.stderr[-2000:]}"
+    child, data = _record_afresh(repo, item, gate, agent)
+    if data is None:
+        said = child.stderr[-2000:]
+        why = f"{refused}\nThe newer ddflow could not record the result kept in {kept}: {said}"
         return O.refused("gate.run", why, id=item, gate=gate, outcome="", evidence={})
     data.pop("schema", None)
     refusal = data.pop("refusal", None) or {}
@@ -134,3 +168,38 @@ def hand_over(repo: Path, item: str, gate: str, agent: str, refused: SkewRefused
         exit=child.returncode,
         reason=str(refusal.get("reason", "")),
     )
+
+
+def _new_process(repo: Path, agent: str, words: list[str], timeout_s: int):
+    """A new ddflow process of the package now installed, as ``agent``."""
+    return proc.run(
+        [sys.executable, "-P", "-m", "ddflow", "--repo", str(repo), "--agent", agent, *words],
+        env={**env.SystemEnv().snapshot(), TAKING_UP: "1"},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout_s,
+    )
+
+
+def _record_afresh(repo: Path, item: str, gate: str, agent: str):
+    """(the last try, its answer or None). A package half replaced answers nothing readable, or
+    refuses as two versions at once: tried again a few times."""
+    for left in range(TRIES - 1, -1, -1):
+        child = _new_process(repo, agent, ["--json", "gate", "run", item, gate], RECORD_TIMEOUT_S)
+        try:
+            data = dict(json.loads(child.stdout))
+        except (ValueError, TypeError):
+            data = None
+        half = data is None or (child.returncode == O.NOTHING and "two versions" in child.stdout)
+        if not half or not left:
+            break
+        CLOCK.sleep(PAUSE_S)
+    return child, data
+
+
+def renew_fresh(repo: Path, item: str, agent: str) -> None:
+    """Renew ``agent``'s lease on ``item`` through a newer ddflow, when one is installed."""
+    if _newer_installed() and not env.SystemEnv().get(TAKING_UP):
+        _new_process(repo, agent, ["heartbeat", item], RENEW_TIMEOUT_S)

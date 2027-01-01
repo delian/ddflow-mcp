@@ -346,7 +346,8 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
             env=_nested_ci_caller_env(g, agent, caller),
         )
 
-    if (held := HO.taken_up(log, repo, item, gate)) is None:
+    HO.preload()
+    if (held := HO.taken_up_result(log, repo, item, gate)) is None:
         with tmp_scope.scope_for(repo, caller):
             result, ev = run_watching_git(
                 gdef,
@@ -360,7 +361,9 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
         ev["started_tree_sha"] = started_on
         ev["ran_in"] = ran_in
         ev.update(KF.child_kill_evidence(cfg, ev))
-        HO.keep(repo, item, gate, log.agent_id, HO.Kept(result, ev, started_on, started_at))
+        HO.keep_result(
+            repo, item, gate, log.agent_id, HO.KeptResult(result, ev, started_on, started_at)
+        )
     else:
         result, ev, started_on, started_at = held
         ran_in = ev.get("ran_in") or {}
@@ -370,8 +373,10 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
             *finished, rerun_failed, run_resolved, started_on, started_at, result, ev, ran_in
         )
     except HO.SkewRefused as refused:
-        return HO.hand_over(repo, item, gate, log.agent_id, refused)
-    HO.drop(repo, item, gate, log.agent_id)
+        if not (said := HO.recorded_outcome(log, item, gate, started_at)):
+            return HO.hand_over(repo, item, gate, log.agent_id, refused)
+        done = said, ev, ev.get("reason", "")  # only what follows the outcome was refused
+    HO.drop_result(repo, item, gate, log.agent_id)
     return done
 
 

@@ -13,13 +13,18 @@ from __future__ import annotations
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _templates import installed_project
 
 from ddflow.adapters import env as ENV
 from ddflow.adapters import proc
+from ddflow.config import Config
+from ddflow.core import clock
 from ddflow.infra.log import EventLog
+from ddflow.services import leasekeep
+from ddflow.services.gates import handover as HO
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,18 +47,29 @@ def _ddflow(copy: Path, repo: Path, *argv: str) -> tuple[int, str]:
     return p.returncode, p.stdout + p.stderr
 
 
-def _project(repo: Path, copy: Path, version: str) -> None:
+def _raise(copy: Path, version: str, fmt: int = 0) -> str:
+    """The shell lines that make ``copy`` a newer ddflow."""
+    lines = f"sed -i 's/^__version__ = .*/__version__ = \"{version}\"/' {copy}/ddflow/__init__.py\n"
+    if fmt:
+        lines += f"sed -i 's/^FORMAT_LEVEL = .*/FORMAT_LEVEL = {fmt}/' {copy}/ddflow/__init__.py\n"
+    return lines
+
+
+def _project(
+    repo: Path, copy: Path, version: str, fmt: int = 0, newer_at: Path | None = None
+) -> None:
     """A gate whose command counts its runs, raises the copy to ``version`` and lets that newer
     ddflow write to the log, as a merge of main does under a running lane."""
     installed_project(repo)
     (repo / ".ddflow" / "config.toml").write_text(
         '[worktree]\nenabled = false\n[gate.unit_tests]\ncommand = "sh .gate.sh"\n'
     )
-    newer = f"PYTHONPATH={copy} {sys.executable} -P -m ddflow --repo {repo} --agent newer"
+    raised = newer_at or copy  # elsewhere: another machine's upgrade, nothing new on disk here
+    newer = f"PYTHONPATH={raised} {sys.executable} -P -m ddflow --repo {repo} --agent newer"
     (repo / ".gate.sh").write_text(
         "echo ran >> ran.log\n"
-        f"sed -i 's/^__version__ = .*/__version__ = \"{version}\"/' {copy}/ddflow/__init__.py\n"
-        f"DDFLOW_RUNNING_GATE= {newer} session note --text newer >newer.log 2>&1\n"
+        + _raise(raised, version, fmt)
+        + f"DDFLOW_RUNNING_GATE= {newer} session note --text newer >newer.log 2>&1\n"
     )
     (repo / ".gitignore").write_text("*.log\n")
     proc.run(["git", "-C", str(repo), "add", "-A"], check=True)
@@ -83,3 +99,127 @@ def test_a_newer_ddflow_arriving_mid_run_still_records_the_result_once(repo, tmp
     assert done.kind == "gate.passed" and done.data["gate"] == "unit_tests", done
     assert (repo / "ran.log").read_text() == "ran\n"  # the command was not run again
     assert not list((repo / ".ddflow" / "local" / "handover").glob("*.json"))
+
+
+def test_a_newer_format_level_arriving_mid_run_is_handed_over_too(repo, tmp_path):
+    copy = _copy(tmp_path)
+    _project(repo, copy, "99.0.0", fmt=99)
+
+    code, said = _ddflow(copy, repo, "gate", "run", "T1", "unit_tests")
+
+    assert code == 0, said
+    assert [e.kind for e in _outcomes(repo)] == ["gate.passed"]
+    assert (repo / "ran.log").read_text() == "ran\n"
+
+
+def _refused_for_want_of_a_newer_one(repo: Path, tmp_path: Path) -> Path:
+    copy, other = _copy(tmp_path), _copy(tmp_path / "other")
+    _project(repo, copy, "99.0.0", newer_at=other)
+
+    code, said = _ddflow(copy, repo, "gate", "run", "T1", "unit_tests")
+
+    (kept,) = (repo / ".ddflow" / "local" / "handover").glob("*.json")
+    assert code == 3 and str(kept) in said and "gate run T1 unit_tests" in said, said
+    assert not _outcomes(repo)
+    return copy
+
+
+def test_with_no_newer_ddflow_the_result_is_kept_and_a_later_run_records_it(repo, tmp_path):
+    copy = _refused_for_want_of_a_newer_one(repo, tmp_path)
+    proc.run(["sh", "-c", _raise(copy, "99.0.0")], check=True)  # the upgrade
+
+    code, said = _ddflow(copy, repo, "gate", "run", "T1", "unit_tests")
+
+    assert code == 0, said
+    assert [e.kind for e in _outcomes(repo)] == ["gate.passed"]
+    assert (repo / "ran.log").read_text() == "ran\n"  # not tested again
+
+
+def test_a_kept_result_of_a_tree_that_moved_on_is_never_a_pass(repo, tmp_path):
+    copy = _refused_for_want_of_a_newer_one(repo, tmp_path)
+    proc.run(["sh", "-c", _raise(copy, "99.0.0")], check=True)
+    (repo / "more.py").write_text("x = 1\n")
+    proc.run(["git", "-C", str(repo), "add", "more.py"], check=True)
+    proc.run(["git", "-C", str(repo), "commit", "-qm", "more"], check=True)
+
+    code, said = _ddflow(copy, repo, "gate", "run", "T1", "unit_tests")
+
+    assert code == 3 and "superseded" in said, said
+    assert not _outcomes(repo)
+
+
+def _log(repo: Path) -> EventLog:
+    installed_project(repo)
+    return EventLog(repo, "lane")
+
+
+def _kept(at: str = "9999") -> HO.KeptResult:
+    return HO.KeptResult("passed", {"exit": 0}, "abc+clean", at)
+
+
+def test_a_file_without_its_start_in_the_log_is_not_taken_up(repo):
+    log = _log(repo)
+    HO.keep_result(repo, "T1", "unit_tests", "lane", _kept())
+
+    assert HO.taken_up_result(log, repo, "T1", "unit_tests") is None
+
+
+def test_a_run_settled_since_and_a_damaged_file_are_dropped(repo):
+    log = _log(repo)
+    log.append("gate.started", "T1", {"gate": "unit_tests"})
+    HO.keep_result(repo, "T1", "unit_tests", "lane", _kept(clock.now_iso()))
+    assert HO.taken_up_result(log, repo, "T1", "unit_tests") is not None
+    started_at = clock.now_iso()
+    HO.keep_result(repo, "T1", "unit_tests", "lane", _kept(started_at))
+    log.append("gate.failed", "T1", {"gate": "unit_tests", "reason": "x"})
+
+    assert HO.recorded_outcome(log, "T1", "unit_tests", started_at) == "failed"
+    assert HO.taken_up_result(log, repo, "T1", "unit_tests") is None
+    folder = repo / ".ddflow" / "local" / "handover"
+    assert not list(folder.glob("*.json"))
+    HO.keep_result(repo, "T1", "unit_tests", "lane", _kept())
+    next(folder.glob("*.json")).write_text("{not json")
+    assert HO.taken_up_result(log, repo, "T1", "unit_tests") is None and not list(
+        folder.glob("*.json")
+    )
+
+
+def _answers(monkeypatch, *answers: tuple[int, str]) -> list:
+    asked: list = []
+    left = iter(answers)
+
+    def fresh(repo, agent, words, timeout_s):
+        asked.append(words)
+        code, out = next(left)
+        return SimpleNamespace(returncode=code, stdout=out, stderr="")
+
+    monkeypatch.setattr(HO, "_new_process", fresh)
+    monkeypatch.setattr(HO, "PAUSE_S", 0)
+    monkeypatch.setattr(HO, "_newer_installed", lambda: "99.0.0")
+    return asked
+
+
+def test_a_package_half_replaced_is_tried_again_a_few_times(repo, monkeypatch):
+    done = '{"schema": "gate_run@1", "id": "T1", "gate": "unit_tests", "outcome": "passed"}'
+    asked = _answers(monkeypatch, (1, "Traceback"), (2, '{"refusal": "two versions"}'), (0, done))
+
+    got = HO.hand_over(repo, "T1", "unit_tests", "lane", HO.SkewRefused("newer"))
+
+    assert got.exit == 0 and got.data["outcome"] == "passed" and len(asked) == 3
+    asked = _answers(monkeypatch, *[(1, "Traceback")] * HO.TRIES)
+    got = HO.hand_over(repo, "T1", "unit_tests", "lane", HO.SkewRefused("newer"))
+    assert got.exit == 3 and len(asked) == HO.TRIES
+
+
+def test_a_lease_is_renewed_through_the_newer_ddflow(repo, monkeypatch):
+    asked = _answers(monkeypatch, (0, ""))
+
+    def refused(*_args, **_kwargs):
+        raise HO.SkewRefused("newer")
+
+    monkeypatch.setattr(leasekeep.L, "renew", refused)
+    it = SimpleNamespace(id="T1", lease=SimpleNamespace(holder="lane"))
+
+    leasekeep.keeper(EventLog(repo, "lane"), Config(), it)()
+
+    assert asked == [["heartbeat", "T1"]]
