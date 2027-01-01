@@ -346,11 +346,12 @@ def test_an_old_bug_that_names_no_test_ids_is_sighted_once_by_a_run(
 ):
     title = f"{D.BUG_TITLE}tests/test_n.py fails (1 test(s))"
     EventLog(repo).append("bug.found", "BOLD", {"title": title, "summary": title})
-    project("BAD", {"tests/test_n.py": BAD.format("n")})
+    project("BAD", {"tests/test_n.py": BAD.format("n") + "\n\n" + BAD.format("m")})
     with monkeypatch.context() as broken:
         broken.setattr(CD, "record", lambda *_a, **_kw: (_ for _ in ()).throw(Died()))
         with pytest.raises(Died):
             cirun.deferred(repo, run=True)
-    assert len(_events(repo, "bug.found")) == 2
+    _filed, sighted = _events(repo, "bug.found")
+    assert "test_n.py::test_n" in str(sighted.data) and "test_n.py::test_m" in str(sighted.data)
     cirun.deferred(repo, run=True)
     assert [b.id for b in _bugs(repo)] == ["BOLD"] and len(_events(repo, "bug.found")) == 2
