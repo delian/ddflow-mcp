@@ -101,7 +101,7 @@ def test_an_unknown_section_name_is_refused_by_config(proj):
     assert run_cli(proj, "config", "session.agent_brief_off", "nonsense")[0] != 0
 
 
-def test_the_ceiling_cuts_the_item_part_down_to_a_pointer_and_never_the_rules(proj):
+def test_the_ceiling_cuts_neither_the_rules_nor_the_name_of_a_decision(proj):
     run_cli(
         proj,
         "decision",
@@ -119,14 +119,14 @@ def test_the_ceiling_cuts_the_item_part_down_to_a_pointer_and_never_the_rules(pr
     assert "decisions" in whole["sections"] and whole["over"] is False
     run_cli(proj, "config", "session.agent_brief_max_chars", str(len(whole["brief"]) - 20))
     cut = json.loads(run_cli(proj, "--json", "brief", "--for-agent", "a", "T1")[1])
-    assert "pins regenerate" in cut["brief"] and len(cut["brief"]) < len(whole["brief"])
+    assert "pins regenerate" in cut["brief"] and "80 columns" in cut["brief"]
     run_cli(proj, "config", "session.agent_brief_max_chars", "10")
     tiny = json.loads(run_cli(proj, "--json", "brief", "--for-agent", "a", "T1")[1])
     assert "pins regenerate" in tiny["brief"] and tiny["over"] is True
     assert "lessons" not in tiny["sections"]
-    # cut to nothing, the pointer to the decisions that bind the item stays
+    # no room for its text: the decision that binds the item is named all the same
     assert "decision applicable T1" in tiny["sections"]["decisions"]
-    assert 'id="D-wide"' not in tiny["brief"]
+    assert "D-wide" in tiny["sections"]["decisions"] and "80 columns" not in tiny["brief"]
 
 
 def test_the_ceiling_leaves_a_short_brief_whole(proj):
@@ -279,7 +279,7 @@ def test_pinned_decisions_come_first_whatever_the_cap(proj):
     run_cli(proj, "config", "session.agent_brief_decisions", "1")
     ids = _decision_ids(brief(proj)[1])
     assert ids[0] == "D-standing" and "D-op-match" not in ids
-    assert "1 more not shown" in brief(proj)[1]
+    assert "D-op-match: title D-op-match" in brief(proj)[1]
 
 
 def test_unknown_pinned_ids_do_not_widen_the_cap(proj):

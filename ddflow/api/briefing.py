@@ -23,27 +23,20 @@ from ..services import searchcore as SC
 from ..services import testrun as TR
 from ..services.guidance import charter as CH
 from ..services.guidance import inject as GI
-from ..views.markdown import BRIEF_DECISION_CHARS
 from ._base import _load
 
 
-def _decision_lines(cfg, st, item: str) -> tuple[list[str], int]:
-    """The decisions that govern the item, one fenced line each (cut as `brief` cuts them),
-    ranked by `agent_brief.decision_order`, and how many there are."""
+def _decisions(cfg, st, item: str) -> list[AB.Decision]:
+    """The decisions that govern the item, ranked by `agent_brief.decision_order`."""
     applied = GI.for_item(cfg, st, item).applied
     operator = {d.id for d in st.decisions.values() if PV.decision_origin(d).trust == PV.OPERATOR}
     pins = [i for i in cfg.session.agent_brief_pin_decisions if i in st.decisions]
-    lines = []
+    found = []
     for did in AB.decision_order(applied, pins, operator):
-        if did not in st.decisions:
-            continue
-        d = st.decisions[did]
-        text = d.decision
-        if len(text) > BRIEF_DECISION_CHARS:
-            text = text[:BRIEF_DECISION_CHARS].rsplit(" ", 1)[0] + " …"
-        line = "- " + PV.fence("decision", d.id, f"**{d.title}** — {text}", PV.decision_origin(d))
-        lines.append(line + (f"  (SUPERSEDED by {d.superseded_by})" if d.superseded_by else ""))
-    return lines, len(lines)
+        if (d := st.decisions.get(did)) is not None:
+            old = f"SUPERSEDED by {d.superseded_by}: " if d.superseded_by else ""
+            found.append(AB.Decision(d.id, old + d.title, d.decision, PV.decision_origin(d)))
+    return found
 
 
 def _lessons(cfg, store, st, query: str, count: int) -> list[AB.Lesson]:
@@ -91,7 +84,6 @@ def agent_brief(
         return O.failed("brief", f"no item {item!r}: `ddflow list` shows the ids", text="")
     try:
         tmpl = P.resolve("agent_brief", repo, P.overrides_from(cfg))
-        decisions, total = _decision_lines(cfg, st, item)
         charter = CH.block(st, cfg, item=item)
         facts = AB.Facts(
             agent=for_agent,
@@ -116,8 +108,7 @@ def agent_brief(
                 if x
             ),
             rules=[charter] if charter else [],
-            decisions=decisions,
-            decisions_all=total,
+            decisions=_decisions(cfg, st, item),
             lessons=_lessons(
                 cfg,
                 store,
@@ -127,10 +118,11 @@ def agent_brief(
             ),
         )
         pinned = len({i for i in cfg.session.agent_brief_pin_decisions if i in st.decisions})
-        shown = max(cfg.session.agent_brief_decisions, pinned)
-        facts.decisions = decisions[: max(0, shown)]
+        facts.decision_quotes = max(0, cfg.session.agent_brief_decisions, pinned)
         size = LBS.sizing(cfg.session, HR.detect(os.environ))
         off = [*cfg.session.agent_brief_off, *(LBS.LEAN_OFF if size.lean else ())]
+        room = cfg.session.agent_brief_decision_chars
+        facts.decision_room = min(room, size.cap) if size.cap else room  # a small window: less
         facts.lean_note = LBS.LEAN_NOTE if size.lean else ""
         got = AB.render(tmpl, facts, off=off, max_chars=size.cap)
     except P.TemplateError as exc:
