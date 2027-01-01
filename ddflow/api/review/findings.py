@@ -11,6 +11,7 @@ from ...infra.log._lock import AppendLockTimeout
 from ...services import gates as GD
 from ...services import review as RV
 from ...services.gates.outcomes import _review_evidence
+from ...services.gates.rounds import BASE_ROUND
 from ...services.review import parse_claim as PC
 from ..review_supersede import carry
 from .delta import _last_head
@@ -482,7 +483,9 @@ def _track_rerun_raised(evidence: dict[str, Any], prior: dict[str, Any], best) -
 _SETTLED = ("refuted", "confirmed")
 
 
-_DELTA_KEYS = ("delta_from", "delta_raised", "delta_reraised", "delta_findings", "full_coverage")
+_DELTA_KEYS = (
+    "delta_from", "delta_raised", "delta_reraised", "delta_findings", "full_coverage", BASE_ROUND,
+)  # fmt: skip
 
 
 def _hold(outcome: str, reason: str, untriaged: int, say) -> tuple[str, str]:
