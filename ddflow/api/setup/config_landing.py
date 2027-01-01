@@ -11,12 +11,12 @@ process."""
 
 from __future__ import annotations
 
-import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ...adapters.toml import DEFAULT as TOML
 from ...config import Config
 from ...core import outcome as O
 from ...infra import worktree as W
@@ -65,7 +65,7 @@ class Plan:
 
 def _said(settings: str, key: str) -> str:
     """What the settings file says of ``key``."""
-    at: Any = tomllib.loads(settings)
+    at: Any = TOML.loads(settings)
     for part in key.split("."):
         if not isinstance(at, dict) or part not in at:
             return "not set (the default holds)"
