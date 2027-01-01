@@ -9,7 +9,8 @@ Raising it on purpose: add ONE new file `tests/code_size_raises/<item id>.toml` 
     bytes = 4200
     reason = "why this code has to exist"
 
-`bytes` is how much the change may add in all. Only raise files that are NEW in the change
+`bytes` is how much the change adds in all; a number more than `MARGIN` above that is refused, since it
+would let the change grow unseen (B-size-raise-accepts-any-number). Only raise files that are NEW in the change
 count, so an old one licenses nothing. Deleting or merging code needs no file.
 """
 
@@ -24,6 +25,8 @@ from ...adapters import toml as TOML
 SOURCE = "ddflow"
 #: One file per raise, so parallel changes never conflict.
 RAISES = "tests/code_size_raises"
+#: Bytes a raise may be above the growth; a constant, since only this repository runs the guard.
+MARGIN = 200
 
 
 def base_commit(repo: Path, branches: tuple[str, ...] = ("main", "origin/main")) -> str:
@@ -143,6 +146,32 @@ def _refusal(repo: Path, base: str, before: int, now: int, allowed: int) -> str:
     )
 
 
+def _is_batch(repo: Path, base: str) -> bool:
+    """Whether the tree holds more than one change (the merge queue's batch): more than one merge since
+    ``base`` of something that is not on the main branch. The first parent is where it was merged to."""
+    r = G.run(repo, "rev-list", "--merges", "--parents", f"{base}..HEAD")
+    merged = [line.split()[2:] for line in r.out.splitlines()] if r.ok else []
+    return sum(any(not G.is_ancestor(repo, p, base) for p in ps) for ps in merged) > 1
+
+
+def _too_much(repo: Path, base: str, allowed: int, added: int) -> str:
+    """That the raise files allow more than the change adds, and all that is to be done about it."""
+    new = [f"{RAISES}/{p.name}" for p in _new_raises(repo, base)]
+    name = f"{RAISES}/{item_of(repo, base)}.toml"
+    name = name if name in new else new[0]
+    gone = new if added <= 0 else [n for n in new if n != name]
+    todo = [f"delete {', '.join(gone)}"] if gone else []
+    if added > 0:
+        todo.append(
+            f"write {name} with exactly these two lines, saying why in place of <why>:\n"
+            f'bytes = {added}\nreason = "<why>"'
+        )
+    return (
+        f"the new raise files allow {allowed} bytes and this change adds {added}: a raise is what the "
+        f"change adds, so that it cannot grow further unseen. To repair it, {' and '.join(todo)}"
+    )
+
+
 def problems(repo: Path, base: str = "") -> list[str]:
     """What breaks the ratchet for the work tree against ``base`` (default: `base_commit`);
     [] when it holds."""
@@ -151,4 +180,7 @@ def problems(repo: Path, base: str = "") -> list[str]:
     allowed, bad = raised(repo, base)
     if now - before > allowed:
         bad.append(_refusal(repo, base, before, now, allowed))
+    elif allowed and allowed > now - before + MARGIN and not _is_batch(repo, base):
+        # not of a batch: one change can delete what another adds, and each was judged on its own before
+        bad.append(_too_much(repo, base, allowed, now - before))
     return bad
