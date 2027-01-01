@@ -1,0 +1,5 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[agents]
+detect = true
+detect_max_rows = 200
+detect_process_depth = 6

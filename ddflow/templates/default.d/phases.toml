@@ -1,0 +1,4 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[phases]
+needs_apply_default = "phase"
+locked_needs = []

@@ -1,0 +1,13 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[loops]
+max_claims_per_item = 3
+max_transient_per_item = 10
+max_gate_flaps = 4
+max_reopens = 2
+max_repeated_failures = 3
+max_duplicate_items = 2
+no_progress_window = 60
+wait_cycle = true
+wait_cycle_shown = 5
+wait_alarm_s = 1200
+on_detect = "warn"

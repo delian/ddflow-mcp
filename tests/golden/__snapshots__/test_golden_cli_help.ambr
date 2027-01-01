@@ -1037,8 +1037,8 @@
   
   positional arguments:
     value                 the value, when --set is used; or `KEY VALUE` with no --set (ddflow config
-                          review.max_rounds 0 --local); or `defaults`, to print the packaged
-                          default.toml
+                          review.max_rounds 0 --local); or `defaults`, to print every packaged
+                          default
   
   options:
     -h, --help            show this help message and exit
@@ -1046,8 +1046,8 @@
     --filter FILTER
     --origin
     --set SET             edit one key in place, e.g. --set gate.unit_tests.command 'pytest -q'
-    --write               with `defaults`: regenerate the packaged default.toml in ddflow's own
-                          source tree
+    --write               with `defaults`: regenerate the packaged default.d/ in ddflow's own source
+                          tree
     --append-toml APPEND_TOML
                           append this TOML to .ddflow/config.toml (validated first)
     --local               write --set/--append-toml to the git-ignored .ddflow/local/config.toml:

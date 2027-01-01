@@ -1,0 +1,4 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[evaluation]
+max_miss_rate = 0.0
+min_fixtures = 1
