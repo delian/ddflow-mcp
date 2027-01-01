@@ -412,3 +412,27 @@ def test_a_rebase_that_takes_such_a_file_along_with_its_folder_is_refused(repo, 
     out = _sync_by_rebase(repo, monkeypatch)
     assert at.exists() and at.read_text() == MINE
     assert out.data["status"] == "refused" and "old/x.txt" in out.reason
+
+
+@pytest.mark.parametrize("old_git", [True, False])
+def test_a_file_is_followed_through_a_rename_of_each_side_in_turn(repo, old_git, monkeypatch):
+    """The base calls old new, the branch calls new final: the branch's old/local.txt ends as final/local.txt."""
+    for folder in ("old", "new"):
+        for n in range(4):
+            _put(repo, f"{folder}/f{n}.txt").write_text(f"{folder} {n}\n" * 5)
+    _git(repo, "add", "old", "new")
+    _git(repo, "commit", "-qm", "folders")
+    wt = _ignoring(repo)
+    _base_adds(wt, "old/local.txt")
+    _git(wt, "mv", "new", "final")
+    _git(wt, "commit", "-qam", "new is final")
+    for n in range(4):
+        _git(repo, "mv", f"old/f{n}.txt", f"new/g{n}.txt")
+    _git(repo, "commit", "-qm", "old is new")
+    at = _put(wt, "final/local.txt")
+    _git(repo, "config", "merge.directoryRenames", "true")
+    if old_git:
+        _git_answers(monkeypatch, 129, "usage: git merge-tree")
+    out = _sync_by_rebase(repo, monkeypatch)
+    assert at.exists() and at.read_text() == MINE
+    assert out.data["status"] == "refused" and "final/local.txt" in out.reason

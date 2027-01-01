@@ -166,6 +166,12 @@ def _moved(words: list[str]) -> list[tuple[str, str]]:
     return found
 
 
+def _in_turn(ours: list[tuple[str, str]], theirs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The renames of both sides in every order git may apply them: each of ``ours``, a commit's own, is
+    merged with all of ``theirs``."""
+    return [*theirs, *(m for own in ours for m in (own, *theirs))]
+
+
 def _followed(paths: set[str], moved: list[tuple[str, str]]) -> set[str]:
     """``paths`` and where each goes when git lets it follow the folders that ``moved``, in turn."""
     for old, new in moved:
@@ -189,21 +195,21 @@ def written(tree: Path, rev: str, *, rebase: bool = False) -> tuple[set[str], st
     if not rebase:
         paths = _diff(tree, there, theirs) | _diff(tree, there, ours)
         return _followed(
-            paths, _moved(_words(_git(tree, "diff", *renames, ours, z=True))) + moved
+            paths, _in_turn(_moved(_words(_git(tree, "diff", *renames, ours, z=True))), moved)
         ), rev
     paths = set(_replayed(tree, rev, "--name-only", "--no-renames", there))
     paths |= _diff(tree, there, "HEAD", rev) | (
         _diff(tree, there, "HEAD", result) if result else set()
     )
-    return _followed(paths, _moved(_replayed(tree, rev, *renames)) + moved), result or rev
+    return _followed(paths, _in_turn(_moved(_replayed(tree, rev, *renames)), moved)), result or rev
 
 
 def _settled(tree: Path, rev: str) -> dict[str, Blob]:
     """What a rebase onto ``rev`` puts in the tree and no replayed commit touches again: neither its path
     nor a folder that one of them, or ``rev``, renames, which would take the file along."""
     renames = ("--name-status", "-M", "--diff-filter=R")
-    moved = _moved(_replayed(tree, rev, *renames))
-    moved += _moved(_words(_git(tree, "diff", *renames, f"HEAD...{rev}", z=True)))
+    theirs = _moved(_words(_git(tree, "diff", *renames, f"HEAD...{rev}", z=True)))
+    moved = _in_turn(_moved(_replayed(tree, rev, *renames)), theirs)
     touched = _followed(set(_replayed(tree, rev, "--name-only", "--no-renames")), moved)
     left = tuple(old for old, _ in moved)
     return {
