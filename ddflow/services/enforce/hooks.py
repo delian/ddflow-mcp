@@ -266,10 +266,10 @@ def _guard(above: str) -> str:
 
 def _unguarded(head: str) -> tuple[str, str]:
     """``head``, the lines above the region, without the guard ddflow put there, and what to say of one
-    that stays: only the line that fits what is above it, or stands right above the region, is ddflow's."""
+    that stays: only a line that fits what is above it is shown to be ddflow's."""
     lines = head.splitlines(keepends=True)
     guards = [n for n, line in enumerate(lines) if line.startswith(_GUARD)]
-    ours = [n for n in guards if n == len(lines) - 1 or lines[n] == _guard("".join(lines[:n]))]
+    ours = [n for n in guards if lines[n] == _guard("".join(lines[:n]))]
     if ours:
         del lines[ours[-1]]
     stays = "; a `# ddflow:guard` line stays, take it out if you did not write it"

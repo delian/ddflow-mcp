@@ -323,10 +323,19 @@ def test_a_persons_own_guard_line_is_not_taken_with_ddflows(repo, whose, below):
     assert hook.read_text() == f"#!/bin/sh\n{mine}{below}"
 
 
-def test_a_guard_that_cannot_be_shown_to_be_ddflows_stays_and_is_named(repo):
+def test_of_two_guards_the_one_that_fits_goes(repo):
+    hook = _unmarked(repo, "false\n")
+    mine = E.hooks._guard("other")
+    hook.write_text(hook.read_text().replace("# ddflow:begin", f"{mine}# ddflow:begin", 1))
+    E.uninstall(repo)
+    assert hook.read_text() == f"#!/bin/sh\nfalse\n{mine}"
+
+
+@pytest.mark.parametrize("below", ["", "make more\n"])
+def test_a_guard_that_cannot_be_shown_to_be_ddflows_stays_and_is_named(repo, below):
     hook = _unmarked(repo, "make check\n")
     text = hook.read_text().replace("make check", "make other")
-    hook.write_text(text.replace("# ddflow:begin", "make more\n# ddflow:begin", 1))
+    hook.write_text(text.replace("# ddflow:begin", f"{below}# ddflow:begin", 1))
     said = E.uninstall(repo)
     assert "# ddflow:guard " in hook.read_text() and "ddflow:guard" in said
 
