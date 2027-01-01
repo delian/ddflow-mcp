@@ -38,7 +38,7 @@ from ..services.guidance.kinds import (
     overlapping_live,
     unreconciled_with,
 )
-from ..services.logview import transaction_state, used_now
+from ..services.logview import transaction_state, used_now, view_events
 from ._base import _load
 
 
@@ -235,6 +235,7 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
         # What this author could see (B0dcccd8594): see `Decision.saw`.
         "saw": [d.id for d in overlapping_live(st, globs, exclude=did)],
     }
+    written = log.redact_data("decision.recorded", fields)
     with transaction_state(log) as now:
         minted = IDS.confirm(
             cfg,
@@ -244,8 +245,7 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
             hash_parts=(draft.title, draft.decision),
         )
         # under the lock: whose word it is depends on what the id says at this moment
-        written = log.redact_data("decision.recorded", fields)
-        fields |= _trust_fields(now, cfg, log.read_all(), did, draft, written)
+        fields |= _trust_fields(now, cfg, view_events(log), did, draft, written)
         log.append("decision.recorded", did, fields | IDS.key_field(minted) | chk.fields)
         DD.after_add(log, cfg, did, chk)
     return O.ok(

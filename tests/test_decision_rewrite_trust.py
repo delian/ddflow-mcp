@@ -6,6 +6,7 @@ all. What is said anew is the recorder's, and the words the operator stood behin
 
 from __future__ import annotations
 
+import contextlib
 import json
 
 import pytest
@@ -203,6 +204,28 @@ def test_settling_a_contest_keeps_the_words_that_lost(repo, asked):
     assert [(e["decision"], e["decided_by"]) for e in d.earlier] == [
         (WORDS["decision"], PV.OPERATOR)
     ]
+
+
+def test_the_whole_log_is_not_read_while_others_wait_for_the_lock(repo, asked, monkeypatch):
+    real_read, real_lock, held, read = EventLog.read_all, EventLog.transaction, [], []
+
+    @contextlib.contextmanager
+    def transaction(self, *a, **kw):
+        with real_lock(self, *a, **kw) as got:
+            held.append(1)
+            try:
+                yield got
+            finally:
+                held.pop()
+
+    def read_all(self, *a, **kw):
+        read.append(bool(held))
+        return real_read(self, *a, **kw)
+
+    monkeypatch.setattr(EventLog, "transaction", transaction)
+    monkeypatch.setattr(EventLog, "read_all", read_all)
+    _add(repo, ask=asked, decision="Else.")
+    assert True not in read
 
 
 def test_the_log_keeps_every_version(repo, asked):
