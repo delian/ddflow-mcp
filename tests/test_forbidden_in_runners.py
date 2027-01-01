@@ -163,3 +163,23 @@ def test_a_job_runners_refusal_is_kept_once_under_its_own_guard(proj, surface):
     assert len(set(re.findall(r"RF[0-9a-f]{8}", lines[0]))) == 1
     kept = RF.store(proj).read()
     assert kept is None or list(kept.rows) == []
+
+
+def test_an_unrecorded_runner_refusal_keeps_the_outer_note(proj, monkeypatch):
+    """A best-effort guard write that failed must not turn one refusal into none."""
+
+    def broken(*_args):
+        raise OSError("read-only event log")
+
+    monkeypatch.setattr(FB, "record", broken)
+    call = {
+        "name": "ddflow_job_run",
+        "arguments": {"item": "T1", "command": "git stash push", "as_agent": AGENT},
+    }
+    reply = Server(proj).handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call})
+    assert "ddflow refused" in json.dumps(reply)
+    text = item_report(proj, item="T1").data["text"]
+    lines = [line for line in text.splitlines() if "Refused `" in line]
+    assert len(lines) == 1, text
+    assert "Refused `ddflow_job_run" in lines[0]
+    assert "Guard record unavailable" in lines[0]
