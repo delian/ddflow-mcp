@@ -66,8 +66,9 @@ def _awaited(ids: Collection[str]) -> set[str]:
     named: set[str] = set()
     for argv in (p.argv for p in procscan.snapshot() if "wait" in p.argv):
         begin = argv.index("wait")
-        if "ddflow" not in {Path(word).name for word in argv[:begin]}:
-            continue  # another program with a word of that name
+        words = (Path(word).name for word in argv[:begin] if not word.startswith("-"))
+        if next((w for w in words if not w.startswith("python")), "") != "ddflow":
+            continue  # the program that runs is another one
         for option, value in pairwise((*argv[begin:], "")):
             name, _, joined = option.partition("=")
             if name == "--approval":
