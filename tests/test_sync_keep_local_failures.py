@@ -280,14 +280,19 @@ def test_a_folder_or_ref_that_cannot_be_removed_is_told_and_the_work_is_back(
     assert left in out.data["text"] and left in out.data["left_over"]
 
 
-def test_a_folder_removed_in_part_is_still_known_to_cleanup(repo, monkeypatch):
-    """It is known by its manifest, which is therefore the last to go."""
+@pytest.mark.parametrize("all_but_the_folder", [False, True])
+def test_a_folder_removed_in_part_is_still_known_to_cleanup(repo, monkeypatch, all_but_the_folder):
+    """It is known by its manifest, whatever of it the removal took before it failed."""
     wt = _claimed(repo)
     _land(repo, "src/a.py")
     (wt / "README.md").write_text("mine\n")
+    real = SA.fsio.rmtree
 
     def rmtree(path, *, ignore_errors=True):
         (Path(path) / SV.MANIFEST).unlink(missing_ok=True)  # the order is the system's
+        if all_but_the_folder:
+            real(path)
+            Path(path).mkdir()
         raise OSError("busy")
 
     monkeypatch.setattr(SA.fsio, "rmtree", rmtree)
