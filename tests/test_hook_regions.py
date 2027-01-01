@@ -204,6 +204,18 @@ def test_blank_lines_of_a_person_come_back_too(repo, line, installs):
     assert hook.read_text() == f"#!/bin/sh\n{before}{after}"
 
 
+def test_ddflows_line_above_the_marker_is_a_persons_and_their_last_line_decides(repo):
+    comment = E.hooks._PRE_COMMIT.splitlines()[2]
+    hook = _hook(repo)
+    mine = f'if [ "$RUN_DDFLOW" = 1 ]; then\n{OLD_LINES[0]}\nfi\n'
+    hook.write_text(f"#!/bin/sh\n{mine}{E.HOOK_MARKER}\n{comment}\nfalse\n")
+    E.install(repo)
+    head, _, _ = hook.read_text().partition("# ddflow:begin")
+    assert mine in head and comment in head
+    hook.write_text(head + "exit 0\n")  # stands for ddflow's line, content with the commit
+    assert proc.run([str(hook)], cwd=repo).returncode == 1
+
+
 def test_a_persons_own_guard_line_is_not_taken_with_ddflows(repo):
     hook = _hook(repo)
     guard = E.hooks._STILL_DECIDES

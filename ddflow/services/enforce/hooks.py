@@ -256,15 +256,16 @@ def _generated(name: str) -> re.Pattern[str]:
 _STILL_DECIDES = "[ $? -eq 0 ] || exit 1  # the lines above ended this hook: their answer counts"
 
 
-def _around_old(text: str, name: str) -> tuple[str, str, str]:
-    """(shebang, the lines before ddflow's, the lines after, each with its line ends) of a hook written before the region:
+def _around_old(text: str, name: str) -> tuple[str, str, str, bool]:
+    """(shebang, the lines before ddflow's, the lines after, each with its line ends, whether ddflow's line is there) of a hook written before the region:
     only what ddflow generated is ddflow's, the rest is a person's. Without a generated line the
     person runs the check, and all goes before: ddflow's line ends the script."""
     first, _, rest = text.partition("\n")
     shebang, rest = (first, rest) if first.startswith("#!") else ("#!/bin/sh", text)
     lines = rest.splitlines(keepends=True)
     runs_check = _generated(name)
-    generated = any(runs_check.fullmatch(line) for line in lines)
+    at = next((n for n, line in enumerate(lines) if line.rstrip() == HOOK_MARKER), len(lines))
+    generated = any(runs_check.fullmatch(line) for line in lines[at:])
     template = _hooks()[name][0].splitlines()[2:] if generated else []
     comments = [x for x in template if x.startswith("#")]
     before: list[str] = []
@@ -280,7 +281,7 @@ def _around_old(text: str, name: str) -> tuple[str, str, str]:
             met = True
         else:
             (after if met else before).append(line)
-    return shebang + "\n", *("".join(part) for part in (before, after))
+    return shebang + "\n", *("".join(part) for part in (before, after)), met
 
 
 def _save_old(repo: Path, hook: Path) -> str:
@@ -301,11 +302,10 @@ def _replace_old(repo: Path, hook: Path, name: str, region: str, existing: str, 
             f"REFUSED: {hook} has bytes that are not UTF-8, so what a person wrote in it cannot be "
             f"kept byte for byte; add ddflow's region by hand, or move the file away and run this again"
         )
-    shebang, before, after = _around_old(existing, name)
+    shebang, before, after, met = _around_old(existing, name)
     if before and not before.endswith("\n"):
         before += "\n"
-    ended = before.strip() and not any(_generated(name).fullmatch(x) for x in existing.splitlines())
-    decides = f"{_STILL_DECIDES}\n" if ended else ""
+    decides = f"{_STILL_DECIDES}\n" if before.strip() and not met else ""
     try:
         saved = _save_old(repo, hook)
     except OSError as exc:
@@ -482,7 +482,7 @@ def uninstall(repo: Path) -> str:
             except OSError as exc:
                 out.append(_unsaved(hook, exc))
                 continue
-            rest = "".join(_around_old(text, name))
+            rest = "".join(_around_old(text, name)[:3])
         if rest != text and not exact and "\ufffd" in rest:
             # A byte OUTSIDE the region that is not UTF-8: writing `rest` back would turn it
             # into U+FFFD. One inside the region goes with the region.
