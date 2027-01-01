@@ -29,6 +29,7 @@ from ...services.review.snapshot import (
     pause,
 )
 from .._base import _load
+from ..gates import item_tree
 from ..lifecycle.author import _author_model
 from ..review_supersede import round_evidence
 from .context import (
@@ -199,6 +200,13 @@ def _frozen_review_source(
         yield replace(source, snapshot=snapshot, untracked=untracked), error
 
 
+def _reviewed_tree(repo, cfg, st, it, called_from) -> dict[str, str]:
+    """The identity of the item's tree when the round's source was taken. The record names it,
+    not the tree held when the review ends, which may hold edits no reviewer saw."""
+    wt = item_tree(repo, cfg, st, it, called_from)[0] if it is not None else None
+    return {"reviewed_tree": GD.tree_identity(wt)} if wt is not None and wt.exists() else {}
+
+
 def _snapshot_subject(it, source: _ReviewSource | None):
     if it is not None and source is not None and source.snapshot is not None:
         return replace(it, worktree=str(source.snapshot))
@@ -253,6 +261,8 @@ def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
             nonlocal review_edits, snapshot_error, snapshot, taken
             use_delta = _captures_delta(it, gate, sargs["chunks"], sargs["base"], effective_delta)
             for _ in range(_TRIES):
+                # before the files are taken: an edit in between then reads as not reviewed
+                began = _reviewed_tree(repo, cfg, st, it, called_from)
                 review_edits = _review_edits(revs, tree, taken, source, use_delta)
                 frozen, snapshot_error = review_inputs.enter_context(
                     _frozen_review_source(revs, tree, taken, source, review_edits)
@@ -269,6 +279,7 @@ def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
                 sargs["moving"] = _MOVING
             # Every round attests the frozen files its diff came from.
             snapshot = _reviewed_snapshot(repo, cfg, st, _snapshot_subject(it, frozen), called_from)
+            snapshot.update(began)
             return frozen
 
         sargs["prepare_source"] = prepare_source

@@ -211,8 +211,15 @@ jobs:
     #
     # One job, and everything that publishes depends on it. Two copies of "run the
     # tests" is how one of them came to be missing in the first place.
+    #
+    # NOT the whole test suite. Decided by the operator on 2026-12-31 (Q3fbc40c0af): "Drop the
+    # whole suite from the publish job and rely on the check before each push; the other release
+    # checks stay". Why: on four cores it takes about 17 hours (estimated from a sample of 70 test
+    # files) and GitHub ends a job after 6. The check before each push is scripts/ci/pre-push.
     needs: gate
     if: needs.gate.outputs.publish == 'true'
+    # Room for a slow runner; a hang fails here, by name, not at GitHub's own limit.
+    timeout-minutes: 150
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -222,9 +229,14 @@ jobs:
       - name: Refuse a release the upgrade manifest does not announce
         # A knob or event kind changed with no entry in ddflow/templates/upgrade/ would
         # reach a project's operator unannounced. `[release].manifest_lint` (default block)
-        # decides; the failure prints the options (D-upgrade-manifest-lint). Run before the
-        # suite, so it costs seconds, not twelve minutes.
+        # decides; the failure prints the options (D-upgrade-manifest-lint). Run first: it
+        # costs seconds.
         run: uv run ddflow version lint
+      - name: Refuse a package that does not install or start
+        # The wheel in a clean environment: it installs, its command runs, its templates are
+        # there. The whole suite did this here; the `pypi` job only builds the wheel. The same
+        # script runs before each push and in ci.yml.
+        run: scripts/ci/build-probe.sh
       - name: Refuse a release the MCP registry would reject
         # The registry verifies ownership of every package server.json lists: the PyPI
         # README must carry `mcp-name: <server name>`, each image the
@@ -237,8 +249,6 @@ jobs:
         # registry would reject stops the release before PyPI and Docker; the test files are
         # the one definition of the check.
         run: uv run pytest tests/test_registry_ownership.py tests/test_registry_manifest_rules.py -q
-      - name: Test before publishing
-        run: uv run pytest tests/ -q --timeout=420 -n auto
       - name: Scenarios before publishing
         # A release is the one moment it is worth the ten minutes. `-m 'not slow'` in
         # addopts meant the suite that has found most of this project's defects had
