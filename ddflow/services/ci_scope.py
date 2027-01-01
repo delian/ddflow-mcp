@@ -288,7 +288,9 @@ def _hub_part(
     if sel is None:
         return [], "", [], 0
     most = cfg.gates.unit_tests_max_files
-    chosen = FF.choose(sel, FF.failed_before(), FF.added_lately(tree, most or 1), most, runs_anyway)
+    lately = FF.added_lately(tree, most or 1)
+    share = cfg.ci.failed_before_new
+    chosen = FF.choose(sel, FF.failed_before(), lately, most, runs_anyway, share)
     cmd = run_command(entry, chosen, tree) if chosen else ""
     ran = {*runs_anyway, *(chosen if cmd else ())}
     reached = [t.path for t in (*sel.tests, *sel.cut)]
@@ -373,7 +375,7 @@ def _scoped(cfg: Config, tree: Path, base: str, requested: str, tier, tree_check
         return Plan("full", f"git could not say what changed since {base}")
     if sel.full:
         return _deferred_or_full(cfg, tree, entry, sel.full, tier, tree_checks, sel)
-    return _selection_plan(cfg, tree, entry, sel, tier, tree_checks)
+    return selection_plan(cfg, tree, entry, sel, tier, tree_checks)
 
 
 def _left_out(sel, paths: list[str], always: list[str], tree_checks) -> tuple[list[str], list[str]]:
@@ -387,12 +389,13 @@ def _left_out(sel, paths: list[str], always: list[str], tree_checks) -> tuple[li
     ]
 
 
-def _beside(cfg: Config, tree: Path, sel, failed: list[str], runs_anyway: set[str], over: bool):
+def _beside(cfg: Config, tree: Path, sel, runs_anyway: set[str], over: bool):
     """`failed_first.beside` under the project's settings; git is asked only when places are to fill."""
-    places = cfg.ci.failed_before
-    lately = FF.added_lately(tree, 5 * places) if places and failed else []
+    mix = FF.Mix(cfg.ci.failed_before, cfg.ci.failed_before_new, cfg.ci.failed_before_keep)
+    failed = FF.failed_before() if mix.places else []
+    lately = FF.added_lately(tree, mix.places) if failed and mix.new else []
     most = cfg.gates.unit_tests_max_files
-    return FF.beside(sel, failed, lately, most, places, runs_anyway, over)
+    return FF.beside(sel, failed, lately, most, mix, runs_anyway, over)
 
 
 def over_budget(cfg: Config, files: int) -> int:
@@ -411,27 +414,7 @@ def often_said(cfg: Config, files: int, often: int) -> str:
     )
 
 
-def also_in_ci(cfg: Config, tree: Path, sel, failed: list[str]) -> dict:
-    """What a `ci run` takes beside the selection ``sel`` that `ddflow tests` shows: the files, how
-    many reached ones it keeps, and the words. {} when it takes none."""
-    if sel.full or not sel.tests:
-        return {}
-    paths, often = _beside(cfg, tree, sel, failed, set(always_tests(cfg, tree)), bool(sel.cut))
-    if not often:
-        return {}
-    files = len(paths) + len(often)
-    text = f"`ddflow ci run` also takes {often_said(cfg, files, len(often))}"
-    if len(paths) < len(sel.tests):
-        text += f"; over the bound it keeps the nearest {len(paths)} of these"
-    return {
-        "tests": often,
-        "kept": len(paths),
-        "over_budget": over_budget(cfg, files),
-        "text": text,
-    }
-
-
-def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks) -> Plan:
+def selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks) -> Plan:
     """The plan that runs what ``sel`` holds, and beside it what failed most often before
     (`failed_first.beside`). One that cut reached tests is deferred (its pass is partial), or the
     whole suite when no scheduled run would take the cut ones."""
@@ -452,7 +435,7 @@ def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks)
             f"({blocked}): only the whole suite keeps recall",
         )
     checked = {f for c in tree_checks if c.command and not c.problem for f in c.files}
-    paths, often = _beside(cfg, tree, sel, FF.failed_before(), {*guards, *checked}, bool(cut))
+    paths, often = _beside(cfg, tree, sel, {*guards, *checked}, bool(cut))
     tests = [*paths, *often]  # what it reaches first: the record lists only so many
     always = [t for t in guards if t not in tests]
     cmd = run_command(entry, tests, tree)

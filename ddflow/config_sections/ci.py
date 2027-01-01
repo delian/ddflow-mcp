@@ -30,10 +30,15 @@ CI_MAX_FAILED_RANGE = (1, 100_000)
 CI_MAX_TAILS_RANGE = (0, 10_000)
 CI_TAIL_LINES_RANGE = (1, 10_000)
 CI_LINE_CHARS_RANGE = (1, 100_000)
-#: The bounds of `[ci].failed_before` (0: none).
-CI_FAILED_BEFORE_RANGE = (0, 10_000)
+#: The most places `[ci].failed_before` may ask for.
+CI_FAILED_BEFORE_MAX = 10_000
 #: `[ci].keep_log`'s values.
 CI_KEEP_LOG_MODES = ("off", "failed", "always")
+
+
+def _one_in(v: object) -> str:
+    """One in one would leave no place for a file that failed."""
+    return "" if v == 0 and type(v) is int else int_between(2, CI_FAILED_BEFORE_MAX)(v)
 
 
 @declare("ci")
@@ -275,8 +280,18 @@ class CiConfig:
     )
     failed_before: int = knob(
         20,
-        doc="How many test files a selected `ddflow ci run` of an ordinary change (no hub module, no test infrastructure) takes beside the tests the change reaches: those that failed for the most items before, whatever the items changed, one in five of them a test file added lately (default 20; 0 = none). They catch what breaks far from the change. They come ON TOP of `[gates].unit_tests_max_files`, so a run can take that many files more than it; the run's record and `ddflow tests` say how many are above it. A change that reaches more files than that bound then runs the nearest half of the bound, and the tests it changes or that declare `GOVERNS`. With too few failures on record to fill the places no reached test is given up. Change it for the project (`ddflow config ci.failed_before 40`), for this machine (add --local), per run (DDFLOW_CI_FAILED_BEFORE), or over MCP with `ddflow_configure`.",
-        check=int_between(*CI_FAILED_BEFORE_RANGE),
+        doc="How many test files a selected `ddflow ci run` of an ordinary change (no hub module, no test infrastructure) takes beside the tests the change reaches: those that failed for the most items before, whatever the items changed (default 20; 0 = none). They catch what breaks far from the change. They come ON TOP of `[gates].unit_tests_max_files`; the run's record and `ddflow tests` say how many files are above it.",
+        check=int_between(0, CI_FAILED_BEFORE_MAX),
+    )
+    failed_before_new: int = knob(
+        5,
+        doc="One in this many of the places `failed_before` fills, and of those a hub change fills, goes to a test file added lately, which had no time to fail (default 5; 0 = none).",
+        check=_one_in,
+    )
+    failed_before_keep: int = knob(
+        50,
+        doc="A change that reaches more files than `[gates].unit_tests_max_files` runs this percentage of that bound, the nearest first, beside the `failed_before` files (default 50; 100 = all of it). Tests it changes or that declare `GOVERNS` always run.",
+        check=int_between(0, 100),
     )
     preflight: list[str] = knob(
         factory=list,

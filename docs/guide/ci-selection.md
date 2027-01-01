@@ -85,9 +85,10 @@ A whole-suite ci on this very tree that is `partial` only because the base fails
 in `unit_tests` after that ci is run again all the same.
 
 Beside the tests the change reaches, `ci` runs the test files that failed for the most items before,
-whatever those changed: `[ci].failed_before` of them (default 20; 0 = none), one in five a test file
-added lately. They catch what breaks far from the change, and they come on top of the budget. A
-change that reaches more than the budget then runs the nearest half of it, and the tests it changes
+whatever those changed: `[ci].failed_before` of them (default 20; 0 = none). They catch what breaks
+far from the change, and they come on top of the budget. One place in `[ci].failed_before_new`
+(default 5; 0 = none) goes to a test file added lately. A change that reaches more than the budget
+then runs the nearest `[ci].failed_before_keep` percent of it (default 50), and the tests it changes
 or that declare `GOVERNS`; one within the budget still runs all it reaches, so its pass is a whole
 one. The run's `why`, its evidence (`failed_before`) and `ddflow tests` say how many files there are
 and how many are above the budget. With too few failures on record to fill the places, what there is

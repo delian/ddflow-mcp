@@ -26,7 +26,7 @@ goes to the nearest.
 An ordinary change (`beside`, CI-failed-before-for-ordinary-changes) keeps the tests it reaches and
 takes the same order beside them, for `[ci].failed_before` files on top of the budget. Over 36 red mains with one known culprit
 that runs a failing file for 27, the nearest alone for 20. A change that reaches more than the budget
-keeps the nearest half: that pays for the rest, and lost none of the 20. One that reaches less keeps
+keeps the nearest half (`[ci].failed_before_keep`): that pays for the rest, and lost none of the 20. One that reaches less keeps
 them all, since a run that left a reached test out is no pass.
 """
 
@@ -60,8 +60,17 @@ PLUGIN_SOURCE = (
     Path(__file__).resolve().parent.parent.parent / "templates" / "pytest" / f"{PLUGIN}.py.txt"
 )
 
-#: Of this many places one goes to a test file added lately.
+#: Of this many places one goes to a test file added lately (`[ci].failed_before_new`).
 SHARE = 5
+
+
+@dataclass(frozen=True)
+class Mix:
+    """`[ci].failed_before`, `failed_before_new` and `failed_before_keep`."""
+
+    places: int = 20
+    new: int = SHARE
+    keep: int = 50
 
 
 @dataclass(frozen=True)
@@ -229,17 +238,18 @@ def added_lately(tree: Path, most: int) -> list[str]:
     return list(dict.fromkeys(filter(None, log.out.splitlines()))) if log.ok else []
 
 
-def _shared_out(first: Iterable[str], second: Iterable[str]) -> Iterator[str]:
-    """``first``, with every `SHARE`-th place given to ``second``."""
+def _shared_out(first: Iterable[str], second: Iterable[str], share: int) -> Iterator[str]:
+    """``first``, with every ``share``-th place given to ``second`` (0: none)."""
     a, b = iter(first), iter(second)
-    while True:
-        part = [x for _, x in zip(range(SHARE - 1), a, strict=False)]
+    while share:
+        part = [x for _, x in zip(range(share - 1), a, strict=False)]
         extra = next(b, None)
         if not part and extra is None:
             return
         yield from part
         if extra is not None:
             yield extra
+    yield from a
 
 
 def _is_top(test: Any) -> bool:
@@ -248,34 +258,37 @@ def _is_top(test: Any) -> bool:
 
 
 def _often(
-    free: Collection[str], failed: Iterable[str], added: Iterable[str], *, fill: bool = True
-) -> Iterator[str]:
+    free: Collection[str], failed: Iterable[str], added: Iterable[str], share: int, *,
+    fill: bool = True,
+) -> Iterator[str]:  # fmt: skip
     """What failed before and what was added lately, of the files ``free`` to be chosen. The others
     go before the places are given out: they would use them up. ``fill``: new files go on when no
-    failed one is left; without it there is one for every `SHARE` - 1 that failed."""
+    failed one is left; without it there is one for every ``share`` - 1 that failed."""
     old = [t for t in failed if t in free]
     new = [t for t in added if t in free and t not in old]
-    return _shared_out(old, new if fill else new[: len(old) // (SHARE - 1)])
+    if not fill:
+        new = new[: len(old) // max(1, share - 1)]
+    return _shared_out(old, new, share)
 
 
 def beside(
-    sel: Any, failed: Collection[str], added: Collection[str], most: int, places: int,
+    sel: Any, failed: Collection[str], added: Collection[str], most: int, mix: Mix,
     runs_anyway: Collection[str], over: bool,
 ) -> tuple[list[str], list[str]]:  # fmt: skip
     """(the reached tests to run, the tests to run beside them) for an ordinary change of which
     ``sel`` (a `Selection`) holds what it reaches within the budget ``most`` and, when it is
-    ``over`` it, what is past it: see the module, "An ordinary change". ``places`` is
-    `[ci].failed_before`. Nothing is added for a change of layout and comments. No reached test is
+    ``over`` it, what is past it: see the module, "An ordinary change". Nothing is added for a change of layout and comments. No reached test is
     given up while the history is too short to fill the places."""
     paths = [t.path for t in sel.tests]
-    places = 0 if sel.neutral else places
+    places = 0 if sel.neutral else mix.places
 
     def taken(kept: list[str]) -> list[str]:
         free = set(sel.known).difference(kept, runs_anyway)
-        return list(islice(_often(free, failed, added, fill=False), places))
+        return list(islice(_often(free, failed, added, mix.new, fill=False), places))
 
     if over and places:
-        half = {*sel.near[: (most + 1) // 2], *(t.path for t in sel.tests if _is_top(t))}
+        near = sel.near[: (most * mix.keep + 99) // 100]
+        half = {*near, *(t.path for t in sel.tests if _is_top(t))}
         kept = [t for t in paths if t in half]
         often = taken(kept)
         if len(often) == places:
@@ -284,8 +297,9 @@ def beside(
 
 
 def choose(
-    sel: Any, failed: Iterable[str], added: Iterable[str], most: int, runs_anyway: Collection[str]
-) -> list[str]:
+    sel: Any, failed: Iterable[str], added: Iterable[str], most: int, runs_anyway: Collection[str],
+    share: int = SHARE,
+) -> list[str]:  # fmt: skip
     """At most ``most`` test files (0: no bound) for a change of which ``sel`` (a `Selection`) says
     what it reaches: see the module, "What to run". ``failed`` and ``added`` may name files that are no test of
     this tree; ``runs_anyway`` is what the guards take. A changed or declared one is never cut."""
@@ -294,6 +308,6 @@ def choose(
     free = set(sel.known).difference(out, runs_anyway)
     near = sorted((*sel.tests, *sel.cut), key=lambda t: t.rank)
     rest = dict.fromkeys(
-        chain(_often(free, failed, added), (t.path for t in near if t.path in free))
+        chain(_often(free, failed, added, share), (t.path for t in near if t.path in free))
     )
     return [*out, *islice(rest, max(0, most - len(out)) if most else None)]

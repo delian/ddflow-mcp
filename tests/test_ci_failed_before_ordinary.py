@@ -38,43 +38,43 @@ def _sel(near: list[str], *, budget: int, top=(), neutral=False):
 
 def test_within_the_budget_every_reached_test_stays_and_a_fifth_is_added():
     sel = _sel(["b", "a"], budget=10)
-    assert FF.beside(sel, OFTEN, [], 10, 2, (), False) == (["a", "b"], ["often0", "often1"])
+    assert FF.beside(sel, OFTEN, [], 10, FF.Mix(2), (), False) == (["a", "b"], ["often0", "often1"])
 
 
 def test_over_the_budget_the_nearest_half_stays():
     near = [f"n{9 - n}" for n in range(10)] + ["far"]
-    kept, often = FF.beside(_sel(near, budget=10), OFTEN, [], 10, 2, (), True)
+    kept, often = FF.beside(_sel(near, budget=10), OFTEN, [], 10, FF.Mix(2), (), True)
     assert kept == ["n5", "n6", "n7", "n8", "n9"], "the nearest, not the first by name"
     assert often == ["often0", "often1"]
 
 
 def test_a_changed_or_declared_test_is_never_dropped():
     near = [f"n{n}" for n in range(10)] + ["far"]
-    kept, _ = FF.beside(_sel(near, budget=10, top=["n9"]), OFTEN, [], 10, 2, (), True)
+    kept, _ = FF.beside(_sel(near, budget=10, top=["n9"]), OFTEN, [], 10, FF.Mix(2), (), True)
     assert kept == ["n0", "n1", "n2", "n3", "n4", "n9"]
 
 
 def test_a_reached_test_that_failed_often_is_taken_for_that():
     near = [f"n{n}" for n in range(10)] + ["far"]
-    got = FF.beside(_sel(near, budget=10), ["n0", "far", "n8"], [], 10, 2, (), True)
+    got = FF.beside(_sel(near, budget=10), ["n0", "far", "n8"], [], 10, FF.Mix(2), (), True)
     assert got == (["n0", "n1", "n2", "n3", "n4"], ["far", "n8"])
 
 
 def test_a_short_history_gives_up_no_near_test():
     near = [f"n{n}" for n in range(10)] + ["far"]
     sel = _sel(near, budget=10)
-    assert FF.beside(sel, ["often1"], [], 10, 2, (), True) == (near[:10], ["often1"])
-    assert FF.beside(sel, [], [], 10, 2, (), True) == (near[:10], [])
+    assert FF.beside(sel, ["often1"], [], 10, FF.Mix(2), (), True) == (near[:10], ["often1"])
+    assert FF.beside(sel, [], [], 10, FF.Mix(2), (), True) == (near[:10], [])
 
 
 def test_what_a_guard_runs_and_what_is_gone_takes_no_place():
     failed = ["guard", "deleted", "a", *OFTEN]
-    got = FF.beside(_sel(["a"], budget=10), failed, [], 10, 2, {"guard"}, False)
+    got = FF.beside(_sel(["a"], budget=10), failed, [], 10, FF.Mix(2), {"guard"}, False)
     assert got == (["a"], ["often0", "often1"])
 
 
 def test_every_fifth_place_is_for_a_test_added_lately():
-    _, often = FF.beside(_sel(["a"], budget=25), OFTEN, ["gone", "new"], 25, 5, (), False)
+    _, often = FF.beside(_sel(["a"], budget=25), OFTEN, ["gone", "new"], 25, FF.Mix(5), (), False)
     assert often == [*OFTEN[:4], "new"]
 
 
@@ -82,22 +82,22 @@ def test_new_tests_alone_are_no_history():
     """A project that never recorded a failure gets the run it always got."""
     sel = _sel([f"n{n}" for n in range(25)] + ["far"], budget=25)
     paths = [t.path for t in sel.tests]
-    assert FF.beside(sel, [], ["new"], 25, 5, (), True) == (paths, [])
-    assert FF.beside(sel, ["often1"], ["new"], 25, 5, (), True) == (paths, ["often1"])
+    assert FF.beside(sel, [], ["new"], 25, FF.Mix(5), (), True) == (paths, [])
+    assert FF.beside(sel, ["often1"], ["new"], 25, FF.Mix(5), (), True) == (paths, ["often1"])
 
 
 @pytest.mark.parametrize("places, neutral", [(0, False), (2, True)])
 def test_nothing_is_added_when_switched_off_or_for_a_change_of_layout(places, neutral):
     near = [f"n{n}" for n in range(10)] + ["far"]
     sel = _sel(near, budget=10, neutral=neutral)
-    assert FF.beside(sel, OFTEN, [], 10, places, (), True) == (near[:10], [])
+    assert FF.beside(sel, OFTEN, [], 10, FF.Mix(places), (), True) == (near[:10], [])
 
 
 def test_a_small_bound_still_holds_for_the_reached_tests():
     """The selection comes cut to the bound; what is past it is in ``cut`` and never comes back."""
     sel = _sel([f"n{n}" for n in range(10)], budget=4)
-    assert FF.beside(sel, [], [], 4, 2, (), True) == (["n0", "n1", "n2", "n3"], [])
-    assert FF.beside(sel, OFTEN, [], 4, 2, (), True) == (["n0", "n1"], ["often0", "often1"])
+    assert FF.beside(sel, [], [], 4, FF.Mix(2), (), True) == (["n0", "n1", "n2", "n3"], [])
+    assert FF.beside(sel, OFTEN, [], 4, FF.Mix(2), (), True) == (["n0", "n1"], ["often0", "often1"])
 
 
 def _planned(repo, *before: str, most: int = 5, places: int = 1):
@@ -168,22 +168,57 @@ def test_a_reached_test_taken_for_its_failures_is_not_counted_as_cut(branch):  #
     assert ev["reached"] - ev["cut"] == ev["selected"] == 4
 
 
-def test_ddflow_tests_says_what_ci_takes_beside_them(repo):
-    installed_project(repo)
-    _write(repo, {"pkg/__init__.py": "", "pkg/mod.py": "A = 1\n"})
-    use = "from pkg import mod\ndef test_x():\n    assert mod.A\n"
-    _write(repo, {"tests/test_mod.py": use, "tests/test_often.py": "def test_x():\n    pass\n"})
-    git(repo, "checkout", "-q", "-b", "work")
-    _write(repo, {"pkg/mod.py": "A = 2\n"})
-    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.py")
-    failed = {"gate": "ci", "evidence": {"failed_tests": ["tests/test_often.py::test_x"]}}
-    EventLog(repo, "x").append("gate.failed", "T1", failed)
-    run_cli(repo, "config", "gates.unit_tests_max_files", "1")
-    out = run_cli(repo, "tests", "--base", "main")[1]
+def test_ddflow_tests_says_what_ci_takes_beside_them(branch):  # noqa: F811
+    _tests(branch, "often", "checked")
+    settings = "[gates]\nunit_tests_max_files = 1\n[ci]\nalways_tests = []\n"
+    tier = "tree_guards = ['tests/test_checked.py']\n"
+    _write(
+        branch,
+        {".ddflow/config.toml": "[gate.unit_tests]\ncommand = 'pytest -q'\n" + settings + tier},
+    )
+    git(branch, "branch", "-f", "main")
+    _write(branch, {"pkg/mod.py": "A = 2\n"})
+    run_cli(branch, "task", "add", "T1", "--title", "t", "--globs", "a.py")
+    ids = ["tests/test_checked.py::test_x", "tests/test_often.py::test_x"]
+    EventLog(branch, "x").append(
+        "gate.failed", "T1", {"gate": "ci", "evidence": {"failed_tests": ids}}
+    )
+    out = run_cli(branch, "tests", "--base", "main")[1]
     assert "`ddflow ci run` also takes 1 test file(s) that failed most often before" in out, out
-    assert "1 file(s) above [gates].unit_tests_max_files = 1" in out
-    run_cli(repo, "config", "ci.failed_before", "0")
-    assert "also takes" not in run_cli(repo, "tests", "--base", "main")[1]
+    assert "1 file(s) above [gates].unit_tests_max_files = 1" in out, (
+        "a whole-tree check runs the other"
+    )
+    run_cli(branch, "config", "ci.failed_before", "0")
+    assert "also takes" not in run_cli(branch, "tests", "--base", "main")[1]
+
+
+def test_the_two_proportions_are_settings():
+    near = [f"n{n}" for n in range(10)] + ["far"]
+    sel, new = _sel(near, budget=10), ["new"]
+    kept, often = FF.beside(sel, OFTEN, new, 10, FF.Mix(4, 2, 30), (), True)
+    assert (kept, often) == (["n0", "n1", "n2"], ["often0", "new", "often1", "often2"])
+    kept, often = FF.beside(sel, OFTEN, new, 10, FF.Mix(6, 0, 100), (), True)
+    assert kept == near[:10] and often == OFTEN[:6], "no place for a new one, all of the bound kept"
+
+
+def test_the_settings_reach_the_plan(branch):  # noqa: F811
+    use = "from pkg import mod\ndef test_x():\n    assert mod.A\n"
+    _write(branch, {f"tests/test_user{n}.py": use for n in range(8)})
+    _tests(branch, "often")
+    git(branch, "branch", "-f", "main")
+    _write(branch, {"pkg/mod.py": "A = 3\n"})
+    cfg = _cfg(branch, guards=("tests/test_guard.py",))
+    cfg.gates.unit_tests_max_files, cfg.ci.failed_before = 5, 1
+    cfg.ci.failed_before_keep = 20
+    with FF.session(FF.Plan(before=lambda: ["tests/test_often.py"])):
+        assert CS.plan(cfg, branch, "main", requested="selected").evidence()["selected"] == 2
+
+
+@pytest.mark.parametrize("value, fine", [("0", True), ("2", True), ("1", False)])
+def test_one_place_in_one_is_refused(repo, value, fine):
+    """It would leave no place for a file that failed."""
+    installed_project(repo)
+    assert (run_cli(repo, "config", "ci.failed_before_new", value)[0] == 0) is fine
 
 
 def test_a_hook_that_cannot_take_test_files_still_means_the_whole_suite(branch, monkeypatch):  # noqa: F811
