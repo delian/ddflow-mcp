@@ -273,6 +273,7 @@ def _delta_preflight(repo, cfg, st, it, a, delta: bool) -> tuple[str, str, str, 
     if unchanged and (found := base_delta.pick(repo, cfg, st, it, a)):
         a["unchanged_delta"] = unchanged = False
         diff, how, why = found
+    why += a.get("base_unknown", "")
     return diff, how, why, unchanged
 
 

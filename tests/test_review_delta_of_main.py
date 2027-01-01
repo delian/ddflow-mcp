@@ -157,8 +157,9 @@ def test_a_change_of_the_items_own_after_such_a_round_is_shown_alone_and_counts(
     config = reviewed.repo / ".ddflow" / "config.toml"
     config.write_text(config.read_text().replace("max_rounds = 1", "max_rounds = 2"))
     reviewed.main_changes("line_0 = 100\n")
-    reviewed.review(delta=True)
-    assert reviewed.used() == 1
+    assert reviewed.review(delta=True).exit == 0
+    assert "+line_0 = 100" in reviewed.sent() and reviewed.used() == 1
+    assert _item(reviewed.repo).gates["critic"].evidence["base_round"] == ["a.py"]
     reviewed.main_changes("line_0 = 200\n")
     with (reviewed.tree / "a.py").open("a") as file:
         file.write("more = 1\n")
@@ -185,3 +186,11 @@ def test_a_diff_git_cannot_produce_is_said_and_is_not_nothing_changed(reviewed, 
     out = reviewed.review(delta=True)
     assert out.exit == 3 and "could not be produced" in out.reason, out.reason
     assert "nothing changed" not in out.reason and not reviewed.sent()
+
+
+def test_without_the_items_tree_the_answer_says_what_it_cannot_tell(reviewed):
+    reviewed.main_changes("line_0 = 100\n")
+    reviewed.tree.rename(reviewed.tree.with_name("moved-away"))
+    out = reviewed.review(delta=True)
+    assert "cannot be told" in out.reason and "--full" in out.reason, out.reason
+    assert not reviewed.sent()
