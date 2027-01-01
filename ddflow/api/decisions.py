@@ -48,6 +48,10 @@ def _store(repo: Path, log, cfg: Config) -> Store:
     return st
 
 
+#: How far a decision goes, beside what it says.
+_REACH = ("status", "globs", "supersedes")
+
+
 @dataclass
 class Draft:
     """The decision record, named once.
@@ -85,21 +89,21 @@ class Draft:
     ask: str = ""
 
 
-def _says_more(held: Decision, written: dict[str, Any]) -> bool:
-    """Does ``written``, recorded over ``held``, say or reach what ``held`` did not?"""
-    texts = {k: written[k] or was for k, was in held.words().items()}  # one left out stays
-    reach = {k: written[k] for k in ("status", "globs", "supersedes")}
-    return replace(held, **texts, **reach).goes_beyond(held)
+def _as_shown(held: Decision, written: dict[str, Any]) -> Decision:
+    """``held`` once ``written`` is recorded over it: a text it leaves out stays on show."""
+    texts = {k: written[k] or was for k, was in held.words().items()}
+    return replace(held, **texts, **{k: written[k] for k in _REACH})
 
 
-def _spent(vouched: list[tuple[str, dict]], did: str, written: dict[str, Any]) -> frozenset[str]:
-    """The asks that vouched for anything but ``written``: another decision, or this one's other words."""
-    same = (*Decision("").words(), "status", "globs", "supersedes")
-    return frozenset(
-        str(data["attested_by"])
-        for subject, data in vouched
-        if subject != did or any(data.get(k) != written[k] for k in same)
-    )
+def _spent(events, shown: Decision) -> frozenset[str]:
+    """The asks that cannot vouch for ``shown``: each vouches for what it was first given for, one
+    decision and no more than that said and reached."""
+    first: dict[str, Decision] = {}
+    for ev in events:
+        if ev.kind == "decision.recorded" and (ask := ev.data.get("attested_by")):
+            said = {k: ev.data[k] for k in (*shown.words(), *_REACH) if k in ev.data}
+            first.setdefault(str(ask), Decision(ev.subject, **said))
+    return frozenset(k for k, d in first.items() if d.id != shown.id or shown.goes_beyond(d))
 
 
 def _trust_fields(
@@ -117,18 +121,13 @@ def _trust_fields(
     (B-decision-rewrite-keeps-operators-word)."""
     by, held = (draft.by or "").strip().lower(), st.decisions.get(did)
     theirs = held is not None and held.decided_by.strip().lower() == PV.OPERATOR
-    vouched = [
-        (ev.subject, ev.data)
-        for ev in events
-        if ev.kind == "decision.recorded" and ev.data.get("attested_by")
-    ]
-    if theirs and not _says_more(held, written):  # whoever records it: the words are theirs
-        asks = [str(data["attested_by"]) for subject, data in vouched if subject == did]
-        return {"decided_by": PV.OPERATOR, **({"attested_by": asks[-1]} if asks else {})}
+    shown = _as_shown(held or Decision(did), written)
+    if theirs and not shown.goes_beyond(held):  # whoever records it: the words are theirs
+        return {"decided_by": PV.OPERATOR}
     if by != PV.OPERATOR:
         return {"decided_by": draft.by or (PV.AGENT if theirs else "")}
     if draft.ask and AV.answered_by_person(
-        st, draft.ask, max_age_s=cfg.approvals.use_ttl_s, spent_on=_spent(vouched, did, written)
+        st, draft.ask, max_age_s=cfg.approvals.use_ttl_s, spent_on=_spent(events, shown)
     ):
         return {"decided_by": draft.by, "attested_by": draft.ask}
     return {"decided_by": PV.AGENT, "claimed_by": draft.by}

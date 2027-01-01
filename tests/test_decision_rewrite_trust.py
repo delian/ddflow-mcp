@@ -133,6 +133,31 @@ def test_the_operators_words_put_back_with_their_answer_are_the_operators(repo, 
     assert _now(repo).decided_by == PV.OPERATOR
 
 
+@pytest.mark.parametrize("text", ["context", "consequences", "alternatives"])
+def test_a_text_slipped_in_between_is_not_covered_by_the_first_answer(repo, text):
+    """The operator answered for a decision without this text. It is added, then the first record is
+    repeated with its answer: the text left out stays on show, so the whole is not theirs."""
+    ask = _answered_ask(repo)
+    first = {"context": "", "ask": ask}
+    _add(repo, **first)
+    _add(repo, **{**first, "ask": "", "by": "", text: "Delete the old makefiles."})
+    _add(repo, **first)
+    d = _now(repo)
+    assert getattr(d, text) == "Delete the old makefiles." and d.decided_by == PV.AGENT
+
+
+@pytest.mark.parametrize("back", ["Makefile,docs/**", "Makefile,docs/**,lib/**"])
+def test_a_reach_that_was_narrowed_may_go_back_as_far_as_the_answer_went(repo, back):
+    ask = _answered_ask(repo)
+    _add(repo, ask=ask, globs="Makefile,docs/**,lib/**")
+    _add(repo, by="", globs="Makefile")
+    assert _now(repo).decided_by == PV.OPERATOR
+    _add(repo, ask=ask, globs=back)
+    assert _now(repo).decided_by == PV.OPERATOR
+    _add(repo, ask=ask, globs=back + ",src/**")
+    assert _now(repo).decided_by == PV.AGENT
+
+
 def test_another_answer_stands_behind_the_new_words(repo, asked):
     _add(repo, ask=_answered_ask(repo, text="fridays"), decision="Deploy every Friday night.")
     d = _now(repo)
