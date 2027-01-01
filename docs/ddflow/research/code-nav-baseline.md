@@ -11,15 +11,15 @@ stop rule (below 10 % the graph work is closed) does not apply, on any of the th
 | Share of all weighted units | low | estimate | high |
 |---|---|---|---|
 | all agents | 15.6 % | 22.4 % | 38.6 % |
-| lead | 1.1 % | 3.1 % | 12.0 % |
-| subagents | 17.0 % | 24.2 % | 41.1 % |
+| lead | 1.1 % | 3.1 % | 12.1 % |
+| subagents | 17.0 % | 24.3 % | 41.2 % |
 | all agents, since 2026-12-18 | 14.1 % | 23.2 % | 43.9 % |
 
 * **low**: calls that do nothing but look at code.
 * **high**: also every mixed shell command (one that looks at files and does something else), in full.
 * **estimate**: mixed commands by the part of their commands that look at code.
 
-Basis: 1,057 transcripts, 6,448 million weighted units (1 unit = one input token without cache), 91 % of
+Basis: 1,057 transcripts, 6,483 million weighted units (1 unit = one input token without cache), 91 % of
 them from subagents.
 
 ## What agents look at
@@ -28,10 +28,10 @@ The first two rows make up the high figure. The last two are not part of any fig
 
 | What was read | calls | tokens added | share |
 |---|---|---|---|
-| code, and nothing else done | 20,441 | 39.7 M | 15.6 % |
-| mixed commands | 52,386 | 44.8 M | 23.0 % |
-| output of runs (logs) | 7,600 | 9.5 M | 2.9 % |
-| documentation | 1,165 | 5.8 M | 0.9 % |
+| code, and nothing else done | 20,549 | 39.9 M | 15.6 % |
+| mixed commands | 52,579 | 44.9 M | 23.0 % |
+| output of runs (logs) | 7,624 | 9.5 M | 2.9 % |
+| documentation | 1,167 | 5.8 M | 0.9 % |
 
 * **Whole files of code are 1 %** (473 reads, part of the first row). The agents already read pieces:
   searches and line ranges. A tool that saves whole-file reads saves next to nothing here.
@@ -82,12 +82,14 @@ hardly changed.
   as zero: the script cannot read them.
 * Which commands look at code is decided by rules that are tested on made-up commands. Real ones were not
   read for it, since the consent is for totals only. The rules do not know every form that a shell
-  allows. Three rounds of corrections, some eighty forms, moved the low figure between 15.2 % and 15.9 %.
-  Known to be read wrongly, and left so: `>&-`, `<>`, `\2>`, a lone `2>file` after another command,
-  `(...)` before a `|`, `grep -nefoo` and `-fFILE`, a later filter that names a file of its own, some
-  scripts of `sed` (`1!w f`, `/x/e cmd`, `-n 'w f'`, a replacement that looks like `w f`), and a variable
+  allows. Three rounds of corrections, some eighty forms, moved the low figure between 15.2 % and 15.9 %;
+  the last four forms, measured before and after on the same transcripts, moved none of the three figures
+  by 0.1 points.
+  Known to be read wrongly, and left so: `\2>`, a lone `2>file` after another command,
+  `(...)` before a `|`, `-fFILE`, a later filter that names a file of its own, some
+  scripts of `sed` (`1!w f`, `-n 'w f'`, a replacement that looks like `w f`), and a variable
   that is exported, set for one command only, or set from itself. A search for these forms, which also
-  counts calls that are read well, found them in 2.8 % of the 133,957 shell calls, with 1.6 % of the bytes
+  counts calls that are read well, found them in 2.7 % of the 134,321 shell calls, with 1.6 % of the bytes
   that those calls returned. Nearly all are variables set from a file (1.4 %); the others together hold
   less than 0.2 %. So they cannot bring the low figure near 10 %.
 * Reads that were repeated after an agent was resumed or replaced are not told apart from others.
