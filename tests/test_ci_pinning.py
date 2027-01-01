@@ -385,6 +385,7 @@ def test_the_release_job_ends_within_githubs_limit():
         ("gate", "scripts/render_server_json.py --check"),
         ("gate", "scripts/release_impact.py check"),
         ("verify", "uv run ddflow version lint"),
+        ("verify", "scripts/ci/build-probe.sh"),
         ("verify", "scripts/ci/upgrade-dry-run --previous-release --build-old"),
         ("pypi", 'test "$tag" = "$decl"'),
         ("pypi", "OCI identifiers not tagged"),

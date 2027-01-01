@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/api/decisions.py:LIST_CHARS" = 'message shape: the most the rows of decision applicable take in a lane context; decision show gives any one in full'
+"ddflow/api/decisions.py:TITLE_CHARS" = 'message shape: the most of one title in that list'
