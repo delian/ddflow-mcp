@@ -53,8 +53,7 @@ def _merged_fix(repo: Path) -> str:
 
 def test_complete_check_accounts_for_the_given_regression_test(repo: Path) -> None:
     node = _merged_fix(repo)
-    events = sorted((repo / ".ddflow" / "events").glob("*.jsonl"))
-    before = [path.read_bytes() for path in events]
+    before = {path: path.read_bytes() for path in (repo / ".ddflow" / "events").glob("*.jsonl")}
 
     code, out, err = run_cli(repo, "complete", "fix-B1", "--check", agent="bot")
     assert code == 1 and "fixes open bug(s) B1" in out + err, out + err
@@ -78,4 +77,5 @@ def test_complete_check_accounts_for_the_given_regression_test(repo: Path) -> No
     state = fold(EventLog(repo).read_all(), strict=False)
     assert state.items["fix-B1"].state != "done"
     assert state.bugs["B1"].open
-    assert [path.read_bytes() for path in events] == before
+    after = {path: path.read_bytes() for path in (repo / ".ddflow" / "events").glob("*.jsonl")}
+    assert after == before
