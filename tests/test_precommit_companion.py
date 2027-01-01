@@ -555,13 +555,19 @@ def test_a_temp_file_that_cannot_be_removed_does_not_undo_the_answer(mixed, monk
         pytest.param("x: {a:}\n", {"x": {"a": None}}, id="empty-flow-mapping-value"),
         pytest.param("x: [a: b]\n", {"x": [{"a": "b"}]}, id="mapping-in-flow-sequence"),
         pytest.param(
+            "x: {a:[1], b:{c: d}}\n",
+            {"x": {"a": ["1"], "b": {"c": "d"}}},
+            id="compact-nested-flow-values",
+        ),
+        pytest.param("---\n# comment\n...\n", None, id="explicitly-delimited-empty-document"),
+        pytest.param(
             "x: >\n  a\n\n    b\n\n    c\n\n  d\n",
             {"x": "a\n\n  b\n\n  c\n\nd\n"},
             id="folded-blanks-beside-indentation",
         ),
     ],
 )
-def test_yaml_reader_matches_pyyaml_on_four_edge_forms(text, expected):
+def test_yaml_reader_matches_pyyaml_on_edge_forms(text, expected):
     """Bug B-precommit-config-reader-four-forms: values verified against PyYAML 6."""
     if expected is UnreadableYaml:
         with pytest.raises(UnreadableYaml):

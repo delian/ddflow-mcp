@@ -181,6 +181,7 @@ class _YamlReader:
         self.lines = text.splitlines()
         self.i = 0
         self.started = False
+        self.ended = False
 
     def document(self):
         node = self.node(0)
@@ -193,10 +194,14 @@ class _YamlReader:
         while self.i < len(self.lines):
             raw = self.lines[self.i]
             s = _strip_comment(raw.strip())
-            if s in ("---", "..."):
+            if self.ended and s:
+                raise UnreadableYaml(f"line {self.i + 1}: more than one YAML document")
+            if s == "---":
                 if self.started:
                     raise UnreadableYaml(f"line {self.i + 1}: more than one YAML document")
                 self.started = True
+            elif s == "...":
+                self.ended = True
             elif s and not s.startswith("%"):
                 self.started = True
                 lead = raw[: len(raw) - len(raw.lstrip())]
@@ -452,7 +457,7 @@ def _skip_spaces(s: str, k: int) -> int:
 def _flow_plain(s: str, k: int) -> tuple[object, int]:
     end = k
     while end < len(s) and s[end] not in ",]}":
-        if s[end] == ":" and s[end + 1 : end + 2] in ("", " ", ",", "]", "}"):
+        if s[end] == ":" and s[end + 1 : end + 2] in ("", " ", ",", "[", "]", "{", "}"):
             break
         end += 1
     return _plain(s[k:end]), end
