@@ -27,7 +27,7 @@ from ..gates import item_tree
 from ..lifecycle.author import _author_model
 from ..review_findings import _rows as _numbered_findings
 from ..review_supersede import superseded_digests
-from . import base_delta
+from .base_delta import pick as _pick_of_the_base
 from .delta import _NOTHING_CHANGED, _delta_diff, _head_of, _kind, _last_head, _pick_diff
 from .findings import _SETTLED
 from .records import _item_intent, _last_review, _prior_evidence, _review_runs
@@ -270,7 +270,7 @@ def _delta_preflight(repo, cfg, st, it, a, delta: bool) -> tuple[str, str, str, 
         return "", "", "", False
     diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
     unchanged = _flagged_unchanged_delta(a, why)
-    if unchanged and (found := base_delta.pick(repo, cfg, st, it, a)):
+    if unchanged and (found := _pick_of_the_base(repo, cfg, st, it, a)):
         a["unchanged_delta"] = unchanged = False
         diff, how, why = found
     why += a.get("base_unknown", "")

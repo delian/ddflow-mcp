@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ...infra import worktree as W
+from ...services import logblobs as LB
 from ...services.completion import review_fresh as RF
 from ...services.gates import reviewed_paths as RP
 from ...services.gates.rounds import BASE_ROUND, delta_rounds
@@ -39,7 +40,7 @@ def _files(repo: Path, cfg, st, it, a: dict[str, Any]) -> list[str] | None:
     base = it.base or cfg.worktree.base_ref or W.default_branch(repo)
     exempt = RF.exempt_globs(wt, cfg, last, "HEAD", base)
     gone = {p for p in moved if not (wt / p).exists()}
-    seen = last.get(RP.REVIEWED_PATHS_FIELD)
+    seen = LB.value(last, RP.REVIEWED_PATHS_FIELD)
     return [p for p in moved if not RP.ignorable(p, seen, (), exempt, gone)]
 
 
