@@ -64,8 +64,9 @@ def plan_claude_md(path: Path) -> str:
 def _untouched(path: Path, text: str, mine: str) -> bool:
     """Proven to be what an older adopt wrote: one block whose digest still fits its words, and
     nothing beside it but the title adopt gave the file."""
-    fits = BLOCK.stamp(text) is not None and BLOCK.state(text) in ("current", "older")
-    return fits and len(block_spans(text)) == 1 and mine.strip() in ("", _title(path))
+    if len(block_spans(text)) != 1 or mine.strip() not in ("", _title(path)):
+        return False
+    return BLOCK.stamp(text) is not None and BLOCK.state(text) in ("current", "older")
 
 
 def _source_holds_the_block(path: Path) -> bool:
