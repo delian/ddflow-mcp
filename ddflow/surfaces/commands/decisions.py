@@ -61,6 +61,11 @@ def _decision_add(a, c: Ctx, st) -> int:
             "\n  NOTE: no --globs, so this decision cannot be surfaced automatically "
             "to an agent working the code it governs. It will only be found by search."
         )
+    if "forged_trust" in out.data:
+        extra += (
+            "\n  NOTE: stored as an agent's, not the operator's: no answer of theirs vouches for these "
+            "words. Put them to the operator, then record them with `--ask <id>` of that answer."
+        )
     c.out(
         f"decision {out.data['id']} recorded ({out.data['status']}){extra}", {"id": out.data["id"]}
     )

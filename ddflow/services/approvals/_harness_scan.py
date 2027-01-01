@@ -78,6 +78,20 @@ class Attested:
     answer: str
     at: str
     file: str
+    #: The labels beside which it was given: () when there were none, None when what the person was
+    #: shown is no plain choice of one. They tell a picked label from the person's own words.
+    offered: tuple[str, ...] | None = ()
+
+
+def offered_labels(question: Any) -> tuple[str, ...] | None:
+    """The labels a question tool was called with for one ``question`` (`Attested.offered`)."""
+    if not isinstance(question, dict) or question.get("multiSelect") or question.get("multiple"):
+        return None
+    options = question.get("options", [])
+    if not isinstance(options, list):
+        return None
+    found = [o.get("label") if isinstance(o, dict) else o for o in options]
+    return tuple(found) if all(isinstance(x, str) for x in found) else None
 
 
 @dataclass
@@ -126,21 +140,26 @@ def _stat_now(path: str) -> tuple[int, int]:
 
 def _kilo_answer(state: Any, question: str) -> str:
     """The answer text a completed Kilo `question` part holds for exactly ``question``, or ""."""
+    return _kilo_reply(state, question)[0]
+
+
+def _kilo_reply(state: Any, question: str) -> tuple[str, tuple[str, ...] | None]:
+    """`_kilo_answer`, and the labels beside it."""
     if not isinstance(state, dict) or state.get("status") != "completed":
-        return ""
+        return "", None
     _input = state.get("input")
     _meta = state.get("metadata")
     if not isinstance(_input, dict) or not isinstance(_meta, dict):
-        return ""  # a ``question`` part whose input/metadata is not a dict holds no answer
+        return "", None  # a ``question`` part whose input/metadata is not a dict holds no answer
     questions = _input.get("questions")
     answers = _meta.get("answers")
     if not isinstance(questions, list) or not isinstance(answers, list):
-        return ""
+        return "", None
     for i, q in enumerate(questions):
         if isinstance(q, dict) and q.get("question") == question:
             ans = answers[i] if i < len(answers) else None
-            return ans[0] if isinstance(ans, list) and len(ans) == 1 else ""
-    return ""
+            return (ans[0] if isinstance(ans, list) and len(ans) == 1 else ""), offered_labels(q)
+    return "", None
 
 
 def _kilo_question_parts(path: str) -> tuple[tuple[Any, ...], ...]:
@@ -200,9 +219,10 @@ def scan_kilo(path: Path, question: str, marker: str, since: float) -> list[Atte
             data = json.loads(raw)
         except ValueError:
             continue
-        ans = _kilo_answer(data.get("state"), question)
+        ans, offered = _kilo_reply(data.get("state"), question)
         if ans:
-            found.append(Attested(f"kilo:{pid}", ans, clock.iso_at(created / 1000), str(path)))
+            at = clock.iso_at(created / 1000)
+            found.append(Attested(f"kilo:{pid}", ans, at, str(path), offered))
     return found
 
 
