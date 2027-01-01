@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "decision-rewrite-trust"
+why = "A decision recorded again under its own id stayed the operator's whatever it said now: with the same answered ask, and with no ask and no `--by` at all (bug B-decision-rewrite-keeps-operators-word)."
+effect = "The operator's word belongs to the words it was given for. Recording an operator decision again with another title, decision, context, consequences, alternatives or status, or with more globs or supersedes, stores it as the recorder's (decided_by=agent, a claim of `--by operator` kept as `claimed_by`), until `--ask <id>` names an answer that vouched for nothing else. The same words recorded again stay the operator's, however old the answer and whoever records them. `ddflow decision show` lists what a decision said before, and whose words those were (`earlier` in the JSON, only when there is any). Logs written before read the same way; the shared index is rebuilt once."
+impact = "breaking"
