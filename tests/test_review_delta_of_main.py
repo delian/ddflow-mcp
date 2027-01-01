@@ -192,5 +192,5 @@ def test_without_the_items_tree_the_answer_says_what_it_cannot_tell(reviewed):
     reviewed.main_changes("line_0 = 100\n")
     reviewed.tree.rename(reviewed.tree.with_name("moved-away"))
     out = reviewed.review(delta=True)
-    assert "cannot be told" in out.reason and "--full" in out.reason, out.reason
+    assert out.exit == 3 and "cannot be told" in out.reason and "--full" in out.reason, out.reason
     assert not reviewed.sent()
