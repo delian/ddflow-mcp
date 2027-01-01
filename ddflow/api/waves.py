@@ -61,6 +61,10 @@ def report(repo: Path, args: dict, agent: str = "") -> O.Outcome:
         )
     if stamp and pl.edits:
         out = batch.apply(repo, _entries(cfg), agent=agent, kind=KIND)
+        if out.exit == O.NOTHING:
+            # Another command stamped first.  The shared log view is now caught up, so answer
+            # from it rather than replacing the promised report with the batch's no-op outcome.
+            return report(repo, {**args, "stamp": False}, agent=agent)
         if out.exit != O.OK:
             return out
         data["stamped"] = len(out.data["edits"])

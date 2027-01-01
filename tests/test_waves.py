@@ -10,7 +10,10 @@ from __future__ import annotations
 from collections import Counter
 
 import pytest
+from conftest import run_cli
 
+from ddflow.api import waves as waves_api
+from ddflow.core import outcome as O
 from ddflow.core.schedule import waves
 
 
@@ -103,3 +106,36 @@ def test_a_cap_below_one_is_refused():
 
     with pytest.raises(ValueError, match="cap"):
         _waves(plan, cap=0)
+
+
+def test_stamp_won_by_another_command_still_reports_the_current_waves(repo, monkeypatch):
+    """B-waves-stamp-race-loses-the-report: the locked batch may find that another command
+    already wrote the stamps.  That is success with no writes of our own, not a batch-shaped
+    ``nothing to change`` answer in place of the promised report."""
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T", "--title", "T", "--globs", "t.py")
+    real_apply = waves_api.batch.apply
+    calls = 0
+
+    def another_command_stamps_first(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        other = real_apply(*args, **kwargs)
+        assert other.exit == O.OK
+        return real_apply(*args, **kwargs)
+
+    monkeypatch.setattr(waves_api.batch, "apply", another_command_stamps_first)
+
+    out = waves_api.report(repo, {"stamp": True}, "test")
+
+    assert calls == 1
+    assert out.exit == O.OK, out
+    assert out.kind == waves_api.KIND
+    assert out.data == {
+        "waves": {"0": ["T"]},
+        "titles": {"T": "T"},
+        "cyclic": [],
+        "stale": 0,
+        "stamped": 0,
+        "limit": 0,
+    }
