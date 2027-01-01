@@ -232,7 +232,18 @@ def test_several_raises_of_one_change_are_judged_by_their_sum(repo):
     assert size.problems(repo, base) == []
     _raise(repo, "T1", 5000)
     [message] = size.problems(repo, base)
-    assert "\nbytes = 800\n" in message and f"write {size.RAISES}/T1.toml" in message
+    assert "\nbytes = 1200\n" in message and f"write {size.RAISES}/T1.toml" in message
+    assert f"delete {size.RAISES}/T1-2.toml" in message, "all that is to be done is said at once"
+    (repo / size.RAISES / "T1-2.toml").unlink()
+    _raise(repo, "T1", 1200)
+    assert size.problems(repo, base) == []
+
+
+def test_all_raises_are_named_when_the_change_does_not_grow(repo):
+    _raise(repo, "one", 600)
+    _raise(repo, "two", 400)
+    [message] = size.problems(repo, size.base_commit(repo))
+    assert f"delete {size.RAISES}/one.toml, {size.RAISES}/two.toml" in message
 
 
 def test_a_raise_that_is_on_main_is_not_judged(repo):
@@ -251,20 +262,22 @@ def _landed(repo: Path, item: str, rel: str, text: str, number: int = 0) -> None
     _git(repo, "merge", "-q", "--no-ff", "-m", item, f"ddflow/{item}")
 
 
-def test_a_batch_with_an_item_that_shrinks_the_code_is_not_refused(repo):
-    """The merge queue checks several items in one tree: what one deletes is not the other's."""
+def test_a_batch_is_not_refused_for_what_one_item_deletes(repo):
+    """The merge queue checks several items in one tree, and two can change one file. Each was judged on
+    its own before it got there; that the code grows more than the raises allow is refused as before."""
     _write(repo, "ddflow/big.py", "x = 1\n" * 1000)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "big")
     _git(repo, "checkout", "-q", "main")
     _git(repo, "merge", "-q", "change")
     _git(repo, "checkout", "-q", "-b", "batch")
-    _landed(repo, "SMALLER", "ddflow/big.py", "x = 1\n")
+    _landed(repo, "SMALLER", "ddflow/big.py", "x = 1\n" * 800)
     _landed(repo, "LARGER", "ddflow/new.py", "z = 3\n" * 200, 1200)
     base = size.base_commit(repo)
     assert size.problems(repo, base) == []
-    _raise(repo, "LARGER", 9999)
-    assert size.problems(repo, base), "more than all that was added is refused there too"
+    _write(repo, "ddflow/more.py", "z = 3\n" * 500)
+    [message] = size.problems(repo, base)
+    assert "grew by 3000 bytes" in message
 
 
 def test_an_item_that_merged_main_is_judged_by_its_own_growth(repo):

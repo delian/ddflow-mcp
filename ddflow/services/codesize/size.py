@@ -25,7 +25,8 @@ from ...adapters import toml as TOML
 SOURCE = "ddflow"
 #: One file per raise, so parallel changes never conflict.
 RAISES = "tests/code_size_raises"
-#: Bytes a raise may be above the growth: a line taken out later needs no new number.
+#: Bytes a raise may be above the growth: a line taken out later needs no new number. A constant, as the
+#: two above: this guard is a check of ddflow's own repository, which no other project runs.
 MARGIN = 200
 
 
@@ -52,42 +53,32 @@ def _measured(content: bytes) -> int:
 
 def base_total(repo: Path, base: str) -> int:
     """Bytes of the source at ``base``."""
-    return sum(_base_sizes(repo, base).values())
+    try:
+        shas = [
+            sha
+            for _mode, sha, path, _size in G.tree_entries(repo, base)
+            if path.startswith(f"{SOURCE}/") and path.endswith(".py")
+        ]
+        blobs = G.read_blobs(repo, shas)
+    except G.GitError as exc:
+        raise RuntimeError(f"cannot measure: git cannot read {base!r}: {exc}") from exc
+    return sum(_measured(blobs[sha]) for sha in shas)
 
 
 def tree_total(repo: Path) -> int:
     """Bytes of the source in the work tree (tracked, and new but not ignored)."""
-    return sum(_tree_sizes(repo).values())
-
-
-def _base_sizes(repo: Path, base: str) -> dict[str, int]:
-    """Bytes of each source file at ``base``."""
-    try:
-        shas = {
-            path: sha
-            for _mode, sha, path, _size in G.tree_entries(repo, base)
-            if path.startswith(f"{SOURCE}/") and path.endswith(".py")
-        }
-        blobs = G.read_blobs(repo, list(shas.values()))
-    except G.GitError as exc:
-        raise RuntimeError(f"cannot measure: git cannot read {base!r}: {exc}") from exc
-    return {path: _measured(blobs[sha]) for path, sha in shas.items()}
-
-
-def _tree_sizes(repo: Path) -> dict[str, int]:
-    """Bytes of each source file in the work tree."""
     listed = G.files(repo, pathspec=(SOURCE,))
     if listed is None:
         raise RuntimeError(f"cannot measure: git cannot list the files of {repo}")
-    sizes = {}
+    total = 0
     for rel in listed:
         if not rel.endswith(".py"):
             continue
         try:
-            sizes[rel] = _measured((repo / rel).read_bytes())
+            total += _measured((repo / rel).read_bytes())
         except FileNotFoundError:  # listed, deleted in the work tree
             continue
-    return sizes
+    return total
 
 
 def _new_raises(repo: Path, base: str) -> list[Path]:
@@ -158,28 +149,27 @@ def _refusal(repo: Path, base: str, before: int, now: int, allowed: int) -> str:
 
 def _is_batch(repo: Path, base: str) -> bool:
     """Whether the tree holds more than one change (the merge queue's batch): more than one merge since
-    ``base`` of something that is not on the main branch."""
+    ``base`` of something that is not on the main branch. The first parent is where it was merged to."""
     r = G.run(repo, "rev-list", "--merges", "--parents", f"{base}..HEAD")
     merged = [line.split()[2:] for line in r.out.splitlines()] if r.ok else []
     return sum(any(not G.is_ancestor(repo, p, base) for p in ps) for ps in merged) > 1
 
 
 def _too_much(repo: Path, base: str, allowed: int, added: int) -> str:
-    """The raise files that allow more than the change adds, and what to write in place of one."""
-    new = {f"{RAISES}/{p.name}": _allowance(p)[0] for p in _new_raises(repo, base)}
+    """That the raise files allow more than the change adds, and all that is to be done about it."""
+    new = [f"{RAISES}/{p.name}" for p in _new_raises(repo, base)]
     name = f"{RAISES}/{item_of(repo, base)}.toml"
-    if name not in new:
-        name = max(new, key=lambda n: new[n])
-    right = added - (allowed - new[name])
-    what = (
-        f"write {name} with exactly these two lines, saying why in place of <why>:\n"
-        f'bytes = {right}\nreason = "<why>"'
-        if right > 0
-        else f"delete {name}"
-    )
+    name = name if name in new else new[0]
+    gone = new if added <= 0 else [n for n in new if n != name]
+    todo = [f"delete {', '.join(gone)}"] if gone else []
+    if added > 0:
+        todo.append(
+            f"write {name} with exactly these two lines, saying why in place of <why>:\n"
+            f'bytes = {added}\nreason = "<why>"'
+        )
     return (
-        f"the raise files of this change allow {allowed} bytes and it adds {added}: a raise is what the "
-        f"change adds, so that it cannot grow further unseen. To repair it, {what}"
+        f"the new raise files allow {allowed} bytes and this change adds {added}: a raise is what the "
+        f"change adds, so that it cannot grow further unseen. To repair it, {' and '.join(todo)}"
     )
 
 
@@ -191,12 +181,7 @@ def problems(repo: Path, base: str = "") -> list[str]:
     allowed, bad = raised(repo, base)
     if now - before > allowed:
         bad.append(_refusal(repo, base, before, now, allowed))
-    elif allowed:
-        added = now - before
-        if allowed > added + MARGIN and _is_batch(repo, base):
-            # what one change deletes is not the growth of another: only what was added counts
-            old = _base_sizes(repo, base)
-            added = sum(max(0, n - old.get(path, 0)) for path, n in _tree_sizes(repo).items())
-        if allowed > added + MARGIN:
-            bad.append(_too_much(repo, base, allowed, added))
+    elif allowed > max(0, now - before) + MARGIN and not _is_batch(repo, base):
+        # not of a batch: one change can delete what another adds, and each was judged on its own before
+        bad.append(_too_much(repo, base, allowed, now - before))
     return bad
