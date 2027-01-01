@@ -13,7 +13,7 @@ Every function here returns one. The human renderings live in
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,7 @@ from ..core import outcome as O
 from ..core import provenance as PV
 from ..core.corrections import corrected as _corrected
 from ..core.plain import plain as _plain
+from ..core.records import Decision
 from ..core.redact import strip_private_fields
 from ..infra.store import Store
 from ..services import searchcore as SC
@@ -45,6 +46,10 @@ def _store(repo: Path, log, cfg: Config) -> Store:
     st = Store(repo, cfg)
     st.ensure(log)
     return st
+
+
+#: How far a decision goes, beside what it says.
+_REACH = ("status", "globs", "supersedes")
 
 
 @dataclass
@@ -84,23 +89,43 @@ class Draft:
     ask: str = ""
 
 
-def _trust_fields(st, cfg: Config, events, did: str, draft: Draft) -> dict[str, Any]:
+def _as_shown(held: Decision, written: dict[str, Any]) -> Decision:
+    """``held`` once ``written`` is recorded over it: a text it leaves out stays on show."""
+    texts = {k: written[k] or was for k, was in held.words().items()}
+    return replace(held, **texts, **{k: written[k] for k in _REACH})
+
+
+def _spent(vouched: dict[str, Decision], shown: Decision) -> frozenset[str]:
+    """The asks that cannot vouch for ``shown``: each vouches for what it was first given for
+    (``State.vouched``), one decision and no more than that said and reached."""
+    return frozenset(k for k, d in vouched.items() if d.id != shown.id or shown.goes_beyond(d))
+
+
+def _trust_fields(
+    st, cfg: Config, did: str, draft: Draft, written: dict[str, Any]
+) -> dict[str, Any]:
     """Who decided, as far as the log can show. `by="operator"` is only the recorder's
     claim: it holds when ``draft.ask`` is an ask a person answered, and is otherwise stored
     as ``decided_by="agent"`` with the claim kept as ``claimed_by`` for `doctor`. An answer
     vouches for ONE decision and only within `[approvals].use_ttl_s` of being given, so an
-    old answer to another question is not borrowed for new words."""
-    if (draft.by or "").strip().lower() != PV.OPERATOR:
-        return {"decided_by": draft.by}
-    spent = frozenset(
-        str(ev.data["attested_by"])
-        for ev in events
-        if ev.kind == "decision.recorded" and ev.subject != did and ev.data.get("attested_by")
-    )
+    old answer to another question is not borrowed for new words.
+
+    ``written`` is the record as the log will hold it. Over the operator's own decision it stays
+    theirs, however old the answer, while it says and reaches no more than that did; else it is
+    the recorder's, and the answer that vouched for the old words vouches for no others
+    (B-decision-rewrite-keeps-operators-word). The record an answer vouches for holds every text
+    on show, also one the recorder left out."""
+    by, held = (draft.by or "").strip().lower(), st.decisions.get(did)
+    theirs = held is not None and held.decided_by.strip().lower() == PV.OPERATOR
+    shown = _as_shown(held or Decision(did), written)
+    if theirs and not shown.goes_beyond(held):  # whoever records it: the words are theirs
+        return {"decided_by": PV.OPERATOR}
+    if by != PV.OPERATOR:
+        return {"decided_by": draft.by or (PV.AGENT if theirs else "")}
     if draft.ask and AV.answered_by_person(
-        st, draft.ask, max_age_s=cfg.approvals.use_ttl_s, spent_on=spent
+        st, draft.ask, max_age_s=cfg.approvals.use_ttl_s, spent_on=_spent(st.vouched, shown)
     ):
-        return {"decided_by": draft.by, "attested_by": draft.ask}
+        return {"decided_by": draft.by, "attested_by": draft.ask, **shown.words()}
     return {"decided_by": PV.AGENT, "claimed_by": draft.by}
 
 
@@ -200,13 +225,13 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
         "tags": csv_list(draft.tags),
         "sources": csv_list(draft.sources),
         "status": draft.status,
-        **_trust_fields(st, cfg, log.read_all(), did, draft),
         "item": draft.item,
         "supersedes": supersedes,
         # What this author could see (B0dcccd8594): see `Decision.saw`.
         "saw": [d.id for d in overlapping_live(st, globs, exclude=did)],
     }
-    with transaction_state(log):
+    written = log.redact_data("decision.recorded", fields)
+    with transaction_state(log) as now:
         minted = IDS.confirm(
             cfg,
             "decision",
@@ -214,6 +239,8 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
             used=used_now(log),
             hash_parts=(draft.title, draft.decision),
         )
+        # under the lock: whose word it is depends on what the id says at this moment
+        fields |= _trust_fields(now, cfg, did, draft, written)
         log.append("decision.recorded", did, fields | IDS.key_field(minted) | chk.fields)
         DD.after_add(log, cfg, did, chk)
     return O.ok(
