@@ -123,14 +123,16 @@ class Reviewer:
     #: tail. The cost is compute up to the moment a loser is cancelled -- free on an idle
     #: local server, billed on a metered API: set 1 there if that matters more than time.
     hedge: int = 2
-    #: Requests in flight at once, across chunks and their copies. Chunks used to be sent
-    #: one after another, so a review took the SUM of its chunks; in parallel it takes the
-    #: slowest. On the measured vLLM server 8 concurrent requests were each 28% slower
-    #: with 5.7x the throughput. 0 (the default) sends every chunk's copies in ONE wave,
+    #: Requests in flight at once, across chunks and their copies. On the measured vLLM server
+    #: 8 concurrent requests were each 28% slower with 5.7x the throughput. 0 (the default) sends every chunk's copies in ONE wave,
     #: up to `AUTO_CONCURRENCY_CEILING`: a fixed 4 ran a 5-chunk x hedge-2 review in
     #: waves, 1 301-1 465 s against 1 122 s in one (bug B289bf87e8d). A positive value is
     #: a cap, for a server with few slots whose queued requests would time out waiting.
     max_concurrency: int = 0
+    #: Up to this many cut-off chunks are halved once whatever was answered; above it
+    #: `[review].retry_min_answered` decides. 8 rests on little: 3 stopped rounds (2, 5, 21
+    #: lost), 18 halved chunks of ONE model, all answered (Bcdd1c57842)
+    halve_up_to: int = 8
     system_prompt_path: str = ""
     #: Text added to the reviewer's instructions under "Project-specific rules" -- what
     #: this project's reviewer should and should not report -- without replacing the
@@ -145,8 +147,7 @@ class Reviewer:
     #: failing probe makes the reviewer unavailable, with the reason, before anything is sent
     #: and in a lane's gate preflight (Bca2a2be7be). "" (default): no probe; no login is read.
     login_probe: str = ""
-    #: How long the login probe may run, in the review and in the lane preflight alike, so one
-    #: configuration gets one answer in both.
+    #: How long the login probe may run, in a review and in the lane preflight alike.
     login_probe_timeout_s: float = 20.0
     #: Priority among the gate's reviewers: LOWER is served first -- the same convention
     #: as an item's task priority (default 100, and `DEFAULT_PRIORITY` there). The gate
@@ -154,9 +155,8 @@ class Reviewer:
     #: family_first`): a reviewer outside the author's family still serves before a
     #: same-family one whatever their priorities, and priority only orders reviewers of
     #: the same tier, config order breaking ties. A higher-priority reviewer a quota wall
-    #: marked degraded is shed and re-probed after `[review].degraded_cooldown_s` by the
-    #: existing `_shed_degraded`/cooldown path, unchanged. Tuning it never re-approves an
-    #: entry (reviewer_trust.IDENTITY, which names the fields that change WHO reviews).
+    #: marked degraded is shed until `[review].degraded_cooldown_s` is over. Tuning it never
+    #: re-approves an entry (reviewer_trust.IDENTITY: the fields that change WHO reviews).
     priority: int = 100
 
     def resolved_family(self) -> str:
