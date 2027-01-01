@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import Counter
 
 import pytest
+from _templates import installed_project
 from conftest import run_cli
 
 from ddflow.api import waves as waves_api
@@ -112,7 +113,7 @@ def test_stamp_won_by_another_command_still_reports_the_current_waves(repo, monk
     """B-waves-stamp-race-loses-the-report: the locked batch may find that another command
     already wrote the stamps.  That is success with no writes of our own, not a batch-shaped
     ``nothing to change`` answer in place of the promised report."""
-    run_cli(repo, "init")
+    installed_project(repo)
     run_cli(repo, "task", "add", "T", "--title", "T", "--globs", "t.py")
     real_apply = waves_api.batch.apply
     calls = 0

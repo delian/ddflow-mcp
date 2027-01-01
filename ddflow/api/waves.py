@@ -62,9 +62,8 @@ def report(repo: Path, args: dict, agent: str = "") -> O.Outcome:
     if stamp and pl.edits:
         out = batch.apply(repo, _entries(cfg), agent=agent, kind=KIND)
         if out.exit == O.NOTHING:
-            # Another command stamped first.  The shared log view is now caught up, so answer
-            # from it rather than replacing the promised report with the batch's no-op outcome.
-            return report(repo, {**args, "stamp": False}, agent=agent)
+            # A concurrent stamp is a successful no-op, not the report.
+            return report(repo, args | {"stamp": False}, agent)
         if out.exit != O.OK:
             return out
         data["stamped"] = len(out.data["edits"])
@@ -92,10 +91,8 @@ def text(out, a) -> str:
 # -- stamping by default (the around-a-command guard is services/waves_auto.py) ----------
 @log_view()  # one load: the check, the plan and its repetition under the lock
 def restamp(repo: Path, agent: str = "") -> int:
-    """Stamp the stale items now; the number of tag events written. ``0`` means nothing
-    was stale (or another transaction stamped it first); ``-1`` means the write failed or
-    was refused, deliberately NOT folded into ``0`` so a refused transaction is never
-    mistaken for an already-current queue (Bf03dc5a256 review finding)."""
+    """Stamp stale items and return the writes: 0 for current or concurrently stamped,
+    -1 for failure/refusal, never mistaken for current (Bf03dc5a256)."""
     _log, cfg, st = _load(repo, agent)
     if not W.plan(st, cfg).edits:
         return 0
