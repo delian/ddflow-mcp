@@ -24,7 +24,7 @@ from ...infra.paths import (
 )
 from ..backups import make_backup
 from ..install_info import running_from_source
-from .oldhook import around, guard, unguarded, without
+from .oldhook import CannotCheck, around, guard, unguarded, without
 from .precommit import (
     UnreadableYaml,
     _generated_args,
@@ -226,8 +226,9 @@ def _without_region(text: str, name: str) -> tuple[str, str]:
     """(the hook without its region and the guard above it, what to say of a guard that stays); the
     text itself when it has no region. Raises `RegionError` when the markers are broken."""
     rest = hook_region(name).remove(text)
-    head, mark, _ = text.partition(f"# ddflow:begin hooks/{name} ")
-    if rest == text or not mark or not rest.startswith(head):
+    begin = re.search(rf"^# ddflow:begin hooks/{re.escape(name)} ", text, re.MULTILINE)
+    head = text[: begin.start()] if begin else ""
+    if rest == text or not begin or not rest.startswith(head):
         return rest, ""
     above, stays = unguarded(head)
     return without(above, rest[len(head) :]), stays
@@ -410,6 +411,25 @@ def redirect_note(line: str | None = None) -> str:
     return note + "."
 
 
+class _LeaveAlone(Exception):
+    """What to say of a hook that uninstall does not touch."""
+
+
+def _without_old(repo: Path, hook: Path, text: str, name: str, exact: bool) -> tuple[str, str]:
+    """(a hook written before the region without ddflow's lines, the clause that says where its original
+    is)."""
+    if not exact:
+        raise _LeaveAlone(f"REFUSED: {hook} has bytes that are not UTF-8; remove it by hand")
+    shebang, before, after, _ = _around_old(text, name)
+    rest = without(shebang + before, after)
+    if rest == text:
+        raise _LeaveAlone(f"REFUSED: {hook} only names ddflow's marker; leaving it alone")
+    try:
+        return rest, _save_old(repo, hook)
+    except OSError as exc:
+        raise _LeaveAlone(_unsaved(hook, exc)) from exc
+
+
 def uninstall(repo: Path) -> str:
     d = hooks_dir(repo)
     out = []
@@ -424,23 +444,20 @@ def uninstall(repo: Path) -> str:
             continue
         try:
             rest, stays = _without_region(text, name)
+            if rest == text:  # written before the region
+                rest, saved = _without_old(repo, hook, text, name, exact)
         except RegionError:  # broken markers: nothing here says what is ours to cut
             out.append(f"REFUSED: {hook} has broken ddflow markers; leaving it alone")
             continue
-        if rest == text:  # written before the region
-            if not exact:
-                out.append(f"REFUSED: {hook} has bytes that are not UTF-8; remove it by hand")
-                continue
-            try:
-                saved = _save_old(repo, hook)
-            except OSError as exc:
-                out.append(_unsaved(hook, exc))
-                continue
-            shebang, before, after, _ = _around_old(text, name)
-            rest = without(shebang + before, after)
-            if rest == text:
-                out.append(f"REFUSED: {hook} only names ddflow's marker; leaving it alone")
-                continue
+        except CannotCheck as exc:
+            out.append(
+                f"REFUSED: could not check that the rest of {hook} is a valid script ({exc}); "
+                f"leaving it alone"
+            )
+            continue
+        except _LeaveAlone as exc:
+            out.append(str(exc))
+            continue
         if rest != text and not exact and "\ufffd" in rest:
             # A byte OUTSIDE the region that is not UTF-8: writing `rest` back would turn it
             # into U+FFFD. One inside the region goes with the region.

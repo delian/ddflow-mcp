@@ -97,20 +97,33 @@ def around(text: str, marker: str, comments: list[str], check: str) -> tuple[str
     return shebang, *("".join(part) for part in (before, after)), met
 
 
+class CannotCheck(Exception):
+    """No shell said whether a hook parses, so what is left of it must not be written."""
+
+
+_SHELLS = ("sh", "bash", "dash", "ksh", "zsh")
+
+
 def _parses(script: str) -> bool:
-    """Whether the shell a hook names takes it, asked with `-n`: nothing of it is run. True as well
-    when there is no such shell to ask."""
+    """Whether the shell a hook names takes it, asked with `-n`: nothing of it is run. A hook for
+    something else than a shell is not judged. Raises `CannotCheck` when no shell answers."""
     first = script.partition("\n")[0]  # without a shebang git has sh run it
     words = first.removeprefix("#!").split() if first.startswith("#!") else ["sh"]
-    shell = next((w for w in words if Path(w).name in ("sh", "bash", "dash", "ksh", "zsh")), "")
-    found = which(shell) if shell else None
-    if not found:
+    shell = next((w for w in words if Path(w).name in _SHELLS), "")
+    if not shell:
         return True
+    found = which(shell) or which("sh")
+    if not found:
+        raise CannotCheck("there is no sh")
     try:
         ran = proc.run([found, "-n"], input=script.encode(), capture_output=True, timeout=10)
-    except (OSError, proc.SubprocessError):
-        return True
+    except (OSError, proc.SubprocessError) as exc:
+        raise CannotCheck(str(exc)) from exc
     return ran.returncode == 0
+
+
+def _code(text: str) -> list[str]:
+    return [x for x in text.splitlines() if x.strip() and not x.lstrip().startswith("#")]
 
 
 #: The end of a line that takes the next command as its other half.
@@ -121,11 +134,13 @@ def without(before: str, after: str) -> str:
     """The hook once ddflow's lines between ``before`` and ``after`` are gone. A block of a person's
     that held nothing else gets a `:`, so the rest still parses. What follows is not joined to what was
     before: where a person's line waited for ddflow's as its other half, `(exit $?)` takes the place and
-    changes no answer; where it ended in a backslash, an empty comment ends it, as ddflow's did."""
-    code = (
-        x for x in reversed(before.splitlines()) if x.strip() and not x.lstrip().startswith("#")
-    )
-    joins = bool(_JOINS.search(next(code, ""))) and not _parses(before)
+    changes no answer; where it ended in a backslash, an empty comment ends it, as ddflow's did. Raises
+    `CannotCheck`; the shell is asked only where a person has commands that could be joined or emptied."""
+    code = _code(before)
+    waits = bool(code and _JOINS.search(code[-1]))
+    if not code or not (waits or _code(after)):
+        return before + after
+    joins = waits and not _parses(before)
     line = before.removesuffix("\n")
     goes_on = (len(line) - len(line.rstrip("\\"))) % 2 == 1
     fill = "(exit $?)" if joins else " #" if goes_on else ":"

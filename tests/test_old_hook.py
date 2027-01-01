@@ -476,3 +476,55 @@ def test_a_hook_without_a_shebang_gets_none_from_uninstall(repo, line):
     hook.write_text(f"{E.HOOK_MARKER}\n{line}\nmake mine\n")
     E.install(repo)
     assert hook.read_text().startswith("#!/bin/sh\n# ddflow:begin")
+
+
+@pytest.mark.parametrize("installs", [0, 1])
+@pytest.mark.parametrize("fails", ["no shell", "no answer"])
+def test_a_hook_whose_rest_cannot_be_checked_is_left_alone(repo, installs, fails, monkeypatch):
+    real = proc.run
+
+    def none(argv, *args, **kw):
+        if argv[-1] == "-n":
+            raise proc.TimeoutExpired("sh", 10)
+        return real(argv, *args, **kw)
+
+    hook = _hook(repo)
+    hook.write_text(f"#!/bin/sh\nif true; then\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\nfi\n")
+    for _ in range(installs):
+        E.install(repo)
+    was = hook.read_text()
+    if fails == "no shell":
+        monkeypatch.setattr(oldhook, "which", lambda _c: None)
+    else:
+        monkeypatch.setattr(oldhook.proc, "run", none)
+    said = E.uninstall(repo)
+    assert "REFUSED" in said and "could not check" in said and hook.read_text() == was
+
+
+@pytest.mark.parametrize("mine", ["", "# only a comment\n", "make mine\n"])
+def test_a_hook_with_nothing_of_a_persons_around_the_line_needs_no_shell(repo, mine, monkeypatch):
+    monkeypatch.setattr(oldhook, "which", lambda _c: None)
+    hook = _hook(repo)
+    hook.write_text(f"#!/bin/sh\n{mine}{E.HOOK_MARKER}\n{OLD_LINES[0]}\n")
+    E.install(repo)
+    assert "REFUSED" not in E.uninstall(repo)
+    assert (hook.read_text() if hook.exists() else "#!/bin/sh\n") == f"#!/bin/sh\n{mine}"
+
+
+def test_a_comment_that_names_the_region_is_not_its_begin(repo):
+    mine = "## ddflow:begin hooks/pre-commit example\n(exit 7)\n"
+    hook = _unmarked(repo, mine)
+    E.uninstall(repo)
+    assert hook.read_text() == f"#!/bin/sh\n{mine}"
+
+
+@pytest.mark.parametrize("installs", [0, 1])
+def test_a_line_that_waits_for_ddflows_as_the_last_still_parses(repo, installs):
+    hook = _hook(repo)
+    hook.write_text(f"#!/bin/sh\ntrue &&\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\n")
+    for _ in range(installs):
+        E.install(repo)
+    E.uninstall(repo)
+    hook.chmod(0o755)
+    ran = proc.run([str(hook)], cwd=repo, capture_output=True, text=True)
+    assert (ran.returncode, ran.stderr) == (0, "")
