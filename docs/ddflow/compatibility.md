@@ -148,6 +148,22 @@ whole line starting in column 0: a pair shown that way (even inside a fenced exa
 a block, while one indented or quoted inside a sentence does not; the refresh backs the original
 up first (`.ddflow/backups/`).
 
+### A gate that was running when the version moved
+
+A `gate run` holds the code it started with. If the log is stamped by a newer minor or major
+while the command runs, that process is refused like any other older writer, and the rule above
+does not change for it. Its finished result is not lost:
+
+- as soon as the command ends, the result is kept under `.ddflow/local/handover/`;
+- the refused process starts a fresh one of the ddflow now installed, which records the result
+  instead of running the command, with the same checks as a normal run (it does not sync the
+  branch first);
+- with no newer ddflow installed here, the refusal stands and names the kept file. After the
+  upgrade, the same `ddflow gate run` records it without running the command again;
+- a kept result is taken up only when the log holds that agent's `gate.started` for it and no
+  outcome since;
+- the lease of a long command is renewed through a fresh process in the same way.
+
 ## Enforcement
 
 What checks this contract, and which tasks complete it:
