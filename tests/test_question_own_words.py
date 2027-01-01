@@ -152,6 +152,14 @@ def test_later_as_an_option_is_a_choice(project, tmp_path):  # noqa: F811
     assert _attest(project, q).exit == O.OK and _row(project, q)["outcome"] == "Later"
 
 
+@pytest.mark.parametrize("options", [[HERE, APART], []], ids=["options", "free text"])
+def test_an_empty_answer_answers_nothing(project, tmp_path, options):  # noqa: F811
+    q = _ask(project, "lane-a", "Where?", options=options).data["id"]
+    shown = AH.approvals_ask(project, q, agent="lead").data["input"]
+    _claude_answers(project, tmp_path, shown, "   ")
+    assert _attest(project, q).exit == O.NOTHING and _row(project, q)["state"] == "pending"
+
+
 def test_later_as_a_label_of_the_agent_is_a_label(project, tmp_path, asked):  # noqa: F811
     q, shown = asked
     _claude_answers(project, tmp_path, _offering(shown, HERE, APART, "later"), "later")

@@ -186,7 +186,7 @@ LATER = "later"
 def own_words(row: dict[str, Any]) -> bool:
     """Whether the person answered a question with options in their own words: the outcome is then
     the engine's word and none of the options, so nobody takes the answer for one."""
-    words = row["type"] == QUESTION and row["outcome"] == ANSWERED and bool(row["answer"])
+    words = row["type"] == QUESTION and row["outcome"] == ANSWERED and bool(_plain(row["answer"]))
     return words and bool(row["options"]) and not option_of(row, row["answer"])
 
 
@@ -210,6 +210,8 @@ def not_their_words(row: dict[str, Any], answer: str, offered: tuple[str, ...] |
     beside other choices than the recorded ones are about those."""
     qid, options = row["id"], [str(o) for o in row.get("options") or ()]
     again = f"{qid} stays open: show them what `ddflow approvals ask {qid}` prints, unaltered"
+    if not _plain(answer):
+        return f"the answer is empty; {again}"
     if offered is None:
         return f"the dialog for {qid} was no plain choice of one option; {again}"
     if _plain(answer) in map(_plain, offered):
