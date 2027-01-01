@@ -348,6 +348,8 @@ def _h_decision(st: State, ev: Event) -> None:
     Who decided is not merged into other words: see `_keep_earlier`.
     """
     d = ev.data
+    if ask := d.get("attested_by"):  # also of a record that a contest keeps out
+        st.vouched.setdefault(str(ask), Decision.said(ev.subject, d))
     prev = st.decisions.get(ev.subject)
     mode = _contest(st, ev, "decision", prev)
     if mode == "contested":

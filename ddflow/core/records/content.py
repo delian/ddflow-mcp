@@ -496,12 +496,18 @@ class Decision:
         names = ("title", "decision", "context", "consequences", "alternatives")
         return {name: getattr(self, name) for name in names}
 
+    @classmethod
+    def said(cls, rid: str, data: dict[str, Any]) -> Decision:
+        """What ``data``, a record of decision ``rid``, says and reaches by itself."""
+        names = (*cls(rid).words(), "status", "globs", "supersedes")
+        return cls(rid, **{k: data[k] for k in names if k in data})
+
     def goes_beyond(self, held: Decision) -> bool:
         """Does it say or reach what ``held``, the same decision before, did not? Then who decided
-        that did not decide this. A superseded one's status is derived, so nobody said it."""
+        that did not decide this. A status derived from the successor was said by nobody."""
         return (
             self.words() != held.words()
-            or held.status not in (self.status, "superseded")
+            or (self.status != held.status and not held.superseded_by)
             or not set(self.globs) <= set(held.globs)
             or not set(self.supersedes) <= set(held.supersedes)
         )

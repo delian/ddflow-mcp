@@ -18,6 +18,7 @@ from ddflow.core import provenance as PV
 from ddflow.core.events import Event
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
+from ddflow.services import logview as LV
 
 WORDS = {"title": "Tabs in makefiles", "decision": "Recipes start with a tab.", "context": "make"}
 
@@ -171,14 +172,25 @@ def test_an_answer_covers_the_texts_that_were_on_show_when_it_was_given(repo):
     assert _now(repo).decided_by == PV.AGENT
 
 
-@pytest.mark.parametrize("by", ["", "alice", "operator"])
-def test_the_history_is_searched_only_for_an_answer(repo, asked, by, monkeypatch):
-    searched = []
-    monkeypatch.setattr(DEC, "view_events", lambda log: searched.append(1) or log.read_all())
-    _add(repo, by=by, decision="Else.")
-    assert searched == []
-    _add(repo, by="operator", ask=asked, decision="Other.")
-    assert searched == [1]
+@pytest.mark.parametrize("by", ["", "operator"])
+def test_a_decision_retired_by_hand_does_not_come_back_as_the_operators(repo, by):
+    """`--status superseded` names no successor, so it was said, not derived."""
+    ask = _answered_ask(repo)
+    _add(repo, ask=ask, status="superseded")
+    assert _now(repo).decided_by == PV.OPERATOR
+    _add(repo, by=by, status="accepted")
+    d = _now(repo)
+    assert d.status == "accepted" and d.decided_by == PV.AGENT
+
+
+def test_an_answer_used_in_a_contest_is_used(repo):
+    ask = _answered_ask(repo)
+    _add(repo, by="")
+    rival = DEC.Draft(title="Spaces", decision="Use spaces.", id="D-x", by="operator", ask=ask)
+    assert DEC.decision_add(repo, rival, agent="other").data["trust"] == PV.OPERATOR
+    assert _now(repo).contested
+    _add(repo, id="D-z", title="Whales", decision="They swim south.", ask=ask)
+    assert _state(repo).decisions["D-z"].decided_by == PV.AGENT
 
 
 def test_another_answer_stands_behind_the_new_words(repo, asked):
@@ -272,6 +284,10 @@ def test_the_whole_log_is_not_read_while_others_wait_for_the_lock(repo, asked, m
 
     monkeypatch.setattr(EventLog, "transaction", transaction)
     monkeypatch.setattr(EventLog, "read_all", read_all)
+    for module in (LV, DEC):
+        monkeypatch.setattr(
+            module, "view_events", lambda log: read.append(bool(held)) or [], raising=False
+        )
     _add(repo, ask=asked, decision="Else.")
     assert True not in read
 
