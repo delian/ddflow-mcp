@@ -188,3 +188,100 @@ def test_a_branch_of_another_kind_does_not_borrow_an_items_name(repo):
     _git(repo, "checkout", "-qb", "topic")
     [message] = size.problems(repo, size.base_commit(repo))
     assert f"{size.RAISES}/<item id>.toml" in message
+
+
+def _raise(repo: Path, name: str, number: int) -> None:
+    _write(repo, f"{size.RAISES}/{name}.toml", f'bytes = {number}\nreason = "the door needs it"\n')
+
+
+def test_a_raise_far_above_the_growth_is_refused_with_the_right_content(repo):
+    """B-size-raise-accepts-any-number: `bytes = 16817234`, the total of the source, for a growth of
+    6533 passed, and the change could then have grown by 16 MB unseen."""
+    _git(repo, "checkout", "-qb", "ddflow/T1")
+    _write(repo, "ddflow/a.py", "x = 1\n" * 20)  # +60
+    _raise(repo, "T1", 16817234)
+    base = size.base_commit(repo)
+    [message] = size.problems(repo, base)
+    assert "allow 16817234 bytes" in message and "adds 60" in message
+    assert f"write {size.RAISES}/T1.toml" in message
+    _write(repo, f"{size.RAISES}/T1.toml", _content(message).replace("<why>", "the door needs it"))
+    assert size.problems(repo, base) == []
+
+
+@pytest.mark.parametrize("over, fine", [(0, True), (size.MARGIN, True), (size.MARGIN + 1, False)])
+def test_a_little_more_than_the_growth_is_accepted(repo, over, fine):
+    """A line taken out after the number was written is no reason to write it again."""
+    _write(repo, "ddflow/a.py", "x = 1\n" * 20)
+    _raise(repo, "item", 60 + over)
+    assert (size.problems(repo, size.base_commit(repo)) == []) is fine
+
+
+def test_a_change_that_does_not_grow_needs_no_raise(repo):
+    _write(repo, "ddflow/a.py", "x = 1\n")
+    _raise(repo, "item", 500)
+    [message] = size.problems(repo, size.base_commit(repo))
+    assert f"delete {size.RAISES}/item.toml" in message and "bytes =" not in message
+
+
+def test_several_raises_of_one_change_are_judged_by_their_sum(repo):
+    _git(repo, "checkout", "-qb", "ddflow/T1")
+    _write(repo, "ddflow/a.py", "x = 1\n" * 210)  # +1200
+    _raise(repo, "T1-2", 400)
+    _raise(repo, "T1", 800)
+    base = size.base_commit(repo)
+    assert size.problems(repo, base) == []
+    _raise(repo, "T1", 5000)
+    [message] = size.problems(repo, base)
+    assert "\nbytes = 800\n" in message and f"write {size.RAISES}/T1.toml" in message
+
+
+def test_a_raise_that_is_on_main_is_not_judged(repo):
+    """Three of them are more than 1000 bytes above the growth of their landing."""
+    assert size.problems(repo, size.base_commit(repo)) == []
+
+
+def _landed(repo: Path, item: str, rel: str, text: str, number: int = 0) -> None:
+    _git(repo, "checkout", "-q", "-b", f"ddflow/{item}", "main")
+    _write(repo, rel, text)
+    if number:
+        _raise(repo, item, number)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", item)
+    _git(repo, "checkout", "-q", "batch")
+    _git(repo, "merge", "-q", "--no-ff", "-m", item, f"ddflow/{item}")
+
+
+def test_a_batch_with_an_item_that_shrinks_the_code_is_not_refused(repo):
+    """The merge queue checks several items in one tree: what one deletes is not the other's."""
+    _write(repo, "ddflow/big.py", "x = 1\n" * 1000)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "big")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "change")
+    _git(repo, "checkout", "-q", "-b", "batch")
+    _landed(repo, "SMALLER", "ddflow/big.py", "x = 1\n")
+    _landed(repo, "LARGER", "ddflow/new.py", "z = 3\n" * 200, 1200)
+    base = size.base_commit(repo)
+    assert size.problems(repo, base) == []
+    _raise(repo, "LARGER", 9999)
+    assert size.problems(repo, base), "more than all that was added is refused there too"
+
+
+def test_an_item_that_merged_main_is_judged_by_its_own_growth(repo):
+    """A merge of main into the item, and the scratch merge of a ci run, make no batch of it."""
+    _git(repo, "checkout", "-q", "-b", "ddflow/T1")
+    _write(repo, "ddflow/a.py", "x = 1\n")
+    _write(repo, "ddflow/new.py", "z = 3\n" * 200)
+    _raise(repo, "T1", 1200)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "moved")
+    for n in range(2):
+        _git(repo, "checkout", "-q", "main")
+        _write(repo, f"other{n}.txt", "moved\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "main moved")
+        _git(repo, "checkout", "-q", "ddflow/T1")
+        _git(repo, "merge", "-q", "--no-ff", "-m", "sync", "main")
+    _raise(repo, "T1", 1200 + size.MARGIN)  # 54 bytes were taken out
+    [message] = size.problems(repo, size.base_commit(repo))
+    assert "\nbytes = 1146\n" in message
