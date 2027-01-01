@@ -186,7 +186,21 @@ LATER = "later"
 def own_words(row: dict[str, Any]) -> bool:
     """Whether the person answered a question with options in their own words: the outcome is then
     the engine's word and none of the options, so nobody takes the answer for one."""
-    return row["type"] == QUESTION and bool(row["options"]) and row["outcome"] == ANSWERED
+    words = row["type"] == QUESTION and row["outcome"] == ANSWERED and bool(row["answer"])
+    return words and bool(row["options"]) and not option_of(row, row["answer"])
+
+
+def _plain(text: str) -> str:
+    return text.strip().casefold()
+
+
+def option_of(row: dict[str, Any], answer: str) -> str:
+    """The option that ``answer`` is, also when it was typed with other case or space; "" for none."""
+    options = [str(o) for o in row.get("options") or ()]
+    if answer in options:
+        return answer
+    same = [o for o in options if _plain(o) == _plain(answer)]
+    return same[0] if len(same) == 1 else ""
 
 
 def not_their_words(row: dict[str, Any], answer: str, offered: tuple[str, ...] | None) -> str:
@@ -194,17 +208,18 @@ def not_their_words(row: dict[str, Any], answer: str, offered: tuple[str, ...] |
     person, or "". ``offered``: the labels of the dialog that an agent opened for it. A transcript
     does not tell a picked label from typed text, so what equals a label is a label; and words typed
     beside other choices than the recorded ones are about those."""
-    qid = row["id"]
+    qid, options = row["id"], [str(o) for o in row.get("options") or ()]
     again = f"{qid} stays open: show them what `ddflow approvals ask {qid}` prints, unaltered"
-    if answer.strip().rstrip(".!").casefold() == LATER:
-        return f"the person said {LATER!r}: {qid} stays open"
     if offered is None:
         return f"the dialog for {qid} was no plain choice of one option; {again}"
-    if answer in offered:
-        return f"{answer!r} is a label the dialog had and {qid} does not offer; {again}"
-    if row["options"] and sorted(offered) != sorted(map(str, row["options"])):
-        offers = ", ".join(map(str, row["options"]))
+    if _plain(answer) in map(_plain, offered):
+        return f"{answer!r} is a label of the dialog that {qid} does not offer; {again}"
+    shown = sorted(offered)
+    if shown != sorted(options) and (options or shown != sorted(dict(NO_CHOICES))):
+        offers = ", ".join(options) or "none, the person types the answer"
         return f"the dialog for {qid} had other options than it offers ({offers}); {again}"
+    if _plain(answer).rstrip(".!") == LATER:
+        return f"the person said {LATER!r}: {qid} stays open"
     return ""
 
 

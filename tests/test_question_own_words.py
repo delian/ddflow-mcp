@@ -5,6 +5,7 @@ Proven from the transcript like a choice, never taken for one, and never anythin
 from __future__ import annotations
 
 import copy
+import json
 
 import pytest
 from test_question_relay import (  # noqa: F401 -- project, _a_person: fixtures
@@ -24,6 +25,8 @@ from ddflow.api import approvals_harness as AH
 from ddflow.api import approvals_settle as AS
 from ddflow.core import outcome as O
 from ddflow.infra.log import EventLog
+from ddflow.services.approvals import _harness_scan as HS
+from ddflow.services.approvals import harness as H
 from ddflow.services.approvals import question as Q
 from ddflow.services.ask import engine as E
 
@@ -124,6 +127,8 @@ def test_a_label_an_agent_wrote_is_no_free_text_either(project, tmp_path):  # no
     shown = AH.approvals_ask(project, q, agent="lead").data["input"]
     _claude_answers(project, tmp_path, _offering(shown, "relay", "bridge"), "relay")
     assert _attest(project, q).exit == O.NOTHING and _row(project, q)["state"] == "pending"
+    _claude_answers(project, tmp_path, _offering(shown, "Yes", "No"), "I decide tomorrow", n=3)
+    assert _attest(project, q).exit == O.NOTHING and _row(project, q)["state"] == "pending"
     _claude_answers(project, tmp_path, shown, "relay", n=2)
     assert _attest(project, q).exit == O.OK
 
@@ -145,6 +150,59 @@ def test_later_as_an_option_is_a_choice(project, tmp_path):  # noqa: F811
     shown = AH.approvals_ask(project, q, agent="lead").data["input"]
     _claude_answers(project, tmp_path, shown, "Later")
     assert _attest(project, q).exit == O.OK and _row(project, q)["outcome"] == "Later"
+
+
+def test_later_as_a_label_of_the_agent_is_a_label(project, tmp_path, asked):  # noqa: F811
+    q, shown = asked
+    _claude_answers(project, tmp_path, _offering(shown, HERE, APART, "later"), "later")
+    out = _attest(project, q)
+    assert out.exit == O.NOTHING and "is a label of the dialog" in out.reason
+
+
+@pytest.mark.parametrize("typed", [f" {APART} ", APART.upper()])
+def test_an_option_typed_by_hand_is_that_option(project, tmp_path, asked, typed):  # noqa: F811
+    q, shown = asked
+    _claude_answers(project, tmp_path, shown, typed)
+    assert _attest(project, q).exit == O.OK
+    row = _row(project, q)
+    assert (row["outcome"], row["answer"]) == (APART, "") and not Q.own_words(row)
+    assert _wait(project, "lane-a", q).exit == O.OK, "and its proof holds"
+
+
+@pytest.mark.parametrize(
+    "offered, said, outcome, text",
+    [
+        ([HERE, APART], WORDS, "answered", WORDS),
+        ([HERE, APART], APART, APART, ""),
+        ([HERE, APART, "Merge now"], "Merge now", "", None),
+        ([HERE, "Cloud"], WORDS, "", None),
+        ("no list", WORDS, "", None),
+    ],
+)
+def test_a_codex_reply_in_own_words_goes_by_the_same_rule(tmp_path, offered, said, outcome, text):
+    tool = H.CODEX_WORK_QUESTION
+    asks = {"questions": [{"title": "Where? [Q1]", "options": offered}]}
+    reply = [{"answer": said, "questionItemId": json.dumps([tool, "c1", 0])}]
+    own = {"content_item_kinds": ["user.text"]}
+    own["content_item_metadata"] = [{"provenance": {"type": "user"}}]
+    wrapped = f"{H.CODEX_REPLY_START}{json.dumps(reply)}{H.CODEX_REPLY_END}"
+    payloads = [
+        {"type": "function_call", "name": tool, "call_id": "c1", "arguments": json.dumps(asks)},
+        {"type": "function_call_output", "call_id": "c1", "output": '{"accepted": true}'},
+        {"type": "message", "role": "user", "internal_chat_message_metadata_passthrough": own,
+         "content": [{"type": "input_text", "text": wrapped}]},
+    ]  # fmt: skip
+    rows = [{"type": "response_item", "timestamp": "2126-01-01T00:00:00Z", "payload": p} for p in payloads]  # fmt: skip
+    path = tmp_path / "rollout-x.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (hit,) = H.scan(path, "Where? [Q1]", "Q1")
+    got = H._said({"id": "Q1", "options": [HERE, APART]}, hit)
+    assert got[0] == outcome and (text is None or got[1] == text)
+
+
+def test_a_row_without_options_is_read_as_before():
+    hit = HS.Attested("t", "relay", "now", "f")
+    assert H._said({"id": "Q1", "type": Q.QUESTION}, hit) == ("answered", "relay")
 
 
 @pytest.mark.parametrize(
@@ -201,3 +259,4 @@ def test_the_mark_is_only_for_words_beside_options():
     row = {"type": Q.QUESTION, "options": [], "outcome": "answered", "answer": "x"}
     assert not Q.own_words(row) and Q.own_words(row | {"options": ["a", "b"]})
     assert not Q.own_words(row | {"options": ["a", "b"], "outcome": "a", "answer": ""})
+    assert not Q.own_words(row | {"options": ["x", "b"]}), "an option dressed up"

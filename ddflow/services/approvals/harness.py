@@ -410,11 +410,8 @@ def _codex_answer(
     if not 0 <= index < len(questions) or not isinstance(questions[index], dict):
         return None
     title = questions[index].get("title")
-    options = questions[index].get("options", [])
     answer = reply.get("answer")
     if not (isinstance(title, str) and isinstance(answer, str) and answer):
-        return None
-    if not isinstance(options, list) or (options and answer not in options):
         return None
     # The proof names the asking tool, then the call and the question's place in it.
     return (
@@ -524,8 +521,8 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
 def _said(row: dict[str, Any], hit: Attested) -> tuple[str, str]:
     """``(outcome, text)`` that ``hit`` answers the question with: the option it is, or the person's
     words. ("", why) when it is neither."""
-    if hit.answer in row["options"]:
-        return hit.answer, ""
+    if option := Q.option_of(row, hit.answer):
+        return option, ""
     if why := Q.not_their_words(row, hit.answer, hit.offered):
         return "", why
     return E.ANSWERED_WORD, hit.answer
