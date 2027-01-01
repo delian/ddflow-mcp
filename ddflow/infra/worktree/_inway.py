@@ -13,9 +13,10 @@ from typing import NamedTuple
 
 from ...adapters import git as G
 from ._mergecore import GIT_REFUSED
-from ._mergeroll_git import _merge_result
 
 LINK, EXECUTABLE, PLAIN, SUBMODULE = "120000", "100755", "100644", "160000"
+#: git's exit code for a command line it does not know.
+USAGE = 129
 #: How many files in the way a refusal names.
 NAMED = 20
 
@@ -127,17 +128,31 @@ def _in_the_way(tree: Path, wanted: set[str]) -> set[str]:
     return {p for p in places if _holds(tree, p)}.union(*(_below(tree, p) for p in wanted))
 
 
+def _trial(tree: Path, rev: str) -> str:
+    """The tree that merging ``rev`` in gives, conflicts as they would be written; "" from a git that
+    has no such trial (before 2.38). Any other failure is no answer and raises."""
+    args = ("merge-tree", "--write-tree", "--no-messages", "HEAD", rev)
+    r = G.run(tree, *args)
+    if r.code == USAGE:
+        return ""
+    if r.code not in (0, 1) or not r.out:
+        raise G.GitError(f"git {' '.join(args)} failed: {r.err[-200:]}")
+    return r.out.splitlines()[0].strip()
+
+
 def written(tree: Path, rev: str, *, rebase: bool = False) -> tuple[set[str], str]:
     """The paths that merging ``rev`` into ``tree`` writes, and the commit or tree that says what is put
     there: what git's own trial merge has that HEAD has not. Only the trial knows that a file follows
     its renamed folder, or that an old file this side stopped tracking is not brought back. A git without
-    it (before 2.38) is asked what ``rev`` wrote since the two parted. A ``rebase`` first puts all of
-    ``rev`` into the tree, then the commits of this side."""
-    result = _merge_result(tree, "HEAD", rev)
-    paths = _diff(
-        tree, "--diff-filter=d", "HEAD" if result else f"HEAD...{rev}", *filter(None, [result])
-    )
-    return (paths | _diff(tree, "--diff-filter=d", "HEAD", rev) if rebase else paths), result or rev
+    it is asked what ``rev`` wrote since the two parted. A ``rebase`` first puts all of ``rev`` into the
+    tree, then each commit of this side, one that a later commit takes back included."""
+    there = "--diff-filter=d"
+    result = _trial(tree, rev)
+    paths = _diff(tree, there, "HEAD", result) if result else _diff(tree, there, f"HEAD...{rev}")
+    if rebase:
+        replayed = ("log", "--format=", "--name-only", "--no-renames", there, f"{rev}..HEAD")
+        paths |= _diff(tree, there, "HEAD", rev) | _names(tree, *replayed)
+    return paths, result or rev
 
 
 def lost_to(tree: Path, rev: str, *, rebase: bool = False) -> list[str]:

@@ -153,7 +153,16 @@ def test_keep_local_sets_such_a_file_aside(repo, git_asks):
 
 @pytest.mark.parametrize("how", ["merge", "sync"])
 def test_a_git_without_a_trial_merge_still_names_what_the_branch_wrote(repo, how, monkeypatch):
-    monkeypatch.setattr("ddflow.infra.worktree._inway._merge_result", lambda *_a: None)
+    real = WAY.G.run
+    monkeypatch.setattr(
+        WAY.G,
+        "run",
+        lambda at, *a, **kw: (
+            WAY.G.GitResult(129, "", "usage: git merge-tree")
+            if a[0] == "merge-tree"
+            else real(at, *a, **kw)
+        ),
+    )
     wt = _ignoring(repo)
     here, there = (repo, wt) if how == "merge" else (wt, repo)
     _base_adds(there, "local.txt")
@@ -185,6 +194,12 @@ def test_a_file_at_a_name_this_side_gave_up_does_not_stop_a_merge(repo):
     assert at.read_text() == MINE and "two" in (repo / "new/a.txt").read_text()
 
 
+def _sync_by_rebase(repo, monkeypatch):
+    real = BS.sync
+    monkeypatch.setattr(BS, "sync", lambda *a, **kw: real(*a, **{**kw, "strategy": "rebase"}))
+    return sync(repo, item="T1", agent=ME)
+
+
 def test_a_rebase_does_bring_an_old_file_back_so_it_is_refused(repo, monkeypatch):
     """It starts from the base's own files, the ones this side stopped tracking included."""
     wt = _untracked_here_kept_there(repo)
@@ -192,9 +207,7 @@ def test_a_rebase_does_bring_an_old_file_back_so_it_is_refused(repo, monkeypatch
     _git(wt, "commit", "-qm", "local.txt is everybody's own")
     (wt / "local.txt").write_text(MINE)
     _land(repo, "src/a.py")
-    real = BS.sync
-    monkeypatch.setattr(BS, "sync", lambda *a, **kw: real(*a, **{**kw, "strategy": "rebase"}))
-    out = sync(repo, item="T1", agent=ME)
+    out = _sync_by_rebase(repo, monkeypatch)
     assert (wt / "local.txt").exists() and (wt / "local.txt").read_text() == MINE
     assert out.data["status"] == "refused" and "local.txt" in out.reason
 
@@ -229,3 +242,32 @@ def test_a_link_to_a_folder_is_one_entry_and_not_followed(repo, tmp_path):
     (repo / "local/link").symlink_to(tmp_path / "elsewhere")
     (repo / "local/round").symlink_to(repo / "local")
     assert WAY.lost_to(repo, "ddflow/T1") == ["local/link", "local/round"]
+
+
+def test_a_rebase_replays_a_file_that_a_later_commit_takes_back(repo, monkeypatch):
+    """Neither end has local.txt, a commit on the way does."""
+    wt = _ignoring(repo)
+    _base_adds(wt, "local.txt", "for a moment\n")
+    _git(wt, "rm", "-q", "local.txt")
+    _git(wt, "commit", "-qm", "taken back")
+    at = _put(wt, "local.txt")
+    _land(repo, "src/a.py")
+    out = _sync_by_rebase(repo, monkeypatch)
+    assert at.exists() and at.read_text() == MINE
+    assert out.data["status"] == "refused" and "local.txt" in out.reason
+
+
+@pytest.mark.parametrize("how", ["merge", "sync"])
+def test_a_trial_merge_that_fails_is_no_answer(repo, how, monkeypatch):
+    wt, at = _renamed_folder(repo, how)
+    real = WAY.G.run
+    monkeypatch.setattr(
+        WAY.G,
+        "run",
+        lambda at, *a, **kw: (
+            WAY.G.GitResult(128, "", "no room") if a[0] == "merge-tree" else real(at, *a, **kw)
+        ),
+    )
+    said = _merge(repo, wt).err if how == "merge" else sync(repo, item="T1", agent=ME).reason
+    assert at.exists() and at.read_text() == MINE
+    assert "could not tell" in said and "no room" in said
