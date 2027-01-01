@@ -532,3 +532,29 @@ def test_a_line_that_waits_for_ddflows_as_the_last_still_parses(repo, installs):
     hook.chmod(0o755)
     ran = proc.run([str(hook)], cwd=repo, capture_output=True, text=True)
     assert (ran.returncode, ran.stderr) == (0, "")
+
+
+@pytest.mark.parametrize("installs", [0, 1])
+@pytest.mark.parametrize("line", OLD_LINES[2:])
+@pytest.mark.parametrize("calls", ["", "check\necho reached\n"])
+def test_a_function_whose_body_was_ddflows_line_still_parses(repo, line, calls, installs):
+    """A launcher with `if` is a whole command, so it can be a function's body without braces."""
+    hook = _hook(repo)
+    hook.write_text(f"#!/bin/sh\ncheck()\n{E.HOOK_MARKER}\n{line}\n{calls}")
+    for _ in range(installs):
+        E.install(repo)
+    E.uninstall(repo)
+    assert "ddflow" not in hook.read_text()
+    hook.chmod(0o755)
+    ran = proc.run([str(hook)], cwd=repo, capture_output=True, text=True, timeout=20)
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert ran.stdout == ("reached\n" if calls else "")
+
+
+def test_uninstall_never_writes_a_script_the_shell_refuses(repo):
+    """Nothing that fits in the gap makes this one parse: it was broken before."""
+    hook = _hook(repo)
+    was = f"#!/bin/sh\nif true; then\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\nmake mine )\n"
+    hook.write_text(was)
+    said = E.uninstall(repo)
+    assert "REFUSED" in said and "does not parse" in said and hook.read_text() == was

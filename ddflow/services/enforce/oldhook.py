@@ -98,7 +98,7 @@ def around(text: str, marker: str, comments: list[str], check: str) -> tuple[str
 
 
 class CannotCheck(Exception):
-    """No shell said whether a hook parses, so what is left of it must not be written."""
+    """No shell said that what is left of a hook parses, so it must not be written."""
 
 
 _SHELLS = ("sh", "bash", "dash", "ksh", "zsh")
@@ -133,23 +133,31 @@ _JOINS = re.compile(r"(?:&&|\|&?)\s*\\?\s*(?:#.*)?$")
 #: What an emptied block gets where `:` would go on for ever: ddflow's line ended the script.
 _LOOPS = re.compile(r"(?:^|[\s;])(do|while)\s*(?:#.*)?$")
 _ENDS = {"do": "break", "while": "false"}
+#: The end of a last line that may want more: only then is the shell asked when nothing follows.
+_WANTS = re.compile(r"(?:[(){&|!\\]|(?:^|[\s;])(?:then|do|else|elif|if|while|until))\s*(?:#.*)?$")
 
 
 def without(before: str, after: str) -> str:
-    """The hook once ddflow's lines between ``before`` and ``after`` are gone. A block of a person's
-    that held nothing else gets a `:` (a loop a `break`), so the rest still parses. What follows is not joined to what was
-    before: where a person's line waited for ddflow's as its other half, `(exit $?)` takes the place and
-    changes no answer; where it ended in a backslash, an empty comment ends it, as ddflow's did. Raises
-    `CannotCheck`; the shell is asked only where a person has commands that could be joined or emptied."""
-    code = _code(before)
-    waits = bool(code and _JOINS.search(code[-1]))
-    if not code or not (waits or _code(after)):
-        return before + after
-    joins = waits and not _parses(before)
+    """The hook once ddflow's lines between ``before`` and ``after`` are gone, and never one that the
+    shell refuses. Where a person's line waited for ddflow's as its other half, `(exit $?)` takes the
+    place and changes no answer; where it ended in a backslash, an empty comment ends it, as ddflow's
+    did: so what follows is not joined to it. A block or function that held nothing else gets a `:`, a
+    loop what ends it. Raises `CannotCheck`; the shell is asked only where commands could be joined or
+    missed."""
+    code, rest = _code(before), before + after
+    if not code or not (_code(after) or _WANTS.search(code[-1])):
+        return rest
     line = before.removesuffix("\n")
-    goes_on = (len(line) - len(line.rstrip("\\"))) % 2 == 1
     loop = _LOOPS.search(code[-1])
-    fill = "(exit $?)" if joins else " #" if goes_on else _ENDS[loop[1]] if loop else ":"
-    filled = f"{before}{fill}\n{after}"
-    wanted = joins or goes_on or not _parses(before + after)
-    return filled if wanted and _parses(filled) else before + after
+    if _JOINS.search(code[-1]) and not _parses(before):
+        fills = ["(exit $?)"]
+    elif (len(line) - len(line.rstrip("\\"))) % 2 == 1:
+        fills = [" #"]
+    elif _parses(rest):
+        return rest
+    else:
+        fills = [_ENDS[loop[1]] if loop else ":", "{ :; }"]
+    for fill in fills:
+        if _parses(filled := f"{before}{fill}\n{after}"):
+            return filled
+    raise CannotCheck("without ddflow's lines it does not parse")
