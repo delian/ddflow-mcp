@@ -37,6 +37,8 @@ QUOTA_LIMIT = "quota_limit"
 MODEL_UNAVAILABLE = "model_unavailable"
 CRASH = "crash"
 IDLE_TIMEOUT = "idle_timeout"
+#: Nothing at all was observed within ``[lanes].run_start_s``, in every try: the lane failed.
+STARTUP_HANG = "startup_hang"
 LEASE_LOST = "lease_lost"
 BUDGET_STOPPED = "budget_stopped"
 PERMISSION_STALL = "permission_stall"
@@ -63,6 +65,7 @@ CLASSES = (
     MODEL_UNAVAILABLE,
     CRASH,
     IDLE_TIMEOUT,
+    STARTUP_HANG,
     LEASE_LOST,
     BUDGET_STOPPED,
     PERMISSION_STALL,
@@ -116,6 +119,11 @@ MOVES: dict[str, tuple[str, str]] = {
         "it went silent past the idle bound: resume it, or give the item to another lane",
         "ddflow lanes brief {lane}",
     ),
+    STARTUP_HANG: (
+        "it hung at startup in every try, so it did no work: read the evidence its end record names, "
+        "then start it again or give the item to another client",
+        "ddflow spawn status {lane}",
+    ),
     UNGUARDED: (
         "nothing showed that its client runs ddflow's guard, so it was stopped: the end's detail says "
         "whether the client (its version, its hook settings) or an unusable mark file is the "
@@ -163,6 +171,7 @@ SIGNAL_ORDER = (
     ("lease_lost", LEASE_LOST),
     ("permission_stall", PERMISSION_STALL),
     ("transient", TRANSIENT),
+    ("startup_hang", STARTUP_HANG),
     ("idle_timeout", IDLE_TIMEOUT),
 )
 #: sysexits EX_TEMPFAIL: "temporary failure, try again". The convention Hermes uses to say "requeue
@@ -206,10 +215,20 @@ def _matches(patterns: Iterable[str], text: str) -> bool:
 #: separately and additively: ``input_tokens`` excludes the cache reads and writes, so the total
 #: the model processed is all four (the packaged claude rules name the cache ones cache_read and
 #: cache_write).
-TOKEN_PARTS = ("input_tokens", "output_tokens", "cache_read", "cache_write")
+#: opencode 2.x adds ``reasoning_tokens``, which is not part of its ``output``.
+TOKEN_PARTS = ("input_tokens", "output_tokens", "reasoning_tokens", "cache_read", "cache_write")
+#: Where a ``step_finish`` line of the opencode family keeps them (Kilo and 1.x also a total).
+STEP_TOKEN_PATHS = {
+    "tokens": "part.tokens.total",
+    "input_tokens": "part.tokens.input",
+    "output_tokens": "part.tokens.output",
+    "reasoning_tokens": "part.tokens.reasoning",
+    "cache_read": "part.tokens.cache.read",
+    "cache_write": "part.tokens.cache.write",
+}
 
 
-def _tokens(fields: Mapping[str, Any]) -> float | None:
+def token_count(fields: Mapping[str, Any]) -> float | None:
     """A usage event's token count: its ``tokens`` total, else the sum of its readable
     ``TOKEN_PARTS`` (AA-lane-ended-token-parts), else None (unavailable, never 0)."""
     total = _num(fields.get("tokens"))
@@ -231,7 +250,7 @@ def usage_of(events: Iterable[Any], model_patterns: Iterable[str] = ()) -> Usage
         fields = getattr(ev, "fields", None)
         fields = fields if isinstance(fields, Mapping) else {}
         if name == "usage":
-            c, t = _num(fields.get("cost")), _tokens(fields)
+            c, t = _num(fields.get("cost")), token_count(fields)
             if c is not None:
                 cost = (cost or 0.0) + c
             if t is not None:

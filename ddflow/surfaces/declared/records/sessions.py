@@ -315,6 +315,40 @@ COMMANDS: tuple[Command, ...] = (
         ),
     ),
     Command(
+        path=("session", "redact"),
+        reason="a rare repair of the log that the operator runs or approves; an agent asks for it from its shell with `--approval request`, and the tool list has no room for a verb nobody calls twice",
+        summary="blank a leaked text in a recorded event that is not committed yet",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "The event's id: `ddflow --json history --kind session.prompt` (or another kind) lists\n"
+            "the newest first. Once the event is committed only a rewrite of git history removes\n"
+            "it: rotate the secret. An agent needs the operator's approval (`--approval request`)."
+        ),
+        call=lambda repo, a, agent: _api().redact_recorded(
+            repo,
+            a["id"],
+            field=a.get("field") or "text",
+            reason=a.get("reason", "") or "",
+            approval=a.get("approval", "") or "",
+            agent=agent,
+        ),
+        payload=("id", "original_id", "field", "remains"),
+        render=lambda out, _args: (
+            f"redacted `{out.data['field']}` of {out.data['original_id']}, now {out.data['id']}.\n"
+            f"{out.data['remains']}"
+        ),
+        params=(
+            Param("id", cli_help="the event's id", positional=True),
+            Param("field", cli_help="the field to blank (default: text)", default="text"),
+            Param("reason", cli_help="why, for the note in the log; never the text", default=""),
+            Param(
+                "approval",
+                cli_help="an agent: 'request' files an operator approval; their approval id applies it",
+                default="",
+            ),
+        ),
+    ),
+    Command(
         path=("session", "adopt-orphans"),
         reason="a one-off backfill an operator runs after ddflow doctor names id-less prompts; agents record with ddflow_session_prompt, which never lacks a session now",
         summary="attach prompts/notes recorded with no session id to a session",
@@ -329,7 +363,14 @@ COMMANDS: tuple[Command, ...] = (
         ),
         payload=("session",),
         params=(
-            Param("session", help="Session id.", cli_help="", positional=True),
+            Param(
+                "session",
+                help="Session ID (default: latest open).",
+                cli_help="the session id; omitted: your latest open session",
+                positional=True,
+                nargs="?",
+                default="",
+            ),
             Param("summary", help="What this session achieved.", cli_help="", default=""),
         ),
     ),

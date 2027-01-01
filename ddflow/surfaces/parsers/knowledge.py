@@ -10,8 +10,7 @@ from __future__ import annotations
 import argparse
 
 from .. import cliexec
-from ..commands.decisions import cmd_decision
-from ..commands.knowledge import cmd_lesson, cmd_recall
+from ..commands import cmd_decision, cmd_lesson, cmd_recall
 from ..declared.knowledge import COMMANDS
 from ..registry import add_commands
 

@@ -104,11 +104,39 @@
    },
    "v": 1
   },
+  "ask.returned": {
+   "fields": {
+    "id": ["str"],
+    "use": ["str"],
+    "why": ["str"]
+   },
+   "v": 1
+  },
   "ask.withdrawn": {
    "fields": {
     "by": ["str"],
     "id": ["str"],
     "revoked": ["bool"]
+   },
+   "v": 1
+  },
+  "away.closed": {
+   "fields": {
+    "by": ["str"],
+    "why": ["str"]
+   },
+   "v": 1
+  },
+  "away.opened": {
+   "fields": {
+    "ask": ["str"],
+    "by": ["str"],
+    "end": ["str"],
+    "level": ["int"],
+    "profile": ["str"],
+    "rules": ["list"],
+    "start": ["str"],
+    "via": ["str"]
    },
    "v": 1
   },

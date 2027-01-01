@@ -1,13 +1,10 @@
-# ddflow's packaged defaults: every knob and the default workflow, the lowest config layer.
-# GENERATED from the section declarations: do not edit. To change a default for a project,
-# set it in .ddflow/config.toml. Rewrite this file with `ddflow config defaults --write`.
-# What each knob means: `ddflow config --explain`.
+# ddflow's packaged defaults, the lowest config layer. GENERATED: do not edit, set yours in
+# .ddflow/config.toml. Rewrite: `ddflow config defaults --write`. Meanings: `ddflow config --explain`.
 
 [adapters]
 platform = "auto"
 lane_transport = "local"
 network_consent = {}
-managed_files_consent = {}
 managed_files_backup = true
 
 [agent]
@@ -49,6 +46,7 @@ expiry_warn_s = 600
 policy = ["skip_exhausted_rounds_triaged"]
 policy_max_uses = 1
 policy_pin_recipes = ["readme-knobs", "default-toml", "golden-snapshots", "result-schemas"]
+policy_review_delta_rounds = 1
 policy_unavailable_runs = 3
 policy_unfixed_severities = ["high", "critical"]
 policy_test_gate = "unit_tests"
@@ -66,6 +64,19 @@ per_tick = 2
 retries = 3
 backoff_s = 300
 window_s = 21600
+
+[away]
+enabled = false
+profile = "conservative"
+conservative = ["pins_regenerate", "claim_unavailable"]
+standard = ["pins_regenerate", "claim_unavailable", "review_delta_triaged", "accept_baseline_red", "complete_unavailable"]
+max_uses = 1
+timezone = ""
+start = ""
+until = ""
+days = []
+max_hours = 72
+repeat_max_days = 30
 
 [baseline]
 keep = 14
@@ -148,6 +159,8 @@ progress_s = 30.0
 keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
+wide_change_paths = []
+wide_change_cut = 0
 suite_scope = "auto"
 suite_scope_gates = ["unit_tests", "ci", "regression_check"]
 full_suite_interval_s = 14400
@@ -161,6 +174,7 @@ guard_budget_s = 1200
 guard_throttled_from = 0.005
 guard_test_max_s = 1.0
 always_tests = ["tests/test_constants_ratchet.py", "tests/test_layering*.py", "tests/golden/**", "tests/test_uc_surf_setup_ops_transcript.py", "tests/test_uc_surf_loop_transcript.py", "tests/test_readme_*.py", "tests/test_mcp_tool_budget.py", "tests/test_mcp_parity.py"]
+preflight = []
 tree_guards = ["auto"]
 tree_guards_command = "auto"
 
@@ -182,6 +196,7 @@ user_mode = "inherit"
 max_consecutive = 10
 max_reoffers = 2
 max_waits = 10
+unfinished_lane = "off"
 loop_guard = "honor"
 session_off_phrase = "continue off"
 session_on_phrase = "continue on"
@@ -224,6 +239,12 @@ escalate_after = "1h, 24h"
 escalate_after_red_main = "6h"
 text_chars = 400
 spotcheck_min = 1
+eta_window = "7d"
+eta_disagree = 3.0
+watch = ""
+phases = 8
+next = 3
+sections = "main, lanes, jobs, progress, bugs"
 
 [dispatch]
 enabled = true
@@ -510,9 +531,12 @@ freeze = "warn"
 freeze_at = 1500
 request_pack = "on"
 depth = "auto"
-sections = ["done", "open", "guidance", "direction", "bugs", "code", "gaps", "placement", "milestone", "ids", "agent_part"]
+sections = ["done", "open", "feature", "guidance", "direction", "bugs", "code", "gaps", "placement", "milestone", "ids", "agent_part"]
 max_chars = 6000
 section_rows = 5
+feature_rows = 60
+feature_share = 8
+landing_items = 200
 line_chars = 72
 why_words = 2
 prefix_chars = 3
@@ -553,6 +577,8 @@ end_append_attempts = 5
 end_append_backoff_s = 1
 transient_exit_code = 75
 run_idle_s = 900
+run_start_s = 120
+run_start_retries = 2
 run_wall_s = 0
 job_resume_wait_s = 3600
 job_resume_poll_s = 10
@@ -715,6 +741,7 @@ lane_tools = ""
 profile_lean_budget_tokens = 16000
 profile_mid_budget_tokens = 32000
 output_schemas = "off"
+state_cache = "on"
 next_hints = "off"
 tasks = "off"
 task_ttl_s = 3600
@@ -750,6 +777,7 @@ brief_items = 12
 
 [merge]
 require_gates = "warn"
+checks = ["ci", "unit_tests"]
 stale_gate_evidence = "refuse"
 fresh_gates = ["ci", "unit_tests", "@reviewers"]
 pending_asks = "refuse"
@@ -935,6 +963,7 @@ session_brief_header = ""
 mcp_instructions = ""
 agent_brief = ""
 agent_report = ""
+test_fallback = ""
 
 [pty_sup]
 enabled = true
@@ -1071,6 +1100,7 @@ delta_default = false
 fix_round_free = true
 require_new_work = true
 combined_under_lines = 150
+risk_globs = ["*guard*", "*enforce*", "*approv*", "**/enforce/**", "**/approvals/**", "**/gates/**", "*hook*", "**/hooks/**", "lease*", "*_lease*", "*merge*"]
 triage_ignore_globs = ["tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
 doc_globs = ["docs/**", "README*", "CHANGELOG*"]
 exclude_globs = ["tests/golden/**", "*transcript*.json", "uv.lock", "*.ambr"]
@@ -1153,6 +1183,7 @@ dx_priority = 8
 bug_priority = 10
 dx_tags = ["dx"]
 dx_id_prefix = "DX-"
+blocked_after_s = 600
 resources = []
 repos = []
 
@@ -1371,6 +1402,20 @@ remote_detail_chars = 200
 notify = "relevant"
 relevant_commits = 1
 
+[test]
+command = ""
+whole_suite = "when-unselectable"
+max_failures = 20
+line_chars = 200
+tail_lines = 30
+max_chars = 4000
+keep_runs = 10
+timeout_s = 0
+rerun_max = 100
+detach_after_s = 60
+advise = true
+detach_grace_s = 120
+
 [test_runner]
 kind = "auto"
 match = ""
@@ -1566,7 +1611,7 @@ description = "The project's tests must pass, run in parallel: covered by the it
 evidence = true
 timeout_s = 3600
 applies_to = "both"
-prompt = "Run it with `ddflow gate run <ID> unit_tests`, never from a run of your own. With `[ci].tests_scope = selected` (D-test-economy-r2) the item's ci run covers the affected tests, so this gate is `covered by ci selected run <sha>` or runs only the difference; the whole suite is the merge queue's, the cadence's and the phase end's (`ddflow ci run --full`), not an item's. Run it in parallel -- pytest with `-n auto` (pytest-xdist) or a fixed worker count; `ddflow workflow` says when the command uses ONE core. While you work, `ddflow tests --item <ID>` lists the tests your change reaches and a parallel command for them: fast feedback, not this gate. Set `[gate.unit_tests].command` in .ddflow/config.toml so this gate runs itself, e.g. `pytest -q -n auto`."
+prompt = "Run it with `ddflow gate run <ID> unit_tests`, never from a run of your own. With `[ci].tests_scope = selected` (D-test-economy-r2) the item's ci run covers the affected tests, so this gate is `covered by ci selected run <sha>` or runs only the difference; the whole suite is the merge queue's, the cadence's and the phase end's (`ddflow ci run --full`), not an item's. Run it in parallel -- pytest with `-n auto` (pytest-xdist) or a fixed worker count; `ddflow workflow` says when the command uses ONE core. While you work, run tests with `ddflow tests --run --item <ID>` and rerun the failures with `--failed`; run the runner directly only when ddflow says it cannot, or `[test].advise` is false. Fast feedback, not this gate. Set `[gate.unit_tests].command` in .ddflow/config.toml so this gate runs itself, e.g. `pytest -q -n auto`."
 
 [gate.bug_hunt]
 title = "Bug hunt"

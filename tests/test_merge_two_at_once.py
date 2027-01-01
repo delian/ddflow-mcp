@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 import pytest
+from helpers import requires_no_check
 
 from ddflow.config import Config
 from ddflow.infra import git as G
@@ -271,6 +272,7 @@ def test_the_recorded_landing_leaves_out_what_landed_while_it_waited(repo, monke
 
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     run_cli(repo, "init")
+    requires_no_check(repo)
     run(repo, "add", ".ddflow")
     run(repo, "commit", "-qm", "chore: adopt")
     _item(repo, "T1")
@@ -303,6 +305,7 @@ def test_a_landing_that_cannot_get_its_turn_is_refused_and_records_no_failure(re
 
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     run_cli(repo, "init")
+    requires_no_check(repo)
     run_cli(repo, "config", "--set", "worktree.merge_wait_s", "0.2")
     run(repo, "add", ".ddflow")
     run(repo, "commit", "-qm", "chore: adopt")
@@ -348,6 +351,7 @@ def test_two_lanes_running_ddflow_merge_at_once_both_land(repo):
     The hooks hold each lane at its step until the other has done its own; a lane that waits its
     turn instead lets them go."""
     _by(repo, "lane-0", "init")
+    requires_no_check(repo)
     run(repo, "add", ".ddflow")
     run(repo, "commit", "-qm", "chore: adopt")
     for name, agent in (("T1", "lane-1"), ("T2", "lane-2")):
@@ -402,6 +406,7 @@ def test_the_event_commit_before_a_merge_that_fails_is_not_titled_as_the_merge(r
 
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     run_cli(repo, "init")
+    requires_no_check(repo)
     run(repo, "add", ".ddflow")
     run(repo, "commit", "-qm", "chore: adopt")
     _item(repo, "T1")
@@ -423,6 +428,7 @@ def test_a_lane_that_lands_right_after_another_is_no_part_of_its_landing(repo):
     from ddflow.infra.log import EventLog
 
     _by(repo, "lane-0", "init")
+    requires_no_check(repo)
     run(repo, "add", ".ddflow")
     run(repo, "commit", "-qm", "chore: adopt")
     for name, agent in (("T1", "lane-1"), ("T2", "lane-2")):

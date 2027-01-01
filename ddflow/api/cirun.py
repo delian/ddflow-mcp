@@ -11,7 +11,6 @@ from pathlib import Path
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.git import GitError
 from ..core import outcome as O
-from ..core.globs import match
 from ..infra import worktree as W
 from ..services import ci as CI
 from ..services import ci_marker as CM
@@ -27,6 +26,7 @@ from ..services.ci import outlog as OL
 from ..services.ci.scratch import merge_tree
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
+from ..services.gates import failed_gate as FG
 from ..services.gates import suite_shape as SS
 from ..services.gates.branch_held import off_branch
 from ..services.gates.defs import GateDef
@@ -223,41 +223,12 @@ def output_logs(
     return O.ok("ci.log", item=item, keep_log=cfg.ci.keep_log, logs=OL.newest(repo, item))
 
 
-def _auto_fix_ruff(repo: Path, cfg, st, item: str, res: CI.Result, data: dict) -> None:
-    """The `[ci].ruff_autofix` auto-correction (DX-ci-ruff-gate): when this failed item run's
-    failing checks are the pre-commit ruff hooks, run `ruff format` + `ruff check --fix` over
-    the changed Python files in the item's own worktree and record the corrections in ``data``."""
-    if not item or not cfg.ci.ruff_autofix:
-        return
-    ruff = CI.failing_ruff(res.checks)
-    if not ruff:
-        return
-    it = st.items.get(item)
-    if it is None or not getattr(it, "worktree", ""):
-        return
-    root = W.load_path(repo, it.worktree)
-    if not root.is_dir():
-        return
-    # Own edits only (three-dot, B-autoformat-stages-outside-lease) AND within the item's
-    # lease globs: a file ``sha`` edited outside its declared globs must not be reformatted.
-    owned = [
-        f
-        for f in CI.changed_python(repo, res.sha, res.merged_with, own=True)
-        if any(match(f, g) for g in it.globs)
-    ]
-    ready = CI.auto_fix(root, owned)
-    if ready.get("unavailable"):
-        data["corrections_unavailable"] = ready["unavailable"]
-    elif ready:
-        data["corrections"] = {"ruff": ruff, **ready}
-
-
-def _marker_lines(data: dict, res, cfg=None) -> None:
-    """The scope, run and details lines a ci gate reads from the printed output."""
+def _marker_lines(data: dict, res, cfg=None, full=False) -> None:
+    """The lines a ci gate reads from the printed output."""
     if res.scope:
         data["scope_line"] = CM.marker_line(res.scope)
     if res.run:
-        data["run_line"] = CM.run_line(res.run)
+        data["run_line"] = CM.run_line(res.run, full and res.ok)
     cap = cfg.ci.details_max_chars if cfg is not None else CM.DETAILS_MAX_CHARS
     if line := CM.details_line((res.failures or {}).get("failed_details"), cap):
         data["details_line"] = line
@@ -404,15 +375,15 @@ def run(
         # cannot prove that any signal was delivered.
         return O.nothing("ci.run", "CI was interrupted before a verdict", status="unavailable")
     _hold_to_the_branch(repo, held, res)
+    ruff = CI.on_drift(repo, cfg, st.items.get(item), res, write=not in_ci_gate)
     if res.output:  # the printed and recorded tail is `[ci].tail_chars` long
         res.output_tail = OL.tail_of(res.output, cfg)
-    data = res.as_data()
+    data = {**res.as_data(), **ruff}
     if kept := _keep_output(repo, cfg, res, item, log_to):
         data["output_log"] = kept
     data.update(_keep_failing_ids(repo, res))
     _note_unmeasured_baseline(item, data, res.checks, in_ci_gate=in_ci_gate)
-    _marker_lines(data, res, cfg)
-    _auto_fix_ruff(repo, cfg, st, item, res, data)
+    _marker_lines(data, res, cfg, full)
     if records:
         why = _record_gate(repo, item, res, agent, called_from, data)
         data["recorded"] = {
@@ -422,7 +393,7 @@ def run(
             **({"why": why} if why else {}),
         }
     if res.ok:
-        if full:  # the periodic full-suite pass a phase close reads (schedule.phase_full_suite)
+        if full and not in_ci_gate:  # a phase close reads it
             record_count_cadence(
                 log,
                 st,
@@ -447,14 +418,11 @@ def _touched(repo: Path, cfg, ref: str, base: str) -> list[str]:
 
 
 def _failed_first_plan(repo: Path, cfg, st, item: str, ref: str, base: str) -> FF.Plan:
-    """What the next `ci run` of ``item`` puts first (`[suites].failed_first`): its last failed
-    ids, then the tests of the files its change touches."""
-    if not cfg.suites.failed_first:
-        return FF.Plan()
-    ids = FF.previous_failing_ids(
-        repo, st.items.get(item), cfg.suites.failed_first_max_ids, BL.read_full
-    )
-    return FF.Plan(ids=tuple(ids), files=tuple(_touched(repo, cfg, ref, base)))
+    """What the next `ci run` of ``item`` owes and puts first (`[suites].failed_first`): its
+    unanswered failed ids, then the tests of the files its change touches."""
+    ids = FG.unanswered_tests(st.items.get(item), lambda stub: BL.read_full(repo, stub))
+    touched = lambda: _touched(repo, cfg, ref, base)  # noqa: E731
+    return FF.plan_of(ids, touched, cfg.suites, lambda: FF.failed_most(st.items.values()))
 
 
 def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
@@ -479,7 +447,7 @@ def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
 
 def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     """The `ddflow_ci` action `deferred`: the merges awaiting the scheduled whole-suite run and,
-    with ``run`` (or when one is due), the run itself (CI-main-deferred-full). The suite is the
+    only with ``run``, the run itself (CI-main-deferred-full). The suite is the
     project's own unit_tests command, read through the `[test_runner]` adapter."""
     _log, cfg, _st = _load(repo, agent)
     store = DR.store_for(repo)
@@ -488,6 +456,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     try:
         DR.rebuild_if_on(cfg, store, _st.items, now=now)  # the gates are the record
         pending = store.requests()
+        why = "" if run else DR.due_line(store, cfg, now)
     except (OSError, ValueError) as err:  # could not run, not "nothing awaits": exit 2
         return O.nothing(
             "ci.deferred",
@@ -501,8 +470,9 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         "interval_s": interval,
         "max_wait_s": wait,
     }
-    if not run and not pending:
-        return O.ok("ci.deferred", ran=False, why="no merge awaits a full run", **info)
+    if not run:  # the listing: it starts nothing, due or not
+        data = {"ran": False, "why": why, **info}
+        return O.Outcome("ci.deferred", data, reason=why if pending else "")
     suite = DR.suite_of(repo, cfg)
     command, gdef, runner = suite.command, suite.gate, suite.runner
     head = W.rev(repo, MW.base_branch(repo, cfg))
@@ -530,30 +500,33 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     covered = D.covered(pending, is_ancestor)
     record_item = item_recorder(repo, head, [*pending, *covered], agent)
 
-    result = DR.tick(
-        now=now,
-        store=store,
-        interval_s=interval,
-        max_wait_s=wait,
-        idle=DR.suite_idle(cfg),
-        command=command,
-        env=suite.env,
-        runner=runner,
-        is_ancestor=is_ancestor,
-        execute=execute,
-        search=suite_run.history_search(suite, covered),
-        rerun=suite_run.flaky_rerun(suite),
-        touched=lambda ids: suite_run.touched(ids, covered),
-        file_flaky=lambda ids: suite_run.file_flaky(ids, agent),
-        record=record_item,
-        file_bug=lambda plan: suite_run.file_bug(plan, agent),
-        absorb=lambda failing, suspects: suite_run.absorb(failing, suspects, agent),
-        bug_cap=cfg.ci.full_suite_bug_max,
-        force=run,
-        backoff_s=cfg.ci.full_suite_backoff_s,
-        clock=CLOCK.wall,
-        credit=lambda: suite_run.credit(agent),
-    )
+    with DR.claimed(repo, cfg, now=now) as other:
+        if other:
+            return O.nothing("ci.deferred", other, **info)
+        result = DR.tick(
+            now=now,
+            store=store,
+            interval_s=interval,
+            max_wait_s=wait,
+            idle=DR.suite_idle(cfg),
+            command=command,
+            env=suite.env,
+            runner=runner,
+            is_ancestor=is_ancestor,
+            execute=execute,
+            search=suite_run.history_search(suite, covered),
+            rerun=suite_run.flaky_rerun(suite),
+            touched=lambda ids: suite_run.touched(ids, covered),
+            file_flaky=lambda ids: suite_run.file_flaky(ids, agent),
+            record=record_item,
+            file_bug=lambda plan: suite_run.file_bug(plan, agent),
+            absorb=lambda failing, suspects: suite_run.absorb(failing, suspects, agent),
+            bug_cap=cfg.ci.full_suite_bug_max,
+            force=run,
+            backoff_s=cfg.ci.full_suite_backoff_s,
+            clock=CLOCK.wall,
+            credit=lambda: suite_run.credit(agent),
+        )
     state = result.verdict.state if result.verdict else ""
     after = store.requests()  # what still awaits a run now, not before this one
     info = {
@@ -585,11 +558,15 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         record_unavailable(_log, result.why, suite_run.log)  # the reason survives the run
     if result.ran:  # the detached run is no lane: no later door of its own commits its events
         data |= EC.commit_at(_log, cfg, "complete", "scheduled whole-suite run")
-    # Exit codes mean what they say: a run that failed is 1, one that could not tell is 2.
+    return _ended(state, result.why, data)
+
+
+def _ended(state: str, why: str, data: dict) -> O.Outcome:
+    """Exit codes mean what they say: a run that failed is 1, one that could not tell is 2."""
     if state == D.FAILED:
-        return O.failed("ci.deferred", result.why or "the deferred whole-suite run failed", **data)
+        return O.failed("ci.deferred", why or "the deferred whole-suite run failed", **data)
     if state == D.UNAVAILABLE:
-        return O.nothing("ci.deferred", result.why or "the deferred run was unavailable", **data)
+        return O.nothing("ci.deferred", why or "the deferred run was unavailable", **data)
     return O.ok("ci.deferred", **data)
 
 

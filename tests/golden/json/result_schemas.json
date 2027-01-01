@@ -358,6 +358,7 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
+    "tests_not_counted": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1649,6 +1650,9 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
+    "events_committed": {},
+    "events_note": {},
+    "dirty_files": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2031,7 +2035,8 @@
    "id",
    "pid",
    "log",
-   "cwd"
+   "cwd",
+   "already"
   ],
   "output_schema": {
    "type": "object",
@@ -2043,6 +2048,7 @@
     "pid": {},
     "log": {},
     "cwd": {},
+    "already": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -2559,7 +2565,8 @@
    "chain",
    "cursor",
    "next_item",
-   "foreign_ids"
+   "foreign_ids",
+   "not_visible"
   ],
   "output_schema": {
    "type": "object",
@@ -2595,6 +2602,7 @@
     "cursor": {},
     "next_item": {},
     "foreign_ids": {},
+    "not_visible": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -2910,6 +2918,41 @@
     "families": {},
     "interfaces": {},
     "ratchet": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
+ "ddflow_away": {
+  "command": "away",
+  "schema": "away@1",
+  "shape": "object",
+  "payload": [
+   "id",
+   "open",
+   "plan",
+   "question",
+   "uses",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "away@1"
+    },
+    "id": {},
+    "open": {},
+    "plan": {},
+    "question": {},
+    "uses": {},
+    "text": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3973,8 +4016,7 @@
  "ddflow_digest": {
   "command": "digest",
   "schema": "digest@1",
-  "shape": "text",
-  "payload": "text",
+  "shape": "dynamic",
   "output_schema": null,
   "array_schema": null
  },

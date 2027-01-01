@@ -351,7 +351,7 @@ COMMANDS: tuple[Command, ...] = (
         # `claim` is the one operation that needs to know WHERE THE CALLER IS, not just
         # which repo: adoption turns on whether the caller was already standing in a
         # worktree. The dispatcher passes it only to tools that ask.
-        cli=CliPolicy(shown=(OK,), human=L.claim_text, body=L.claim_body),
+        cli=CliPolicy(shown=(OK,), human=L.claim_text, body=L.claim_body, one_load=True),
         wants_called_from=True,
         params=(
             Param(
@@ -439,6 +439,7 @@ COMMANDS: tuple[Command, ...] = (
                 ("renewed", "waiters", "globs_withheld", "new_reports", "recall", "drift")
             ),
             call_kwargs=L.heartbeat_kwargs,
+            one_load=True,
         ),
         # The item's own tree renews its lease whoever claimed it -- the CLI may resolve a
         # DIFFERENT identity than the holder (a harness declaration, `as_agent`), so the
@@ -477,7 +478,7 @@ COMMANDS: tuple[Command, ...] = (
         flag_exempt=OVERRIDE_EXEMPT,
         render=L.release_text,
         # A refusal (another clone's live lease) says why on stderr, not "no lease on".
-        cli=CliPolicy(shown=(OK, NOTHING)),
+        cli=CliPolicy(shown=(OK, NOTHING), one_load=True),
         params=(
             Param("id", help="Item id.", cli_help="", positional=True),
             Param("note", help="Why you are releasing it.", cli_help=""),

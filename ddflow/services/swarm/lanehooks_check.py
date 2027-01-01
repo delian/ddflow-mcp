@@ -6,10 +6,12 @@ lease and nothing else. The hook runs it as ``__main__`` through `lanehooks.chec
 ``--repo R --agent LANE`` and the harness's tool-call JSON on stdin; exit 2 refuses the call and
 puts the reason on stderr (the exit-2 block mode of the command-hook dialects, and what the
 plugin template turns into a throw). It reads `.ddflow/local/lease-snapshot.json`
-(`enforce.hooksnap`), never the event log, for the lease and path decisions; only a refused shell
+(`enforce.hooksnap`) for the lease and path decisions, and the event log only to build that file
+when it is missing or unreadable (`services.leases.snapshot.build_if_missing`; a build that times
+out refuses a write inside the project). Otherwise only a refused shell
 command appends one audit session note (best effort, the refusal stands if that fails), and only
 a harness's own question tool (`[hooks] question_tools`) reads the log (the lane's item) and
-appends the question it files (`services.question_route`; if that fails the plain refusal holds). It FAILS OPEN: a crash or an unreadable lease allows the
+appends the question it files (`services.question_route`; if that fails the plain refusal holds). It FAILS OPEN: a crash, or a lease picture that cannot be read or built, allows the
 call with one fixed line, because a guard that fails closed on its own bug stops every lane.
 
 A call that carries a file path is judged against the lease; a shell command is judged against
@@ -29,6 +31,7 @@ import shlex
 import sys
 from collections.abc import Callable, Collection
 from functools import partial
+from importlib import import_module
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -49,6 +52,7 @@ from ...services import question_route as QR
 from ...services import roborev_routes as RR
 from ...services.leases.lifecycle import acquire_files
 from ...services.leases.model import LeaseError
+from ...services.leases.snapshot import build_if_missing
 from . import write_place as WP
 from .tool_calls import (
     SHELL_TOOLS,  # noqa: F401 -- re-exported too
@@ -347,6 +351,9 @@ def verdict(
         return REFUSE, f"ddflow: the call is refused: {unread}."
     if probed := next((p for p in paths if _is_probe(p, cwd, root)), ""):
         return REFUSE, f"ddflow lane hook probe: {probed} is refused on purpose (the hook fired)"
+    judged = not project_only or any(_relative(p, cwd, repo) is not None for p in paths)
+    if judged and (busy := build_if_missing(repo)):
+        return REFUSE, busy
     by_tree = _by_tree(repo, agent, paths, cwd, derived_identity)
     if by_tree.refused:
         return REFUSE, f"{by_tree.refused}; {OPTIONS}"
@@ -494,6 +501,25 @@ def _refused(answer: tuple[int, str]) -> tuple[int, str] | None:
     return answer if answer[0] else None
 
 
+def _what(payload: Any, cfg: Config, cwd: Path, worktree: str) -> str:
+    """The refused call as a line: the shell command, else the tool and the files it names."""
+    tool = str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
+    paths = paths_of(payload, cfg.locks.write_tools)
+    command = tool_args(payload).get("command")
+    if isinstance(command, str) and not paths:
+        return command
+    root = Path(worktree) if worktree else None
+    return " ".join(
+        [tool or "a tool", *(_relative(p, cwd, root) or "a file elsewhere" for p in paths)]
+    )
+
+
+def _keep(repo: Path, cfg: Config, agent: str, command: str, why: str) -> None:
+    """For the ask at the end of the lane and its closing report. Loaded only for a refusal: this
+    check runs before every tool call."""
+    import_module("ddflow.services.refusals").keep(repo, cfg, agent, command, why)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="lanehooks_check")
     ap.add_argument("--repo", required=True)
@@ -523,9 +549,12 @@ def main(argv: list[str] | None = None) -> int:
             why = FC.tool_problem(repo, tool_args(payload), paths, cwd)
             return (REFUSE, why) if why else None
 
+        in_the_log = []  # a refusal that the audit note names already
+
         def record(refusal: Any) -> None:
             log = EventLog(repo, a.agent, log_cfg=cfg.log)
             FB.record(log, cfg, refusal, "", "lane-plugin")
+            in_the_log.append(refusal)
 
         def command() -> tuple[int, str] | None:
             code, why = command_verdict(payload, cfg, cwd, record)
@@ -546,6 +575,9 @@ def main(argv: list[str] | None = None) -> int:
                     command,
                 )
             )
+        if found and not in_the_log:
+            with GR.Attempt():  # an unkept refusal is still a refusal
+                _keep(repo, cfg, a.agent, _what(payload, cfg, cwd, a.worktree), found[1])
         code, msg = found or (0, "\n".join(filter(None, (said, *missed))))
     except _FAIL_OPEN:  # fail open, no traceback
         print(NOTE_CRASH, file=sys.stderr)

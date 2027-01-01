@@ -45,7 +45,7 @@
  "ddflow/services/review/runner.py": 6,
  "ddflow/services/roborev.py": 11,
  "ddflow/services/search.py": 2,
- "ddflow/services/sessions/_record.py": 6,
+ "ddflow/services/sessions/_record.py": 3,
  "ddflow/services/slots.py": 1,
  "ddflow/services/startcost.py": 1,
  "ddflow/services/swarm/conformance.py": 7,

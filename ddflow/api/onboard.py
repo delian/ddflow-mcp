@@ -14,7 +14,9 @@ from pathlib import Path
 from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core import outcome as O
+from ..core.cli_words import ONBOARD_STAGES
 from ..services import adopt as AD
+from ..services import agent_settings_record as ASR
 from ..services import harness as HS
 from ..services import harness_suspend as HSU
 from ..services import harnessreg as HR
@@ -31,7 +33,7 @@ from .harness import best_level
 #: The stages that probe the project through `ddflow` itself and so need a git repository.
 _NEEDS_GIT = ("status", "preflight", "verify")
 #: The stages in the prompt's own order; the CLI choices and MCP enum come from here.
-STAGES = ("status", "preflight", "legacy", "memory", "test-gate", "verify", "harness")
+STAGES = ONBOARD_STAGES
 
 
 def preflight(
@@ -247,7 +249,8 @@ def harness(repo: Path, *, apply: bool = False, accept: Sequence[str] = ()) -> O
     rows, lines = [], []
     for w in want:
         h = HR.get(w)
-        steps = HS.onboard_steps(repo, h, apply=apply)
+        with ASR.ddflow_writes(repo, repo):
+            steps = HS.onboard_steps(repo, h, apply=apply)
         level = best_level(h)
         rows.append({"id": w, "level": level, "steps": steps})
         lines.append(f"{w}: best level {level}")

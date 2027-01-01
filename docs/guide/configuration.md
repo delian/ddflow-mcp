@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1278 knobs across 110 sections, every one documented in place and listed, with its default
+1321 knobs across 112 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -36,16 +36,19 @@ request or writes claim refs -- that happens only when someone sets it correctly
 rule outranks strictness: a typo in a deliberately set `pr` or `remote` loosens approval
 or claim exclusivity until it is fixed, and `doctor` names it (`KNOB_OUTWARD` lists each
 knob's outward values). From the environment it is refused, and so
-is a typo in ddflow's own source tree, where the config and the code are one commit. `ddflow config --set` refuses an unknown knob (exit 1) or an invalid
+is a typo in ddflow's own source tree, where the config and the code are one commit (a process already
+running when either changed, as under a merge, warns and goes on; the next one refuses it). `ddflow config --set` refuses an unknown knob (exit 1) or an invalid
 value of a known one (exit 3, naming the key) outright, before writing. A map or list knob (`list[str]`, `dict[str, str]`) given by environment as JSON
 refuses a non-string element instead of casting it (`null` is not the string `"None"`).
 A test asserts every knob carries documentation, so the reference cannot rot.
 
 **Which checkout a write lands in.** The committed `.ddflow/config.toml` reaches the project
-through a branch, so `ddflow config --set`, `--append-toml` and `ddflow_configure` write it in
-the checkout the command runs in: the primary, or the linked worktree of a claimed item. The
-answer names the file written, and a write in a worktree says that it takes effect when that
-branch lands. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
+through a branch, so `ddflow config --set`, `--append-toml`, `ddflow_configure`,
+`workflow pipeline|gate|drop` and `reviewers add|detect --shared` write it in
+the checkout the command runs in: the primary, or the linked worktree of a claimed item, whose
+own gates a pipeline is then judged by. The answer of a `config` write names the file, and in a
+worktree it says that the write takes effect when that branch lands; a `workflow` write names a
+worktree's file in its text answer. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
 primary by every worktree, and is never written in a worktree. An agent's approval
 (`--approval ID`) binds the checkout it was asked for and is not spent on a write that is
 refused. `ddflow hooks install|uninstall --claude` (and `--harness`) write an
@@ -195,6 +198,12 @@ imported; installed modules are imported, so their top-level code runs before th
 command that mentions `check-hash-based-pycs` is left cold, and a warm-up that fails or times
 out is recorded in the evidence and changes no outcome.
 
+Compiled files are for one Python version only. The tests of `ddflow ci run` run in a scratch tree
+whose virtualenv is often made by the run itself, so which Python they use is not known before.
+Nothing is precompiled for them: their own processes fill the ci gate's private cache, whatever
+Python they are, and the run record says for which versions it held files
+(`conditions.pycache_files`).
+
 A `-O` on the command line is not read. For an optimized gate set `env = { PYTHONOPTIMIZE = "1" }`
 on the gate: the warm-up and the command then use the same cache files.
 
@@ -206,15 +215,14 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=472f04f535b6 -->
-<details><summary>All 1278 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=ec4b339b1d99 -->
+<details><summary>All 1321 knobs across 112 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
 | `adapters.platform` | `"auto"` | `auto` \| `posix` |
 | `adapters.lane_transport` | `"local"` | `local` |
 | `adapters.network_consent` | `{}` |  |
-| `adapters.managed_files_consent` | `{}` |  |
 | `adapters.managed_files_backup` | `true` |  |
 | `agent.id` | `""` |  |
 | `agent.reviewer_family_must_differ` | `true` |  |
@@ -250,6 +258,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `approvals.policy` | `["skip_exhausted_rounds_triaged"]` |  |
 | `approvals.policy_max_uses` | `1` |  |
 | `approvals.policy_pin_recipes` | (long: see `ddflow config --explain`) |  |
+| `approvals.policy_review_delta_rounds` | `1` |  |
 | `approvals.policy_unavailable_runs` | `3` |  |
 | `approvals.policy_unfixed_severities` | `["high", "critical"]` |  |
 | `approvals.policy_test_gate` | `"unit_tests"` |  |
@@ -265,6 +274,17 @@ README, so that a new knob never pushes the front door past its line limit.
 | `autodrive.retries` | `3` |  |
 | `autodrive.backoff_s` | `300` |  |
 | `autodrive.window_s` | `21600` |  |
+| `away.enabled` | `false` |  |
+| `away.profile` | `"conservative"` | `conservative` \| `standard` |
+| `away.conservative` | `["pins_regenerate", "claim_unavailable"]` |  |
+| `away.standard` | (long: see `ddflow config --explain`) |  |
+| `away.max_uses` | `1` |  |
+| `away.timezone` | `""` |  |
+| `away.start` | `""` |  |
+| `away.until` | `""` |  |
+| `away.days` | `[]` |  |
+| `away.max_hours` | `72` |  |
+| `away.repeat_max_days` | `30` |  |
 | `baseline.keep` | `14` |  |
 | `baseline.source` | `"recorded"` | `recorded` \| `off` |
 | `baseline.measure` | `"off"` | `auto` \| `off` |
@@ -335,6 +355,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.keep_env` | `[]` |  |
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
+| `ci.wide_change_paths` | `[]` |  |
+| `ci.wide_change_cut` | `0` |  |
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
 | `ci.suite_scope_gates` | `["unit_tests", "ci", "regression_check"]` |  |
 | `ci.full_suite_interval_s` | `14400` |  |
@@ -348,6 +370,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.guard_throttled_from` | `0.005` |  |
 | `ci.guard_test_max_s` | `1.0` |  |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
+| `ci.preflight` | `[]` |  |
 | `ci.tree_guards` | `["auto"]` |  |
 | `ci.tree_guards_command` | `"auto"` |  |
 | `companions.probe_cache_ttl_s` | `300` |  |
@@ -363,6 +386,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `continuation.max_consecutive` | `10` |  |
 | `continuation.max_reoffers` | `2` |  |
 | `continuation.max_waits` | `10` |  |
+| `continuation.unfinished_lane` | `"off"` | `off` \| `once` |
 | `continuation.loop_guard` | `"honor"` | `honor` \| `count` |
 | `continuation.session_off_phrase` | `"continue off"` |  |
 | `continuation.session_on_phrase` | `"continue on"` |  |
@@ -395,6 +419,12 @@ README, so that a new knob never pushes the front door past its line limit.
 | `digest.escalate_after_red_main` | `"6h"` |  |
 | `digest.text_chars` | `400` |  |
 | `digest.spotcheck_min` | `1` |  |
+| `digest.eta_window` | `"7d"` |  |
+| `digest.eta_disagree` | `3.0` |  |
+| `digest.watch` | `""` |  |
+| `digest.phases` | `8` |  |
+| `digest.next` | `3` |  |
+| `digest.sections` | `"main, lanes, jobs, progress, bugs"` |  |
 | `dispatch.enabled` | `true` |  |
 | `dispatch.nudge` | `false` |  |
 | `dispatch.nudge_cooldown_s` | `1200` |  |
@@ -642,6 +672,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `intake.sections` | (long: see `ddflow config --explain`) |  |
 | `intake.max_chars` | `6000` |  |
 | `intake.section_rows` | `5` |  |
+| `intake.feature_rows` | `60` |  |
+| `intake.feature_share` | `8` |  |
+| `intake.landing_items` | `200` |  |
 | `intake.line_chars` | `72` |  |
 | `intake.why_words` | `2` |  |
 | `intake.prefix_chars` | `3` |  |
@@ -676,6 +709,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.end_append_backoff_s` | `1` |  |
 | `lanes.transient_exit_code` | `75` |  |
 | `lanes.run_idle_s` | `900` |  |
+| `lanes.run_start_s` | `120` |  |
+| `lanes.run_start_retries` | `2` |  |
 | `lanes.run_wall_s` | `0` |  |
 | `lanes.job_resume_wait_s` | `3600` |  |
 | `lanes.job_resume_poll_s` | `10` |  |
@@ -826,6 +861,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `mcp.profile_lean_budget_tokens` | `16000` |  |
 | `mcp.profile_mid_budget_tokens` | `32000` |  |
 | `mcp.output_schemas` | `"off"` | `off` \| `on` |
+| `mcp.state_cache` | `"on"` | `on` \| `off` |
 | `mcp.next_hints` | `"off"` | `off` \| `on` \| `1` \| `2` \| `3` |
 | `mcp.tasks` | `"off"` | `off` \| `auto` |
 | `mcp.task_ttl_s` | `3600` |  |
@@ -857,6 +893,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `memory.max_chars` | `280` |  |
 | `memory.brief_items` | `12` |  |
 | `merge.require_gates` | `"warn"` | `warn` \| `refuse` |
+| `merge.checks` | `["ci", "unit_tests"]` |  |
 | `merge.stale_gate_evidence` | `"refuse"` | `refuse` \| `off` |
 | `merge.fresh_gates` | `["ci", "unit_tests", "@reviewers"]` |  |
 | `merge.pending_asks` | `"refuse"` | `refuse` \| `off` |
@@ -1014,6 +1051,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `prompts.mcp_instructions` | `""` |  |
 | `prompts.agent_brief` | `""` |  |
 | `prompts.agent_report` | `""` |  |
+| `prompts.test_fallback` | `""` |  |
 | `pty_sup.enabled` | `true` |  |
 | `pty_sup.rows` | `50` |  |
 | `pty_sup.cols` | `200` |  |
@@ -1122,6 +1160,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `review.fix_round_free` | `true` |  |
 | `review.require_new_work` | `true` |  |
 | `review.combined_under_lines` | `150` |  |
+| `review.risk_globs` | (long: see `ddflow config --explain`) |  |
 | `review.triage_ignore_globs` | (long: see `ddflow config --explain`) |  |
 | `review.doc_globs` | `["docs/**", "README*", "CHANGELOG*"]` |  |
 | `review.exclude_globs` | (long: see `ddflow config --explain`) |  |
@@ -1194,6 +1233,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `schedule.bug_priority` | `10` |  |
 | `schedule.dx_tags` | `["dx"]` |  |
 | `schedule.dx_id_prefix` | `"DX-"` |  |
+| `schedule.blocked_after_s` | `600` |  |
 | `schedule.resources` | `[]` |  |
 | `schedule.repos` | `[]` |  |
 | `scheduler.tick` | `"lazy"` | `lazy` \| `off` |
@@ -1385,6 +1425,18 @@ README, so that a new knob never pushes the front door past its line limit.
 | `swarm.remote_detail_chars` | `200` |  |
 | `sync.notify` | `"relevant"` | `off` \| `relevant` \| `all` |
 | `sync.relevant_commits` | `1` |  |
+| `test.command` | `""` |  |
+| `test.whole_suite` | `"when-unselectable"` | `when-unselectable` \| `allow` \| `refuse` |
+| `test.max_failures` | `20` |  |
+| `test.line_chars` | `200` |  |
+| `test.tail_lines` | `30` |  |
+| `test.max_chars` | `4000` |  |
+| `test.keep_runs` | `10` |  |
+| `test.timeout_s` | `0` |  |
+| `test.rerun_max` | `100` |  |
+| `test.detach_after_s` | `60` |  |
+| `test.advise` | `true` |  |
+| `test.detach_grace_s` | `120` |  |
 | `test_runner.kind` | `"auto"` | `auto` \| `pytest` \| `go` \| `cargo` \| `jest` \| `ctest` \| `junit` \| `custom` |
 | `test_runner.match` | `""` |  |
 | `test_runner.narrow_command` | `""` |  |

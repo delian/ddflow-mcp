@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import _cli_helpers
 from conftest import run_cli
 from helpers import git as _git
 
@@ -76,14 +77,19 @@ def test_merge_refuses_a_failed_or_skipped_after_failure_ci(repo):
     assert code == 3 and "skipped after a failed run" in out + err, out + err
 
 
-def test_merge_refusal_names_a_way_past_and_recording_unavailable_lifts_it(repo):
+def test_merge_refusal_names_the_run_and_recording_unavailable_does_not_lift_it(repo, monkeypatch):
+    """The operator, 2026-12-30 (D-merge-refuses-unrun-checks): a result recorded by hand was the
+    way past a failed ci. Only a run that passes, or an approval, is."""
+    monkeypatch.setattr(_cli_helpers, "LANDS_UNCHECKED", False)
     _setup(repo, required='["implement", "merge"]')
+    with (repo / ".ddflow" / "config.toml").open("a") as f:
+        f.write('task_pipeline = ["implement", "ci", "merge"]\n')
     _fail(repo, "ci")
     _, out, err = run_cli(repo, "merge", "T1", "--branch", "feat")
-    assert "--outcome unavailable|partial --reason" in out + err, out + err
+    assert "ddflow gate run T1 ci" in out + err and "--outcome" not in out + err, out + err
     code, out, err = run_cli(
         repo, "gate", "record", "T1", "ci", "--outcome", "unavailable", "--reason", "lease"
     )
     assert code == 0, out + err
-    _, out, err = run_cli(repo, "merge", "T1", "--branch", "feat")
-    assert "ci failed" not in out + err and "skipped after" not in out + err, out + err
+    code, out, err = run_cli(repo, "merge", "T1", "--branch", "feat", "--allow-dirty")
+    assert code == 3 and "then recorded unavailable by hand" in out + err, out + err

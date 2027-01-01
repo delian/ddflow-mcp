@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -15,10 +16,18 @@ from ...services import prompts as P
 from ...services import review as RV
 from ...services import review_exclude as REX
 from ...services import review_manifest as RM
+from ...services.approvals import consume as CN
 from ...services.gates import running as RUN
+from ...services.gates.reviewed_paths import REVIEWED_PATHS_FIELD
 from ...services.gates.rounds import delta_rounds as _delta_rounds
+from ...services.review import lens as LENS
 from ...services.review import retry as RT
-from ...services.review.snapshot import _capture_review_edits, _reviewer_snapshot
+from ...services.review.snapshot import (
+    _capture_review_edits,
+    _reviewer_snapshot,
+    being_written,
+    pause,
+)
 from .._base import _load
 from ..lifecycle.author import _author_model
 from ..review_supersede import round_evidence
@@ -29,12 +38,13 @@ from .context import (
     _with_guidance,
     _with_previous_findings,
 )
-from .delta import _head_of
+from .delta import _head_of, is_followup, with_earlier_work
 from .diff import (
     _review_source,
     _ReviewSource,
     diff_for,  # noqa: F401  (legacy alias read by callers and tests)
 )
+from .failover import misnamed, nobody_asked
 from .failover import run_reviewers as _run_reviewers
 from .findings import _announce_rerun
 from .gate import (
@@ -211,6 +221,17 @@ def _run_in_review_tree(reviewer, tree: Path, head: str, capture, run):
         return run(snapshot)
 
 
+#: Times a review takes the head and the edits of a tree that moves under it. While git writes the tree it
+#: waits between them, in all at most as long as a command waits for a lock.
+_TRIES = 5
+_MOVING = (
+    "the item's tree is being merged or committed to and moved each of the "
+    f"{_TRIES} times the review read it: its files are not those of one commit. Finish that (a gate "
+    "run may be syncing the base; `git status` in the tree names a merge left open), then run the "
+    "review again"
+)
+
+
 def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
     """Select the round and produce its diff and evidence from one capture."""
     item, gate = sargs["item"], sargs["gate"]
@@ -229,12 +250,23 @@ def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
     with ExitStack() as review_inputs:
         # The diff selector knows the effective round, including automatic deltas and fixes.
         def prepare_source(effective_delta: bool) -> _ReviewSource | None:
-            nonlocal review_edits, snapshot_error, snapshot
+            nonlocal review_edits, snapshot_error, snapshot, taken
             use_delta = _captures_delta(it, gate, sargs["chunks"], sargs["base"], effective_delta)
-            review_edits = _review_edits(revs, tree, taken, source, use_delta)
-            frozen, snapshot_error = review_inputs.enter_context(
-                _frozen_review_source(revs, tree, taken, source, review_edits)
-            )
+            for _ in range(_TRIES):
+                review_edits = _review_edits(revs, tree, taken, source, use_delta)
+                frozen, snapshot_error = review_inputs.enter_context(
+                    _frozen_review_source(revs, tree, taken, source, review_edits)
+                )
+                # Head and edits of one moment: a base synced in between would read as the item's own
+                # edits (B-delta-review-races-base-sync).
+                now = _head_of(repo, it, "", "") if review_edits is not None else taken
+                busy = review_edits is not None and being_written(tree)
+                if now == taken and not busy:
+                    break
+                taken = now
+                pause(float(cfg.lease.acquire_timeout_s) / _TRIES if busy else 0)
+            else:
+                sargs["moving"] = _MOVING
             # Every round attests the frozen files its diff came from.
             snapshot = _reviewed_snapshot(repo, cfg, st, _snapshot_subject(it, frozen), called_from)
             return frozen
@@ -264,16 +296,22 @@ def _delta_kept(it, gate: str, kind: str) -> list | None:
     return [] if kept is None else None
 
 
-def _ready_reviewers(selected, st, gate: str, cfg, say) -> tuple[list[RV.Reviewer], str]:
-    """Give the gate its live pool and the remedy if it has no reviewers."""
+def _ready_reviewers(
+    selected, st, gate: str, cfg, say, every=None
+) -> tuple[list[RV.Reviewer], str]:
+    """Give the gate its live pool and the remedy if it has no reviewers. ``every`` configured
+    reviewer, to judge an explicit order by (None: a ``--chunk`` re-run, which follows no order)."""
     _say_selection(selected, say)
+    why = "" if every is None else misnamed(every, selected.reviewers, gate, cfg, say)
     if not selected.reviewers:
         return [], (
             f"No reviewer is configured for gate {gate!r}. "
             + "".join(f"{n}. " for n in selected.notes)
             + "`ddflow reviewers detect --write` finds local models.\n"
-            "Recording UNAVAILABLE — which is NOT a pass."
+            "Recording UNAVAILABLE — which is NOT a pass." + (f"\n{why}" if why else "")
         )
+    if why:
+        return [], why
     revs, shed = _shed_degraded(selected.reviewers, st, gate, cfg.review.degraded_cooldown_s, say)
     if not revs:
         return [], (
@@ -303,6 +341,16 @@ def _teller(transcript: list[str], on_progress: Callable[[str], None] | None):
             on_progress(line)
 
     return say
+
+
+def _unreviewed(log, spent, replied, what, transcript, say, out: O.Outcome) -> O.Outcome:
+    """``out`` of a round that ends here. When no reviewer came back with anything, no review ran, and what the round
+    ``spent`` (`scope._review_force`: an approval and the use of it) is given back."""
+    for ask_id, use in [] if any(replied) else spent:
+        if CN.give_back(log, ask_id, use, why=f"{what}: no reviewer replied"):
+            say(f"approval {ask_id} was not used up: no reviewer replied. Use it again.")
+            out.data["text"] = "\n".join(transcript)
+    return out
 
 
 def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | the item's tree, and called_from says where the caller stands
@@ -401,12 +449,13 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         repo, cfg, st, item, gate, agent, say, extra_evidence, called_from
     )
     dispatch = RV.ReviewerDispatch()
-    selected = dispatch.select(RV.load_reviewers(repo), gate, gates.get(gate))
-    revs, no_reviewers = _ready_reviewers(selected, st, gate, cfg, say)
+    every = RV.load_reviewers(repo)
+    selected = dispatch.select(every, gate, gates.get(gate))
+    revs, no_reviewers = _ready_reviewers(selected, st, gate, cfg, say, None if chunks else every)
     author_model, _ = _author_model(st, agent, "", cfg)
     revs, no_reviewers = _drop_author_model(revs, author_model, cfg, say, no_reviewers)
     if no_reviewers:
-        return unavailable(no_reviewers, how="")
+        return unavailable(no_reviewers, how="", evidence=nobody_asked(gate, cfg, no_reviewers))
 
     it = st.items.get(item)
     revs = _order_cross_family_first(revs, author_model, cfg, say, gate=gate)
@@ -424,7 +473,11 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "agent": agent,
         "approval": approval,
         "full": full,
+        "spent": [],
     }
+    replied: list[bool] = []  # of each reviewer asked: did it say anything at all?
+    what = f"{item}.{gate}"
+    unreviewed = partial(_unreviewed, log, sargs["spent"], replied, what, transcript, say)
     scope, tree, taken, capture, snapshot = _scope_from_capture(
         repo, cfg, st, log, it, say, revs, sargs
     )
@@ -434,24 +487,27 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     extra_evidence = _cite_grant(extra_evidence, sargs.get("grant", ""))
     extra_evidence = _mark_partial_retry(extra_evidence, sargs)
     if why:
-        return _why_outcome(log, cfg, it, gate, how, why, sargs)
+        return unreviewed(_why_outcome(log, cfg, it, gate, how, why, sargs))
     diff, extra_evidence, skipped = REX.apply(
         diff, cfg, repo, say, extra_evidence, it.tags if it else None, exclude, include_pinned
     )
     if not diff.strip():
         suffix, evidence = _empty_diff_report(kind)
-        return unavailable(
-            f"Empty diff ({how}) — nothing to review" + skipped.empty_note() + suffix,
-            how=how,
-            evidence=evidence,
+        return unreviewed(
+            unavailable(
+                f"Empty diff ({how}) — nothing to review" + skipped.empty_note() + suffix,
+                how=how,
+                evidence=evidence,
+            )
         )
 
     intent = intent or _item_intent(it)
     if not intent:
-        return _intent_missing(item, gate, how)
+        return unreviewed(_intent_missing(item, gate, how))
+    intent = LENS.asked(intent, gate, gates.get(gate), extra_evidence)
 
     revs, prior, only = _announce_rerun(rerun, revs, item, gate, say)
-    delta_kept = _delta_kept(it, gate, kind)
+    delta_kept, followup = _delta_kept(it, gate, kind), is_followup(it, how)
     context = dispatch.pack(
         context,
         [
@@ -468,6 +524,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
                 fix=fix,
                 floor=_floor_for(cfg, kind, fix),
             ),
+            lambda c: with_earlier_work(c, repo, cfg, st, it, sargs, how, diff),
             lambda c: _with_guidance(c, cfg, st, item, gate, say),
             lambda c: skipped.with_pins(c, cfg),
         ],
@@ -485,7 +542,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         sent = RT.files_diff(diff, files) if files else diff
         keep = _keep_for(keeps, files, repo, item, gate, r.name)
         say(f"→ {r.name} ({r.resolved_family()}) reviewing {len(sent)} chars from {how}")
-        return _run_in_review_tree(
+        got = _run_in_review_tree(
             r,
             tree,
             taken,
@@ -505,12 +562,17 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
                 only=None if files else only,
                 on_chunk=keep.add if item and keep else None,
                 on_plan=keep.plan if item and keep else None,
-                manifest=RM.for_review(diff, skipped, cfg),
+                manifest=RM.for_review(diff, skipped, cfg, followup=followup),
                 chunk_max_tokens=cfg.review.chunk_max_tokens,
                 split_rounds=cfg.review.split_rounds,
                 retry_min_answered=cfg.review.retry_min_answered,
+                source=partial(_as_reviewed, repo, snapshot),
             ),
         )
+        # before `own_answer`: a reply another gate has already is a reply, and it was paid for
+        # taken out: `transport.note_answer` is for this question alone, no part of the record
+        replied.append(bool(got.origin.pop("answers", None)))
+        return LENS.own_answer(got, it, gate, say)
 
     extra_evidence = extra_evidence if extra_evidence is not None else {}
 
@@ -535,7 +597,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     results = _without_author_model(results, author_model, cfg)
     if not results:
         why = extra_evidence.get("failover", {}).get("reason") or f"No reviewer ran for {gate!r}."
-        return unavailable(why, how=how, evidence=extra_evidence)
+        return unreviewed(unavailable(why, how=how, evidence=extra_evidence))
 
     identifying = _identifying_reviewer(results, author_model, cfg)
     outcome, extra_evidence = _gate_outcome(
@@ -575,7 +637,15 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "findings": _finding_rows(results),
         "text": "\n".join(transcript),
     }
-    return _answer_outcome(identifying, data, named=named)
+    return unreviewed(_answer_outcome(identifying, data, named=named))
+
+
+def _as_reviewed(repo: Path, snapshot: dict[str, Any], path: str) -> bytes | None:
+    """The bytes of ``path`` in the version this round reviews: the blob its record names for it.
+    None when git does not hold it, as for a file with uncommitted edits."""
+    entry = str((snapshot.get(REVIEWED_PATHS_FIELD) or {}).get(path) or "").split()
+    got = W.git(repo, "cat-file", "blob", entry[-1], binary=True) if len(entry) > 1 else None
+    return got.out_bytes if got is not None and got.ok else None
 
 
 def _rerun_refusal(prior, res, item: str, gate: str):

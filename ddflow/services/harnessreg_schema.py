@@ -23,6 +23,7 @@ CANONICAL_EVENTS = (
     "post_tool",
     "pre_compact",
     "stop",
+    "subagent_stop",
     "session_end",
 )
 
@@ -269,6 +270,10 @@ class Env:
     session_id: tuple[str, ...] = ()  #: environment variables that carry the session id
     pid: tuple[str, ...] = ()  #: environment variables that carry the harness process id
     sessions_dir: str = ""  #: the dir of one `<pid>.json` per live session (sessionId, procStart)
+    #: `session_id` is set in the agent's shell commands only, never for its MCP server
+    shell_only: bool = False
+    #: ddflow's project plugin sets the first `session_id` variable in each shell command
+    plugin_export: bool = False
 
 
 @dataclass(frozen=True)

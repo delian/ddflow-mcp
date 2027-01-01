@@ -43,6 +43,7 @@ from . import snapshot as S
 from . import stale as ST
 from . import swap as SW
 from .child import Worker
+from .held import send
 from .limits import CEILINGS, DEFAULTS, clamp, limits_for  # noqa: F401
 from .responses import (
     commit_client_response,
@@ -62,7 +63,6 @@ from .wire import (  # noqa: F401
     lost,
     read_line,
 )
-from .writing import write_json
 
 FALLBACK_ENV = "DDFLOW_MCP_SHIM"  # "0": run the previous entry (`ddflow.surfaces.mcp`) instead
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
@@ -118,7 +118,7 @@ class Shim:
         self.stale_refusal: tuple[dict[str, Any], Any] | None = None
 
     def write(self, obj: dict[str, Any]) -> None:
-        write_json(self, obj)
+        send(self, obj)
 
     def run(self, stdin: Any, stdout: Any) -> int:
         self.out = stdout

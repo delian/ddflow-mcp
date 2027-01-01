@@ -16,16 +16,21 @@ from ...infra import fsio
 from .. import ci_scope as CS
 from .. import durations as DU
 from .. import suitelock as SL
+from .. import testrunner as TRN
 from .. import workers as WK
 from ..cmdrunner import CommandRun, CommandRunner, Declared
 from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
-from ..gates.pycache_warm import _warm_for_ci_tree
+from ..gates.baseline import test_check
+from ..gates.pycache_warm import _ci_cache_held, _filled_by_the_tests
+from ..testrunner import counts as TL
+from . import conditions as CD
+from . import precommit as PC
 from . import suite_scope as SUITE_SCOPE
 from . import tree_guards as TG
 from .owner_watchdog import watch_env
 from .precommit import PRE_COMMIT_CONFIG
-from .types import Result
+from .types import Check, Result
 
 
 @contextmanager
@@ -54,7 +59,8 @@ def stage_env(cfg: Config) -> dict[str, str]:
     keeps the ones a project's tests want to see; a name no knob reads is the project's own."""
     keep = set(getattr(cfg.ci, "keep_env", ()))  # a bare test double has no such field
     own = own_setting_names()
-    return {k: v for k, v in child_env(cfg, ci=True).items() if k in keep or k not in own}
+    env = {k: v for k, v in child_env(cfg, ci=True).items() if k in keep or k not in own}
+    return _filled_by_the_tests(env)
 
 
 def _killed(p) -> bool:
@@ -75,13 +81,8 @@ def _with_workers(
     cmd: str, cfg: Config, used: dict[str, dict], stage: str, holding_suite: bool = False
 ) -> str:
     """``cmd`` with ``{workers}`` replaced, the count and its inputs noted under ``stage``."""
-    cmd, auto = WK.resolve(cmd, cfg, holding_suite=holding_suite)
-    # the hook entry a selection is cut from says `-n auto` (one per core), with or without a
-    # `{workers}` beside it
-    cmd, more = WK.localize_auto(
-        cmd, cfg, holding_suite=holding_suite, files=WK.count_test_files(cmd)
-    )
-    auto = more or auto  # what the command ends up with
+    # the hook entry a selection is cut from says `-n auto`, with or without a `{workers}` beside it
+    cmd, auto = WK.settle(cmd, cfg, holding_suite=holding_suite)
     if auto:
         used[stage] = {"n": auto.n, **auto.inputs}
     return cmd
@@ -153,7 +154,7 @@ def _execute(
             "",
             0.0,
         )
-    warmed = _warm_for_ci_tree(cfg, tree, stage_env(cfg), cmd)  # heads the run's output
+    CD.note(scope, tree)  # the load before anything runs, the warm-up included
     with (
         localize_hooks(tree, cfg, cmd, used, holding_suite=True)
         if holding_suite
@@ -172,7 +173,8 @@ def _execute(
             env_extra,
             suite,
         )
-    return p, (f"ci: {warmed}\n" if warmed else "") + before, spent
+    CD.note_cache(scope, _ci_cache_held(stage_env(cfg)))
+    return p, before, spent
 
 
 def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite is the scope decision
@@ -193,26 +195,33 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
     (``spent`` is initialized from the first stage's ``elapsed_s`` and accumulated per later
     one, so the selected+always stages are included -- B28537b615d)."""
     on_tick, tick_s = tick or (None, 0)
+
     # The operator's own [ci].command, run as they wrote it; on timeout its whole
     # process group dies, not just the shell (Bed0f5b6d99).
-    with contained(suite) as unit:
-        p = CommandRunner().run(
-            Declared(cmd, "[ci].command"),
-            cwd=tree,
-            env={
-                **stage_env(cfg),
-                **(env_extra or {}),
-                **watch_env(budget),
-                **({"SKIP": scope.skip} if selected else {}),
-                **DU.stage_env(),
-            },
-            timeout_s=budget,
-            check_installed=False,  # checked before the scratch worktree was made
-            on_tick=on_tick,
-            tick_s=tick_s,
-            suite_scope=unit,
-        )
+    def one(step: PC._Step, left: int) -> CommandRun:
+        with contained(suite) as unit:
+            got = CommandRunner().run(
+                Declared(step.command, "[ci].command"),
+                cwd=tree,
+                env={
+                    **stage_env(cfg),
+                    **(env_extra or {}),
+                    **watch_env(left),
+                    **({"SKIP": scope.skip} if selected else {}),
+                    **DU.stage_env(tree),
+                },
+                timeout_s=left,
+                check_installed=False,  # checked before the scratch worktree was made
+                on_tick=on_tick,
+                tick_s=tick_s,
+                suite_scope=unit,
+            )
+        CD.note(scope, tree, step.name, got)
+        return _judged(scope, step.name, got, _tests_of(step.command, got, cfg, tree))
+
+    p, check_seconds = PC._run_steps(cmd, budget, one, tree)
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
+    CD.note_checks(scope, check_seconds)
     unran: set[str] = set()  # stages whose process never started, or was killed: not a failure
     more = selected or bool(_tree_checks(scope))
     if more:
@@ -255,6 +264,44 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     env_extra=None,
     suite=None,
 ):
+    """`_run_in_turn`, on test workers drawn from the host's pool for all the stages together
+    (`suitelock.test_workers`; a run that holds the suite slot has them). ``scope.queued_s`` is the
+    wait, which is no part of the run's own seconds. With no workers no test ran: unavailable."""
+    on_tick, tick_s = tick or (None, 0)
+    todo = [stage for stage in _stages(scope) if not stage.problem]
+    try:
+        with SL.test_workers(
+            cfg,
+            [] if holding_suite else [s.command for s in todo],
+            _holder(tree, "HEAD"),
+            on_tick=on_tick,
+            tick_s=tick_s,
+        ) as waited:
+            scope.queued_s = waited
+            return _run_in_turn(
+                cfg, tree, scope, budget, used, tick, hooks, unran, holding_suite, env_extra, suite
+            )
+    except SL.SuiteBusy as busy:
+        scope.queued_s = busy.waited_s
+        unran.update(stage.id for stage in todo)
+        scope.ok[todo[0].id] = False  # the first that could not run; the others follow it
+        _say_what_ran(scope, unran)
+        return CommandRun("unavailable", reason=str(busy)), hooks[0].output, hooks[1]
+
+
+def _run_in_turn(  # noqa: PLR0913, PLR0917
+    cfg: Config,
+    tree: Path,
+    scope,
+    budget: int,
+    used,
+    tick,
+    hooks,
+    unran: set[str],
+    holding_suite,
+    env_extra=None,
+    suite=None,
+):
     """Run the stages after the hooks passed, or after a whole suite whatever it said (the selected tests, the always-run guards, then the
     whole-tree checks) and fold the verdict into ``scope``. ``hooks`` is the hook stage's
     ``(run, elapsed seconds)``. A stage that ran and failed does not stop the next one; a stage
@@ -263,6 +310,8 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     p, spent = hooks
     before = p.output
     todo = _stages(scope)
+    if not todo:  # the first checks left nothing to run: the hooks' output is told once
+        p = replace(p, out="", err="")
     red = p if p.code else None  # the first stage that failed: a whole suite may have already
     dark = None  # the first that gave no answer
     red_id = "suite" if red is not None else ""  # which stage ``red`` is
@@ -276,7 +325,14 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
             left = max(min(budget, 60), budget - int(spent))  # what is left, 60 s at least
             p = _run_stage(cfg, tree, stage, cmd_, left, tick, holding_suite, env_extra, suite)
             spent += p.elapsed_s
-            p = _counted(stage, p, scope, cfg, tree)
+            CD.note(scope, tree, stage.id, p)
+            p = _counted(
+                stage,
+                _judged(scope, stage.id, p, _tests_of(stage.command, p, cfg, tree)),
+                scope,
+                cfg,
+                tree,
+            )
         scope.ok[stage.id] = p.ran and p.code == 0
         if not p.ran or _killed(p):  # killed by a signal: not a verdict (B512a5d7f35)
             unran.add(stage.id)
@@ -315,6 +371,32 @@ def _no_verdict(stage: str, p) -> str:
     return f"{stage} ended without a verdict (exit {p.code}): which guards would fail is unknown"
 
 
+def _tests_of(command: str, p: CommandRun, cfg: Config, tree: Path) -> str:
+    """What ran tests in a stage, for `counts.judge`: "pytest", "other" or "". Which runner a
+    pre-commit hook starts is not guessed from its file: what its output shows is counted, and
+    where it shows nothing (pre-commit hides what a hook that passed printed) the record says so."""
+    if (runner := TRN.resolve(command, cfg, tree)) is not None:
+        return "pytest" if runner is TRN.PYTEST else "other"
+    checks = [ln for ln in p.output.splitlines() if PC._CHECK.match(ln)]
+    ran = [ln.partition("...")[0] for ln in checks if not ln.rstrip().endswith("Skipped")]
+    return "other" if any(test_check(Check(name, ok=True)) for name in ran) else ""
+
+
+def _judged(scope, stage: str, p: CommandRun, runner: str = "") -> CommandRun:
+    """``p``, its test numbers noted beside the cost of its ``stage``; a clean exit of a run that
+    lost tests is no verdict (B748641defa)."""
+    tests, missing = TL.judge(p.output, runner)
+    if not tests or not p.ran:
+        return p
+    if (stages := (getattr(scope, "conditions", None) or {}).get("stages", {})).get(stage):
+        stages[stage]["tests"] = tests
+    return (
+        replace(p, status="unavailable", reason=f"{stage}: {missing}")
+        if missing and not p.code
+        else p
+    )
+
+
 def _run_stage(
     cfg: Config,
     tree: Path,
@@ -335,7 +417,7 @@ def _run_stage(
         return CommandRunner().run(
             Declared(command, stage.source),
             cwd=tree,
-            env={**stage_env(cfg), **(env_extra or {}), **watch_env(left), **DU.stage_env()},
+            env={**stage_env(cfg), **(env_extra or {}), **watch_env(left), **DU.stage_env(tree)},
             timeout_s=left,
             check_installed=True,  # a missing runner is unavailable, not a failed test
             on_tick=on_tick,
@@ -387,15 +469,18 @@ def _verdict(red, dark, last):
     return red if red is last else replace(red, out=last.output or last.reason, err="")
 
 
-def run_tree_checks(cfg: Config, tree: Path, checks: list[TG.Check], budget: int, tick=None):
+def run_tree_checks(
+    cfg: Config, tree: Path, checks: list[TG.Check], budget: int, tick=None, suite=None
+):
     """``(scope, last run, output)`` of the whole-tree ``checks`` alone on ``tree``: the stages a selected ci
-    runs, for a caller that has a tree and no selection. ``scope.ok`` and ``scope.unran`` say how
-    each ended."""
+    runs, for a caller that has a tree and no selection. That caller is a merge, so these few files do
+    not queue for test workers: a landing never waits for other agents' tests. ``scope.ok`` and ``scope.unran`` say how
+    each ended. ``suite`` is the plan of the scopes that contain them (default: the watcher)."""
     scope = CS.Plan("tree", "the whole-tree checks", tree_checks=list(checks))
     scope.unran = set()
     start = (CommandRun("ran", code=0), 0.0)
-    p, before, _spent = _run_test_stages(
-        cfg, tree, scope, budget, _worker_log(scope), tick, start, scope.unran, False
+    p, before, _spent = _run_in_turn(
+        cfg, tree, scope, budget, _worker_log(scope), tick, start, scope.unran, False, suite=suite
     )
     return scope, p, before + p.output
 
@@ -427,3 +512,13 @@ def _say_what_ran(scope, unran: set[str] = frozenset()) -> None:
         if later in scope.ok:
             said = "passed" if scope.ok[later] else "failed"
             scope.why += f"; {names[later]} {'gave no verdict' if later in unran else said}"
+
+
+def _stage_checks(scope) -> list[Check]:
+    """One check per stage after the hooks that gave an answer: the selected tests, the always-run
+    guards and each whole-tree check."""
+    unran = getattr(scope, "unran", set())
+    said = {k: ok for k, ok in scope.ok.items() if k not in unran}
+    counts = {"selected": len(scope.tests), "always": len(scope.always)}
+    tests = [Check(f"{k} tests ({n} files)", said[k]) for k, n in counts.items() if k in said]
+    return tests + [Check(c.name, said[c.id]) for c in scope.tree_checks if c.id in said]

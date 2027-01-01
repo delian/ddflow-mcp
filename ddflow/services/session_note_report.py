@@ -14,6 +14,7 @@ from ..config import Config, ConfigConflict
 from ..core import outcome as O
 from ..services import identity as ID
 from ..services import sessions as S
+from .logview import view_events
 
 #: The marker a final-report note carries, so the deduplication never mistakes an unrelated
 #: note (or an ordinary note with the same item) for the report.
@@ -59,13 +60,16 @@ def record(
     cfg = Config.load(repo)
     log, _who = ID.open_log(repo, cfg, agent, bind_cfg=True)
     sid, _how = S.resolve(log, session)
-    evs = log.read_all()
+    evs = view_events(log)
     run = sum(1 for e in evs if e.subject == item and e.kind in _TERMINAL)
     cap = max(1, int(cfg.session.report_note_chars)) * 4  # the note cap: a few times a gate note
     # Redact the FULL text before the cap: truncating first would cut a secret at the
     # boundary and store a fragment the redactor then never matches (r-secrets).
     clean, _ = S.redact(text, cfg)
-    note_text = f"{_MARK} (run {run}) {clean[:cap]}"
+    left = len(clean) - cap
+    where = f"`ddflow report {item}` has all of it"
+    rest = f"\n[cut here, {left} characters left out: {where}]" if left > 0 else ""
+    note_text = f"{_MARK} (run {run}) {clean[:cap]}{rest}"
     clean_note, _ = S.redact(note_text, cfg)
     if any(
         e.kind == "session.note"

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "approval-flag-is-an-agent-route"
+why = "In a process with no agent marker, `lanes approve ... --approval request` (and the other verbs that take --approval) took the caller for a person, ignored the flag and performed the act: an agent running under `env -i` approved its own plugin (bug B-approve-request-grants-without-marker)."
+effect = "A command given --approval is judged as an agent's: `--approval request` only files a request, and an id spends the person's answer or is refused. A process with no marker of its own is also an agent's when a parent process has DDFLOW_AGENT or CLAUDECODE set, so `env -i` no longer makes an agent a person; a terminal started from such a tree (a tmux server an agent started) is refused too and needs a clean terminal or an operator token."
+impact = "additive"

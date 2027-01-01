@@ -1,7 +1,7 @@
 """The fold of the ask events: what the approvals-and-questions engine asked and was answered.
 
 `ask.requested` opens an ask (a question or an approval of ``digest``), `ask.answered` closes
-it with an outcome a PERSON gave, `ask.withdrawn` is the asker taking it back and `ask.consumed` is a spent use of an answered approval (a gated command an agent then ran), and `ask.expired`
+it with an outcome a PERSON gave, `ask.withdrawn` is the asker taking it back and `ask.consumed` is a spent use of an answered approval (a gated command an agent then ran), `ask.returned` gives such a use back (what it was for never happened), and `ask.expired`
 is the audit mark a sweep writes for an ask whose time ran out. The fold is pure: whether a
 pending ask has EXPIRED is a question of ``expires_at`` against a clock, so it is answered by
 `status` below (the engine re-exports it), never by the fold -- replaying a log at any time yields the same
@@ -100,6 +100,7 @@ def h_requested(st: State, ev: Event) -> None:
         "uses": _int(d.get("uses")) or (1 if d.get("verb") or d.get("type") == QUESTION else 0),
         "use_ttl_s": _int(d.get("use_ttl_s")),
         "canon": str(d.get("canon", "")),
+        **({"agent_reason": str(d["agent_reason"])} if d.get("agent_reason") else {}),
         "used": 0,
         "consumed": [],
         "bot_answerable": d.get("bot_answerable") is True,
@@ -201,8 +202,21 @@ def h_consumed(st: State, ev: Event) -> None:
             "digest": str(ev.data.get("digest", "")),
             "grade": str(ev.data.get("grade", "")),
             "at": ev.ts,
+            "use": ev.id,
         }
     )
+
+
+def h_returned(st: State, ev: Event) -> None:
+    """A use of an approval was for something that never happened: it counts as unused. ``use`` names
+    it (the id of its `ask.consumed`), and only the agent that spent it gives it back: a replayed or
+    late event changes no other use."""
+    row = asks_of(st).get(_id(ev))
+    if row is None or row["state"] != ANSWERED or not ev.data.get("use"):
+        return
+    kept = [c for c in row["consumed"] if (c["use"], c["by"]) != (ev.data["use"], ev.agent)]
+    row["used"] -= len(row["consumed"]) - len(kept)
+    row["consumed"] = kept
 
 
 def _closer(state: str):
@@ -240,6 +254,7 @@ ASK_HANDLERS = {
     "ask.answered": h_answered,
     "ask.advised": h_advised,
     "ask.consumed": h_consumed,
+    "ask.returned": h_returned,
     "ask.withdrawn": h_withdrawn,
     "ask.expired": _closer(EXPIRED),
 }

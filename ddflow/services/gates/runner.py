@@ -22,7 +22,6 @@ from .. import cmdrunner
 from .. import durations as DU
 from .. import hostline as HL
 from .. import inflight as INF
-from .. import logblobs as LB
 from .. import resultcache as RC
 from .. import suitelock as SL
 from .. import tree_bin as TB
@@ -32,7 +31,6 @@ from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env, env_evidence
 from ..testrunner import activate
 from .branch_held import hold_ci_run
-from .deferred_outcome import settle_deferred
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
@@ -41,7 +39,7 @@ from .regression_env import isolate_regression_code_roots
 from .scoped import ScopeRefused, run_contained
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
 from .test_durations import capture_test_durations  # noqa: F401
-from .testcmd import suggested_test_command, summary_lines
+from .testcmd import _count_tests, suggested_test_command, summary_lines
 
 #: Where `gate run` keeps each run's full output, under the primary's `.ddflow/`.
 #: Machine-local: the directory ignores itself, so no project's .gitignore has to know.
@@ -186,24 +184,23 @@ def _run_holding_the_suite_lock(
 
     A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
     takes (several agents' unit_tests gates ran suites at once: Bf37f016693) and reads its
-    worker count once the slot is held, with the holder's floor. `SuiteBusy` when none frees."""
+    worker count once the slot is held, with the holder's floor. Any other command that leaves its
+    worker count to ddflow draws its workers from the host's pool. `SuiteBusy` when none frees."""
     holds = _runs_whole_suite(gdef) and not _runs_nested_ci(gdef.command)
     queued_at = time.monotonic()
     who = os.environ.get("DDFLOW_AGENT") or f"{gdef.id} in {cwd}"
-    ticking = on_tick is not None and tick_s > 0
+    counted = [] if holds or _runs_nested_ci(gdef.command) else [gdef.command]
+    if on_tick is None or tick_s <= 0:  # both, or no ticking at all
+        on_tick, tick_s = None, 0
     with (
-        SL.hold(
-            cfg,
-            who,
-            scope=gdef.id,
-            on_tick=on_tick if ticking else None,
-            tick_s=tick_s if ticking else 0,
-        )
+        SL.hold(cfg, who, scope=gdef.id, on_tick=on_tick, tick_s=tick_s)
         if holds
-        else nullcontext()
-    ) as sample:
-        lock_wait = round(time.monotonic() - queued_at, 6) if holds else None
-        command, auto = WK.resolve(gdef.command, cfg, holding_suite=holds)
+        else nullcontext() as sample,
+        # a whole suite has drawn its test workers with the slot; any other run draws them here
+        SL.test_workers(cfg, counted, who, on_tick=on_tick, tick_s=tick_s) as queued,
+    ):
+        lock_wait = round(time.monotonic() - queued_at, 6) if holds else queued
+        command, auto = WK.settle(gdef.command, cfg, holding_suite=holds)
         timeout_s = WK.timeout_for(gdef.timeout_s, auto, cfg)
         if timeout_s > 0 and _runs_nested_ci(command):
             # Nested CI takes the suite lock itself and budgets only its post-queue run.
@@ -213,7 +210,7 @@ def _run_holding_the_suite_lock(
         command = _with_ci_caller_argv(command, nested_caller or log_host, fixed_env)
         p = run_contained(
             cfg, gdef, cwd, command, env=env, timeout_s=timeout_s,
-            on_tick=on_tick if ticking else None, tick_s=tick_s if ticking else 0,
+            on_tick=on_tick, tick_s=tick_s,
         )  # fmt: skip
         verdict = classify_exit(gdef, p.code, p.output) if sample is not None and p.ran else None
         if sample is not None:
@@ -450,9 +447,7 @@ def _run_command_gate_uncached(
     ev.update(env_evidence(conf))  # secret-shaped variable NAMES seen or lost, never values
     _keep_output_log(ev, out, keep_output, log_host)
     outcome, why = verdict or classify_exit(gdef, p.code, out)
-    if gdef.id == "ci":  # a deferred run's pass awaits the scheduled whole-suite run
-        outcome, deferred_why = settle_deferred(str(outcome), LB.value(ev, "ci_scope"))
-        why = deferred_why or why
+    outcome, why = _count_tests(gdef, conf, cwd, out, ev, (outcome, why))
     if why:
         ev["reason"] = why
     if outcome == "failed":

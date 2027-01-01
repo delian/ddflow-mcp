@@ -14,6 +14,7 @@ from .completion import review_fresh as RF
 from .completion._changed import changed_paths
 from .gates.handrecord import RAN_BY
 from .gates.reviewers import family_of
+from .gates.status_notes import _tests_note
 
 #: Evidence keys that show a tool or a reviewer produced the outcome. A gate with none of them
 #: was recorded by hand (`gate record ... --evidence`) and its note is all there is. A bare
@@ -57,6 +58,8 @@ def _row(gate: str, rec, cfg) -> dict[str, Any]:
     }
     if ev.get("covered_by"):
         row["covered_by"] = str(ev["covered_by"])
+    if tests := _tests_note(rec):
+        row["tests"] = tests
     return row
 
 
@@ -191,10 +194,12 @@ def not_done(
     """What the record says was NOT done: a pipeline gate with no pass, a bug still open, an
     item that did not land, a review finding with no verdict."""
     out = []
-    state = {r["gate"]: r["outcome"] for r in rows_}
+    state = {r["gate"]: r for r in rows_}
     for g in pipeline:
-        if state.get(g) != "passed":
-            out.append(f"gate {g}: {state.get(g) or 'never recorded'}")
+        r = state.get(g)
+        if r is None or r["outcome"] != "passed":
+            why = f" ({r['reason']})" if r and r["reason"] else ""
+            out.append(f"gate {g}: {(r and r['outcome']) or 'never recorded'}{why}")
     out += [f"{t['bug']} is still open" for t in tests if t["open"]]
     if not (it.merged_sha or led.get("sha")):
         out.append("not merged")

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from ...core import provenance as PV
 from ...core.budget import RECALL_MAX_CHARS
 from ...core.model import LINK_RELATIONS
 from ...views.markdown.report import correction_lines
@@ -100,7 +101,9 @@ def _applicable_text(out, a) -> str:
 
 def _lesson_hits(out, a) -> str:
     cut = out.data["snippet_chars"]
-    return "\n".join(f"- {h['title']}\n    {(h.get('rule') or '')[:cut]}" for h in out.data["hits"])
+    return "\n".join(
+        f"- {PV.lesson_title(h)}\n    {(h.get('rule') or '')[:cut]}" for h in out.data["hits"]
+    )
 
 
 _LESSON_FIELDS = (

@@ -297,6 +297,7 @@ environment variable — the config file is committed, and a key in git is a lea
 
 To not export the variable in every shell, a reviewer in the git-ignored
 `.ddflow/local/reviewers.toml` may also name `api_key_file = "~/.config/me/gemini.key"`.
+The `~` is your home, also in a lane that ddflow launched with a private home of its own.
 The order is an explicit `api_key_env`, then a valid `api_key_file`, then the kind's
 standard variable when `api_key_env` is unset (`ANTHROPIC_API_KEY` or `GEMINI_API_KEY`).
 The file must be a regular file you own with no group or other access (`chmod 600`, as ssh
@@ -468,6 +469,16 @@ previous critic finding(s) and their triage`. A delta that showed the reviewer o
 follow-up commit kept reporting the fix as absent, because the code it fixed was not in
 what it saw. A re-review counts against `review.max_rounds` like any full round.
 
+**A claim that the reviewed file does not parse is tested.** A server can lose parts of the text it is
+sent, and its model then reports syntax errors in lines that are whole. When a finding calls the
+Python file it is located in broken, ddflow compiles that file as it was reviewed (it never runs it).
+If it compiles, the finding says so, with the version of Python that did it, and counts as before. If
+it also quotes a line of the file's own code, as the diff had it, with a piece missing, the reviewer
+misread the text: the finding is kept as `disproved` and does not count, and its part of the diff is
+not reviewed. The gate's next reviewer gets that part; with no other reviewer the gate stays
+`partial`. A finding that speaks of a version of Python always counts: ddflow compiles with the one it
+runs on, and a project may support older ones.
+
 **One review for both gates of a small change** (decision D-gate-economy 2). `ddflow
 review T1 --gate rubber_duck,critic` on a change with fewer than
 `review.combined_under_lines` changed lines (default 150; `0` = never) sends ONE reviewer
@@ -479,6 +490,13 @@ one review per gate, one after the other. `--chunk`, `--delta`, `--commit` and `
 on one gate's record, so with several gates they run per gate; so does a pair where either
 gate is out of rounds, is served by other reviewers than the first, or is not one of the two
 review lenses.
+
+A change that touches a **high-risk file** is never combined, however small it is: each gate gets a
+review of its own. `review.risk_globs` names those files; by default they are the ones that guard,
+enforce or approve, hooks, leases, merges and gates. The old and the new name of a renamed file
+both count, and so does a deleted file. When both gates are out of rounds, such a change needs two
+approvals, one for each gate. An empty list makes no file high-risk; an agent's change of the list
+needs a person's approval.
 
 **Delta re-reviews, on request.** `--delta` (MCP `delta=true`), or `review.delta_default =
 true` for every plain re-review, is for a diff too large to send twice. Once a gate has a
@@ -506,6 +524,7 @@ every re-review a full round with the previous findings. Knobs, changeable at ev
 | `review.max_rounds` | `2` | review rounds (full and delta) per gate per item; `0` = unlimited |
 | `review.on_exceed` | `"refuse"` | `"warn"` runs the round and says the budget is spent |
 | `review.combined_under_lines` | `150` | changed lines under which `--gate rubber_duck,critic` is ONE review recorded for both; `0` = never |
+| `review.risk_globs` | (long: see `ddflow config --explain`) | high-risk files: a change that touches one gets a review of its own for each gate |
 | `review.delta_default` | `false` | `true` = a review of a gate with a recorded review is a delta; `false` = a full re-review with the previous findings |
 
 ```sh
@@ -865,6 +884,24 @@ yourself there are three ways, safest first:
 
 `ddflow gate run <id> ci` has no per-run flag, so for that gate the knob or the variable is the
 only route; `ddflow ci run --ref <item> --full` gives the same record without either.
+
+**How many test workers a run gets.** The test runs of a host share one pool of test workers: cores times `[schedule.signals.load_per_core].high`, 144 on 192 cores, and never more than
+the CPU quota (a container's `cpu.max`, a systemd slice's `CPUQuota`). A suite that is
+alone gets up to `[ci].max_workers`. One beside others gets at most half of what is free; it waits
+for half of what it wants, and takes less, down to `[ci].suite_min_workers`, when its wait
+(`[ci].suite_wait_s`) runs out; with fewer than that free it is refused as unavailable, never
+started over the budget. The line on the screen names who holds the workers. A dead run gives
+its workers back. A suite started inside another one never waits, for the outer one may wait for it:
+from a full pool it gets `[ci].suite_min_workers`, the one way over the budget.
+
+A run that takes no suite slot (an item's selected tests with the always-run guards, a selected
+`unit_tests` gate) draws from the same pool, once for all its test stages: up to its number of test
+files, beside others at most half of what is free, and it starts with `[ci].suite_min_workers`. When
+even those are not free it waits in the same line, up to `[ci].suite_wait_s`; the gate is then
+`unavailable`, never failed. The wait is recorded as `waited_s` and is no part of the run's timeout.
+A command gets its count through `{workers}` or `-n auto`; one that names a number keeps it.
+Not counted: a `pytest` typed by hand, what `[ci].tree_guards_command` starts by itself, the few whole-tree files a merge checks, and reruns that
+ddflow starts with one or two workers.
 
 The demos invent whole projects and drive them for real — real git worktrees, real
 `pytest` and `npm test` runs, real merges, real concurrent processes:

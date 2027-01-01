@@ -35,6 +35,10 @@ APPROVAL_SENSITIVE_KEYS = (
     "approvals.standing_verbs",
     "approvals.standing_window_s",
     "ci.full_suite_flaky_max",  # what counts as a green whole-suite run
+    "ci.wide_change_cut",  # what `merge` holds for the whole suite
+    "ci.wide_change_paths",
+    "gates.merge_blocked_by_failed",
+    "merge.checks",
     "merge.require_gates",
     "premerge.enabled",
 )

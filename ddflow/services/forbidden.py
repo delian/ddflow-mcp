@@ -224,14 +224,21 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
     return lines, bodies
 
 
+def _readings(text: str, part: int) -> list[str]:
+    """`_scan`'s ``part``, comments left whole, plus what only dropping every
+    backslash-newline finds (a `#` glued to a `)` is no comment)."""
+    whole = _scan(_strip_continuations(text, comments=True))[part]
+    return whole + [x for x in _scan(_strip_continuations(text))[part] if x not in whole]
+
+
 def _logical_lines(text: str) -> list[str]:
     """The command-position spans of `text`: `_scan` at its newlines, continuations stripped."""
-    return _scan(_strip_continuations(text))[0]
+    return _readings(text, 0)
 
 
 def _substitutions(text: str) -> list[str]:
     """The interiors of the `$(` ... `)` / backquoted command substitutions in `text`."""
-    return _scan(_strip_continuations(text))[1]
+    return _readings(text, 1)
 
 
 def _split(text: str) -> list[list[str]]:
@@ -541,7 +548,7 @@ def _pytest_refusal(words: list[str]) -> Refusal | None:
     Bb1af01a9a1): see `pytest_guard`. Not an `xargs -r` run, which starts nothing on empty input."""
     if PG.xargs_guarded(words):
         return None
-    head = _head(words)
+    head = _head(PG.without_redirects(words))
     for _ in range(4):  # `setsid nohup env X=1 uv run pytest`: peel each launcher in turn
         inner = _head(PG.unwrap(head))
         if inner == head:
@@ -676,7 +683,10 @@ def _guards(
         for raw in entries:
             yield partial(_listed_refusal, words, raw, lifted, lambda: is_primary_here(cmds, cwd))
         yield partial(config_refusal, words, cfg.root, places, lifted)
-        yield from _data_guards(words, cwd, lifted, env, places, adrift)
+        looks = PG.inert_lookup(words, command, cmds, _head)  # `command -v pytest`
+        yield from _data_guards(
+            words, cwd, lifted | {"pytest"} if looks else lifted, env, places, adrift
+        )
 
 
 def _shown(words: list[str]) -> str:
@@ -687,7 +697,7 @@ def record(log: EventLog, cfg: Config, refusal: Refusal, session_id: str, harnes
     """The refusal as a session note, so `ddflow report` can list it. Best effort."""
     sid = S.harness_session_id(session_id) or S.resolve(log)[0]
     if not any(e.kind == "session.started" and e.subject == sid for e in log.read_all()):
-        log.append("session.started", sid, {"tool": "hook", "cwd": str(Path.cwd())})
+        log.append("session.started", sid, S.start_data(cfg, tool="hook"))
     text, _ = S.redact(f"Refused `{refusal.command}` (forbidden: {refusal.entry})", cfg)
     data: dict[str, Any] = {"text": text, "item": "", "source": f"{SOURCE}:{harness}"}
     log.append("session.note", sid, data)

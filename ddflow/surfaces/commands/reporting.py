@@ -82,6 +82,13 @@ def _waiting_lines(r) -> list[str]:
     return ["", "Waiting for files:", *(f"  [w] {w}" for w in r["waiting"])]
 
 
+def _blocked_lane_lines(r) -> list[str]:
+    """Lanes ddflow's records show blocked (`services.lane_blocked`)."""
+    if not r.get("blocked_lanes"):
+        return []
+    return ["", "Blocked lanes (waiting):", *(f"  [w] {b}" for b in r["blocked_lanes"])]
+
+
 def _stranded_lines(r) -> list[str]:
     """Removed items whose lease is still live, in this clone or another (B71dedb76d2)."""
     return (
@@ -137,6 +144,7 @@ def _queue_lines(r) -> list[str]:
             held = f"  — {t.lease.holder}{_taken(r, t.id)}" if t.lease else ""
             out.append(f"  [~] {t.id:<12} {t.title}{held}")
     out += _contested_lines(r)
+    out += _blocked_lane_lines(r)
     out += _waiting_lines(r)
     out += _yield_lines(r)
     out += _health_lines(r)
@@ -198,6 +206,8 @@ def _recorded_line(r) -> list[str]:
         extras.append(f"{r['open_bugs']} OPEN bug(s)")
     if r.get("refuted"):
         extras.append(f"{r['refuted']} gate(s) passed on refutation (`ddflow gate list --refuted`)")
+    if r.get("waits"):
+        extras.append(f"{r['waits']}: `ddflow digest`")
     if r.get("approvals"):
         # each request's digest and answer form: what a remote operator answers with
         named = ", ".join(
@@ -302,16 +312,28 @@ def contest_block(it) -> str:
     return "\n".join(lines)
 
 
+def _one_line(text: str, limit: int) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
 def _compact_line(r: dict) -> str:
     if r.get("error"):
         return f"{r['id']} UNREADABLE: {' '.join(str(r['error']).split())[:160]}"
     if not r.get("found"):
         return f"{r['id']} UNKNOWN"
     needs = ",".join(r["needs"]) or "-"
+    more = ""
+    if r["unmet"]:
+        more += f" unmet={','.join(r['unmet'])}"
+    if r["blocker"]:
+        more += f" blocker={_one_line(r['blocker'], 120)!r}"
+    if r["landed"]:
+        more += f" landed={r['landed'][:10]}"
     return (
         f"{r['id']} [{r['kind']}] {r['state']} phase={r['phase'] or '-'} needs={needs} "
-        f"holder={r['holder'] or '-'} step={r['step'] or '-'}"
-    )
+        f"holder={r['holder'] or '-'} step={r['step'] or '-'}{more} {_one_line(r['title'], 72)}"
+    ).rstrip()
 
 
 def cmd_show(a, c: Ctx) -> int:
@@ -354,6 +376,8 @@ def cmd_research_show(a, c: Ctx) -> int:
 def _show_handoff(it, item_data: dict) -> None:
     """Why the item is not running, one derived line (the pause note of an item an agent stepped
     away from: who, when, why, next, owed). Fenced: a pause note is another agent's words."""
+    if more := item_data.get("unlanded"):
+        print(f"  NOT landed: {more}")
     if why := item_data.get("why"):
         line = why["line"]
         if why["kind"] in (

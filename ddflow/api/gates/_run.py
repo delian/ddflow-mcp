@@ -63,7 +63,7 @@ from ._run_refuse import (  # noqa: F401 -- re-exported: callers keep importing 
     _resolve_tree,
     _twin_refusal,
 )
-from ._suite_left import _announce_whole_suite, _left_to_the_run
+from ._suite_left import _announce_whole_suite, _left_to_the_run, _red_as_ci
 from ._tree import _where_to_run, item_tree
 from ._vet import (
     Evidence,
@@ -514,13 +514,14 @@ def _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced):
 
 
 def _covered_by_ci(log, cfg, repo, it, gate, cwd, scope, gates, forced) -> O.Outcome:
-    """Record ``gate`` passed without a run: the item's ci gate took every test it would, on
-    this tree (D-test-economy-r2). The evidence names the ci run and the scope."""
+    """Record ``gate`` without a run: ci ran its tests on this tree."""
     ev: dict[str, Any] = {
         **scope.evidence(),
         "note": f"covered by {scope.covered_by}",
         "tree_sha": G.tree_identity(cwd),
     }
+    if scope.red:
+        return _red_as_ci(log, cfg, repo, it, gate, scope.red, ev, gates, forced)
     R.record_measured(log, cfg, repo, it, gate, "passed", evidence=ev, gates=gates, forced=forced)
     return O.ok("gate.run", gate=gate, outcome="passed", evidence=ev, id=it.id)
 
@@ -680,23 +681,23 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
         it, gdef, gate, result, agent_marker(agent), wt, evidence, log.agent_id, skip=skip
     )
     if why:
-        return O.refused("gate.record", why, id=item, gate=gate, outcome=result)
+        return O.refused("gate.record", why, id=item, gate=gate, outcome="")
     ev.update(extra)
 
     vetted = _vet_claims(repo, cfg, st, log, it, gdef, gate, wt, evidence, skip)
     if vetted.refusal:
-        return O.refused("gate.record", vetted.refusal, id=item, gate=gate, outcome=result)
+        return O.refused("gate.record", vetted.refusal, id=item, gate=gate, outcome="")
     if why := _implement_without_commits(
         repo, cfg, it, gate, result, wt, _has_research_note(st, it), force=force
     ):
-        return O.refused("gate.record", why, id=item, gate=gate, outcome=result)
+        return O.refused("gate.record", why, id=item, gate=gate, outcome="")
     ev.update(vetted.evidence)
     warning = " ".join(filter(None, [warning, vetted.note]))
     by, note = _roborev_reviewer(repo, wt, gate, ev, evidence.model, skip=skip, gdef=gdef, cfg=cfg)
     result, reason, anon = _anonymous_standards(gate, result, reason, ev, by, skip, cfg, it)
     note = " ".join(filter(None, [note, anon]))
     if why := _unconfigured_route(repo, wt, item, gate, result, ev):
-        return O.refused("gate.record", why, id=item, gate=gate, outcome=result)
+        return O.refused("gate.record", why, id=item, gate=gate, outcome="")
     warning = " ".join(filter(None, [warning, note]))
 
     warning = " ".join(filter(None, [warning, G.untriaged_note(it, gate)]))
@@ -718,8 +719,8 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
         )
     except ValueError as exc:
         if gdef is not None and gdef.is_human_gate:
-            return O.refused("gate.record", str(exc), id=item, gate=gate, outcome=result)
-        return O.failed("gate.record", str(exc), id=item, gate=gate, outcome=result)
+            return O.refused("gate.record", str(exc), id=item, gate=gate, outcome="")
+        return O.failed("gate.record", str(exc), id=item, gate=gate, outcome="")
     # A SKIP files nothing about the item being settled -- the follow-up task is the log
     # entry and the reminder, and only `skip_followup = 'auto'` adds it (a skip today
     # records nothing extra). A NON-skip settles the follow-up: the gate has been

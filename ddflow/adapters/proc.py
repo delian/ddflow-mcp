@@ -128,9 +128,32 @@ def process_stat(pid: int, procfs: Path = Path("/proc")) -> tuple[str, int, str]
         return None
 
 
-def descendant_names(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> list[str] | None:
-    """The process names under ``pid`` at any depth, parents first, at most ``limit`` and then how
-    many more; None without a readable procfs. Names only: a command line can hold a secret."""
+def marked_ancestor(
+    pid: int, names: tuple[str, ...], *, top: int = 0, procfs: Path = Path("/proc")
+) -> tuple[int, str] | None:
+    """The nearest process from ``pid`` upwards whose start environment sets one of ``names``, as
+    ``(pid, name)``; None when none does. ``top`` ends the walk before it. A process of another user
+    cannot be read and is walked past; without a procfs there is nothing to walk."""
+    seen: set[int] = set()  # no depth limit: giving up would read as "a person"
+    while pid not in seen:
+        seen.add(pid)
+        st = process_stat(pid, procfs) if pid > 0 and pid != top else None
+        if st is None:
+            break
+        try:
+            env = (procfs / str(pid) / "environ").read_bytes().split(b"\0")
+        except OSError:
+            env = []
+        for name in names:
+            prefix = name.encode() + b"="
+            if any(v.startswith(prefix) and len(v) > len(prefix) for v in env):
+                return pid, name
+        pid = st[1]
+    return None
+
+
+def descendants(pid: int, procfs: Path = Path("/proc")) -> list[tuple[int, str]] | None:
+    """(pid, name) of every process under ``pid``, parents first; None without a readable procfs."""
     try:
         ids = sorted(int(d.name) for d in procfs.iterdir() if d.name.isdigit())
     except OSError:
@@ -139,14 +162,24 @@ def descendant_names(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> l
     for child in ids:
         if st := process_stat(child, procfs):
             children.setdefault(st[1], []).append((child, st[0]))
-    names: list[str] = []
+    found: list[tuple[int, str]] = []
     todo, seen = [int(pid)], {int(pid)}
     while todo:
         for child, name in children.get(todo.pop(0), []):
             if child not in seen:
                 seen.add(child)
                 todo.append(child)
-                names.append(name)
+                found.append((child, name))
+    return found
+
+
+def descendant_names(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> list[str] | None:
+    """The process names under ``pid`` at any depth, parents first, at most ``limit`` and then how
+    many more; None without a readable procfs. Names only: a command line can hold a secret."""
+    found = descendants(pid, procfs)
+    if found is None:
+        return None
+    names = [name for _, name in found]
     more = len(names) - limit
     return names[:limit] + ([f"+{more} more"] if more > 0 else [])
 

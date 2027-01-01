@@ -20,6 +20,7 @@ from ..services import launchbrief as LBS
 from ..services import lesson_snippet as LS
 from ..services import prompts as P
 from ..services import searchcore as SC
+from ..services import testrun as TR
 from ..services.guidance import charter as CH
 from ..services.guidance import inject as GI
 from ..views.markdown import BRIEF_DECISION_CHARS
@@ -53,7 +54,7 @@ def _lessons(cfg, store, st, query: str, count: int) -> list[AB.Lesson]:
         rule = LS.snippet(ls, cfg.lessons.snippet_chars)
         rec = st.lessons.get(lesson_id)
         origin = PV.lesson_origin(rec) if rec else PV.Origin(PV.UNKNOWN)
-        text = f"**{ls.get('title', '')}** — {rule}"
+        text = f"**{PV.lesson_title(ls)}** — {rule}"
         lessons.append(AB.Lesson(lesson_id, "- " + PV.fence("lesson", lesson_id, text, origin)))
     return lessons
 
@@ -103,6 +104,8 @@ def agent_brief(
             lease_s=cfg.lease.ttl_s,
             heartbeat_s=cfg.lease.heartbeat_s,
             ask_wait_s=cfg.agent.ask_wait_s,
+            test_advise=cfg.test.advise,
+            one_test=TR.one_test(repo, cfg, repo),
             note=note.strip(),
             extra="\n\n".join(
                 x

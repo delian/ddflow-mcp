@@ -30,8 +30,8 @@ A test is selected when, relative to the item's base:
   layout test that walks the package from disk spells its name in quotes, and imports
   nothing the new module could change;
 * it names a changed DATA file -- a fixture, a golden file, a baseline -- that lives below
-  a directory holding tests: a test reads one by its path, never by an import
-  (`_data_readers` says how it is matched).
+  a directory holding tests, or inside a package (a template): a test reads one by its path,
+  never by an import (`_data_readers` says how it is matched).
 
 What it misses, stated so nobody mistakes it for the suite -- the whole run catches these:
 
@@ -80,6 +80,7 @@ from . import testidents as TI
 from . import testreach as TR
 from . import testrunner as TRN
 from .ci import testscope_reads as READS
+from .testrunner import pyproject as PP
 from .testrunner import pytest_runner as PT
 from .testrunner.shell import single_invocation
 from .testrunner.testfiles import is_test_file
@@ -168,6 +169,7 @@ class Selection:
     tests: list[Selected] = field(default_factory=list)
     unparsed: list[str] = field(default_factory=list)  #: .py files the graph could not read
     cut: list[Selected] = field(default_factory=list)  #: over the budget, not selected
+    known: list[str] = field(default_factory=list)  #: every test file of the tree
     #: Tests a route that reaches the change picked (changed, under a changed conftest, an
     #: importer, a data reader, declared, a reader of the path): a test only a name, a spelled
     #: identifier, a listing or a shared phrase picked is not here.
@@ -248,8 +250,10 @@ class _Picks:
         self.routed.add(test)
 
 
-def _by_name(changed: list[str], tests: list[str], pick: _Picks) -> None:
-    stems = {PurePosixPath(c).stem for c in changed if not is_test_file(c)}
+def _by_name(
+    changed: list[str], tests: list[str], pick: _Picks, where: tuple[str, ...] = ()
+) -> None:
+    stems = {PurePosixPath(c).stem for c in changed if not is_test_file(c, where)}
     stems -= {"__init__", "conftest"}
     for t in tests:
         name = PurePosixPath(t).stem
@@ -263,6 +267,17 @@ def _by_name(changed: list[str], tests: list[str], pick: _Picks) -> None:
                 for s in stems
             ):
                 pick.led.add(t)
+
+
+def _changed_code(
+    tree: Path, changed: list[str], where: tuple[str, ...], pick: _Picks
+) -> list[str]:
+    """Pick the changed tests that are still there; the changed files that are no test."""
+    code = [c for c in changed if not is_test_file(c, where)]
+    for c in changed:
+        if c not in code and (tree / c).exists():
+            pick.route(c, "changed", RANK_CHANGED)
+    return code
 
 
 def _by_conftest(changed: list[str], tests: list[str], pick: _Picks, budget: int) -> str:
@@ -333,11 +348,11 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
         return None
     sel = Selection(base=base, changed=changed)
     py = [p for p in listed if p.endswith(".py") and (tree / p).is_file()]
-    tests = [p for p in listed if is_test_file(p) and (tree / p).is_file()]
+    where = PP.testpaths(tree)
+    tests = [p for p in listed if is_test_file(p, where) and (tree / p).is_file()]
+    sel.known = tests
     pick = _Picks()
-    for c in changed:
-        if is_test_file(c) and (tree / c).exists():
-            pick.route(c, "changed", RANK_CHANGED)
+    code = _changed_code(tree, changed, where, pick)
     sel.full = _by_conftest(changed, tests, pick, max_files)
 
     graph = TR.build(tree, py, changed)
@@ -350,8 +365,8 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
         if t in tests:
             pick.route(t, why, RANK_DIRECT if hops == 1 else RANK_TWO_HOP)
 
-    _by_name(changed, tests, pick)
-    pick.many(_data_readers(tree, changed, tests, pick.reach), RANK_DECLARED, routed=True)
+    _by_name(changed, tests, pick, where)
+    pick.many(_data_readers(tree, code, tests, pick.reach), RANK_DECLARED, routed=True)
     governors = governed(tree, changed, tests)
     pick.many(governors, RANK_DECLARED, routed=True)
     pick.governors.update(governors)
@@ -371,14 +386,14 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
         pick.many(TI.spelling_tests(idents, texts, name_max_tests), RANK_DECLARED)
         pick.many(TI.listing_tests(packages, texts, name_max_tests), RANK_DECLARED)
         pick.many(TI.phrase_tests(phrases, texts, name_max_tests), RANK_DECLARED)
-    over = _read_paths(tree, changed, tests, pick, max_files, reads)
+    over = _read_paths(tree, code, tests, pick, max_files, reads)
     _bounded(sel, pick, max_files)
     sel.cut.extend(over)
     return sel
 
 
 def _read_paths(
-    tree: Path, changed: list[str], tests: list[str], pick: _Picks, cap: int, on: bool
+    tree: Path, code: list[str], tests: list[str], pick: _Picks, cap: int, on: bool
 ) -> list[Selected]:
     """Pick the tests that read a changed path (`testscope_reads`, when ``on``); the ones over the
     fan-out cap come back as ``cut`` entries (never silently dropped)."""
@@ -387,7 +402,7 @@ def _read_paths(
     local = Path(tree) / READS_CACHE.parts[0] / READS_CACHE.parts[1]
     # the cache lives in the checkout's local layer, and is never the reason one is created
     index = READS.build(tree, tests, cache=Path(tree) / READS_CACHE if local.is_dir() else None)
-    picked, cut = READS.readers(index, [c for c in changed if not is_test_file(c)], cap=cap)
+    picked, cut = READS.readers(index, code, cap=cap)
     for test, why in picked.items():
         pick.route(test, why, RANK_READS)
     return [Selected(t, why, RANK_READS) for t, why in sorted(cut.items()) if t not in pick.by]
@@ -452,8 +467,8 @@ def _names(text: str, word: str) -> bool:
 def _data_readers(
     tree: Path, changed: list[str], tests: list[str], reach: Counter[str] | None = None
 ) -> dict[str, str]:
-    """The tests that read a changed data file below a directory holding tests, each with
-    why. A test spells a data file's path out, never imports it, so it is matched on what
+    """The tests that read a changed data file below a directory holding tests, or one that is no
+    code inside a Python package (a template), each with why. A test spells a data file's path out, never imports it, so it is matched on what
     it names: the file's name together with one of its directories below that test
     directory (`fixtures/mcp-schema` and `LICENSE`); failing that, its name OR its
     NEAREST directory -- either part may be built at run time (`FIXTURES /
@@ -462,6 +477,7 @@ def _data_readers(
     farther directory alone is never enough. ``reach`` counts, per test, the changed files whose
     name it spells: the budget keeps a test naming six of them before one naming one."""
     homes = {str(d) for t in tests for d in PurePosixPath(t).parents if str(d) != "."}
+    where = PP.testpaths(tree)
     sources: dict[str, str] = {}
     seen: dict[tuple[str, str], bool] = {}  # one directory is asked about for every file in it
 
@@ -475,9 +491,9 @@ def _data_readers(
 
     out: dict[str, str] = {}
     for c in changed:
-        if is_test_file(c) or PurePosixPath(c).name == "conftest.py":
+        if is_test_file(c, where) or PurePosixPath(c).name == "conftest.py":
             continue  # each has its own rule above
-        dirs = _dirs_below_tests(c, homes)
+        dirs = _data_dirs(tree, c, homes)
         if dirs is None:
             continue
         name = PurePosixPath(c).name
@@ -491,9 +507,20 @@ def _data_readers(
     return out
 
 
-def _dirs_below_tests(path: str, homes: set[str]) -> list[str] | None:
-    """The directories between ``path`` and the nearest directory holding tests, nearest
-    first; None when no directory above it (the repository root aside) holds tests."""
+def _data_dirs(tree: Path, path: str, homes: set[str]) -> list[str] | None:
+    """`_dirs_below` one of ``homes``; else, for what is no Python code, below the outermost package
+    it lies in; None when it is no data file a test reads by its path."""
+    dirs = _dirs_below(path, homes)
+    if dirs is not None or path.endswith(".py"):
+        return dirs
+    inside = PurePosixPath(path).parents[:-1]  # the root is no package, whatever it holds
+    above = [str(d) for d in inside if (tree / d / "__init__.py").is_file()]
+    return _dirs_below(path, set(above[-1:]))
+
+
+def _dirs_below(path: str, homes: set[str]) -> list[str] | None:
+    """The directories between ``path`` and the nearest of ``homes`` above it, nearest first;
+    None when none of them is (the repository root aside)."""
     dirs: list[str] = []
     for parent in PurePosixPath(path).parents:
         if str(parent) == ".":

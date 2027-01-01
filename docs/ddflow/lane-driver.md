@@ -145,6 +145,30 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   `[lanes] run_wall_s` (default 0, off) and records class `idle_timeout` (the end record's detail says
   which bound): an agent can hide a rate-limit retry inside itself for minutes, so its own stream cannot
   be trusted to end (`services/lanes/watchdog.py`, a pure verdict and one timer loop).
+- **the hook plugins do not block the client** (fix-B-hook-plugin-blocks-client): the lane and
+  project plugins of opencode and Kilo start the pre-tool check asynchronously (`pluginask.ASK`),
+  so parallel calls overlap; each call still waits for its own answer. Past
+  `[hooks].plugin_timeout_s` the check is killed outright and the call goes on unchecked. The
+  project plugin's session hooks still wait in place, so that none is lost when the client exits.
+- **a call that failed but may have run** (fix-Bbca8f4dec9): a descriptor's `[headless]
+  ran_anyway_errors` maps a tool error text to a known ddflow bug. opencode names one: its process
+  daemon is given 5 s per request, after which the shell tool reports "opencode-pty request timed
+  out" while the command still runs (reproduced with a stand-in model; ddflow cannot change the
+  limit). The lane's instructions say to check the effect before running such a call again, and
+  `ddflow spawn status <lane> --result` counts them from the event stream, without saying whether
+  any of them ran.
+- **a lane that hangs at startup is restarted, never one that did something** (fix-B-kilo-run-startup-hang,
+  `services/lanes/startup.py`): a client with no stream event, no stdout line, no hook call (the
+  guard's mark, or an entry in the lane's event log) and no open TCP connection leaving its processes
+  within `[lanes] run_start_s` seconds (default 120, 0 off) is stopped and started again, at most
+  `run_start_retries` times (default 2). The connection matters: a client can print nothing at all
+  while its model request is pending (kilo 7.8.40, tried against a local stand-in), and such a lane
+  is left to `run_idle_s`, as is every lane where connections cannot be read (no procfs) or whose
+  harness has neither stream rules nor a blocking lane hook. Each hang leaves `.ddflow/local/lanes/<lane>.hang-<n>.txt` (0600):
+  the processes with their state and `wchan`, the ports of open connections, and the end of the
+  client's own `*.log` files from the lane home, redacted and bounded. After the last try the lane
+  ends `failed`, class `startup_hang`, and its item is released. The cause of the kilo hang that
+  led to this is not determined.
 - **the route reaches the agent under the agent's own names** (fix-B7921b946e6): a route lane hands
   its key, by variable NAME only (read live at launch, never written into a file), under the
   descriptor's `[headless] key_env` (codex `CODEX_API_KEY`, qwen
@@ -198,6 +222,11 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   has no answer of its own (codex `turn.completed`), `settled` gets the newest `progress` text since
   the last turn end (`stream_map.Mapper`, one per stream). Codex's packaged rules use it. A line too
   long to read drops what is held: no final text rather than an older message.
+  A rule that emits `tool` may `expand = { path = "...", fields = { name = "tool" } }`: a line whose
+  tool ran other tools (opencode 2.x's `execute`) lists them at `path`, and each follows as its own
+  `tool` event marked `nested`. Such a call has no output of its own, so conformance and smoke match
+  results in the outer output by their schema; a claim, heartbeat or gate record whose result was not
+  returned grades `unavailable`, never passed.
   `progress` is an event with no other meaning than activity, so the idle watchdog sees the lane work.
   Claude ships rules for `-p --verbose --output-format stream-json` (AA-claude-stream-rules), checked
   against a recorded, redacted run (2026-11-26, claude 2.1.330, operator-consented; without `--verbose`

@@ -15,6 +15,7 @@ import sys
 from contextlib import ExitStack
 from pathlib import Path
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.http import HttpProtocolError, HttpStatusError
 from ...adapters.reviewer_clients import (
     _COLD,
@@ -41,7 +42,14 @@ from ..cmdrunner import Declared
 from ..gates.reviewers import git_state, git_state_change
 from . import server
 from .model import Finding, Reviewer
-from .transport import _abort, _attach_to_running
+from .transport import (
+    _abort,
+    _attach_to_running,
+    note_answer,
+    note_cache,
+    note_empty,
+    note_reply,
+)
 
 #: Re-exported constants moved to the adapter module: kept importable here so the split
 #: package's lazy re-export resolves them exactly as it did when they were defined here.
@@ -54,7 +62,8 @@ _RUNNER = CR.CommandRunner()
 #: `ddflow/templates/prompts/review_system.md` and is what operators edit.
 _SYSTEM_FALLBACK = (
     "Review this diff and REFUTE it. Report only defects, never style. If uncertain, "
-    "report nothing. End with 'STATUS: FINDINGS <n>' or 'STATUS: NO FINDINGS'."
+    "report nothing. Write a finding as 'FINDING HIGH path/to/file.py:42' (or MEDIUM, or LOW) with a "
+    "paragraph below it. End with 'STATUS: FINDINGS 1' (their number) or 'STATUS: NO FINDINGS'."
 )
 
 
@@ -66,6 +75,26 @@ _FINDING_RE = re.compile(
     r"^FINDING[ \t]+(HIGH|MEDIUM|LOW)[ \t]*([^\n]*)\n(.*?)(?=^FINDING[ \t]|^STATUS:|\Z)",
     re.M | re.I | re.S,
 )
+
+
+def _near(start: str) -> re.Pattern[str]:
+    """A finding's line as models also write it, after ``start``: numbered, in bold, as a heading or
+    a list item, with dashes, and with the severity in brackets, as the prompt itself once showed it
+    (B-review-declared-findings-unparsed). In capitals only: prose says "finding" too."""
+    head = rf"^{start}(?:#{{1,6}}[ \t]+|[-*][ \t]+)?(?:\*\*)?FINDING\b"
+    severity = (
+        r"[<\[(*]*(?:severity:[ \t]*)?(HIGH|MEDIUM|LOW)\b(?:\|(?:HIGH|MEDIUM|LOW)\b)*[>\])*]*"
+    )
+    return re.compile(
+        rf"{head}[ \t]*(?:#?\d+)?[ \t]*[:.)\u2013\u2014-]?[ \t]*{severity}[ \t:\u2013\u2014-]*"
+        rf"([^\n]*)(?:\n|\Z)(.*?)(?={head}|^STATUS:|\Z)",
+        re.M | re.S,
+    )
+
+
+#: How findings are looked for, one after the other, until as many are read as the reply declares:
+#: a reply in the exact form is never read more freely, so a line it quotes makes no finding.
+_FORMS = (_FINDING_RE, _near(""), _near(r"[ \t]+"))
 
 #: A citation is ONE token -- a ``path``, ``path:line``, ``path:line:col``,
 #: ``path:line-line`` or ``path::symbol`` (nested ``::`` included) -- so it has no
@@ -131,8 +160,24 @@ def _line_deltas(line: str) -> tuple[int, int]:
     return 1, 1
 
 
+def _cut_at(lines: list[str], room: int) -> int:
+    """How many of ``lines`` the piece keeps; the last of them no longer fits. Best is the last
+    line after a blank one with the least indentation, where a function usually begins: a reviewer
+    who sees half of one reports that the other half is missing (B345c5d7bbf). A place in the first
+    half of ``room`` is not taken, so that a file does not become many small requests."""
+    best, used, indent = len(lines) - 1, 0, sys.maxsize
+    for k, ln in enumerate(lines):
+        code = ln[1:].rstrip()  # the first character is the diff's own
+        if k and 2 * used >= room and code and not lines[k - 1][1:].strip():
+            deep = len(code) - len(code.lstrip())
+            if deep <= indent:
+                best, indent = k, deep
+        used += len(ln)
+    return best
+
+
 def _split_hunk(hunk: str, budget: int) -> list[str]:
-    """One hunk (its ``@@`` header line first) split at line boundaries into sub-hunks no
+    """One hunk (its ``@@`` header line first) split between lines (`_cut_at`) into sub-hunks no
     longer than ``budget`` chars, each carrying a recomputed ``@@`` range. A hunk whose
     header is not a git range comes back whole: there is no correct way to renumber it.
 
@@ -156,9 +201,11 @@ def _split_hunk(hunk: str, budget: int) -> list[str]:
     groups: list[list[str]] = [[]]
     size = 0
     for ln in lines:
-        if groups[-1] and size + len(ln) > room:
-            groups.append([])
-            size = 0
+        while groups[-1] and size + len(ln) > room:
+            keep = _cut_at([*groups[-1], ln], room)
+            groups.append(groups[-1][keep:])
+            del groups[-2][keep:]
+            size = sum(map(len, groups[-1]))
         groups[-1].append(ln)
         size += len(ln)
     if len(groups) == 1:
@@ -246,6 +293,21 @@ def split_diff(diff: str, max_chars: int) -> list[str]:
     return packed
 
 
+def cut_note(chunks: list[str], n: int, sent: str) -> str:
+    """What part ``n`` (1-based) of ``chunks`` says of a file it holds only a part of, "" when its
+    files are whole. ``sent`` is the text that goes out: a half of the part when it is retried."""
+    if sent != chunks[n - 1]:
+        return "This part was cut again to fit: it can begin or end inside a function."
+    files, said = chunk_files(sent), []
+    before = chunk_files(chunks[n - 2]) if n > 1 else []
+    after = chunk_files(chunks[n]) if n < len(chunks) else []
+    if files and before[-1:] == files[:1]:
+        said.append(f"{files[0]} goes on from part {n - 1}")
+    if files and after[:1] == files[-1:]:
+        said.append(f"{files[-1]} goes on in part {n + 1}")
+    return f"{'; '.join(said)}." if said else ""
+
+
 def _chunk_budget(rev: Reviewer) -> int:
     """The largest chunk ``rev`` can reason about within its declared output cap.
 
@@ -329,13 +391,22 @@ def _chat_kind(client, rev: Reviewer, system: str, user: str, timeout_s: float) 
     monkeypatches ``R._post_json`` or ``R._client`` binds what the adapter calls, exactly
     as it bound ``_chat_openai`` before the wire bodies moved behind the port.
     """
-    return client.complete(_reviewer_chat(client, rev, system, user, timeout_s))
+    began = CLOCK.monotonic()
+    got = client.complete(_reviewer_chat(client, rev, system, user, timeout_s))
+    return got if any(got) else ("", note_empty(CLOCK.monotonic() - began))
 
 
 def _reviewer_chat(client, rev: Reviewer, system: str, user: str, timeout_s: float):
     """The `ReviewerChat` a wire client ``client`` runs: ``rev``'s request, its resolved key,
     and the review-service glue the adapter layer may not import."""
     got = rev.key_result(getattr(client, "key_env", ""))
+    post = sys.modules[__package__]._post_json
+
+    def post_json(*args):
+        body, err = post(*args)
+        note_reply(body, rev.name)
+        return body, err
+
     return ReviewerChat(
         system=system,
         user=user,
@@ -347,7 +418,7 @@ def _reviewer_chat(client, rev: Reviewer, system: str, user: str, timeout_s: flo
         extra_body=dict(rev.extra_body),
         api_key=got.value,
         no_key_reason=got.reason,
-        post_json=sys.modules[__package__]._post_json,
+        post_json=post_json,
         has_verdict=(lambda text: parse(text)[1]),
         scrub=(lambda text: review_keys.scrub(text, got.value)),
     )
@@ -399,13 +470,16 @@ def _chat_command(
         stdout, stderr = p.communicate(f"{system}\n\n{user}", timeout=timeout_s)
     except P.TimeoutExpired:
         _abort(p)
-        p.communicate()
+        if p.communicate()[0]:
+            note_answer()  # it had begun to answer
         return "", _tool_moved(state_before, tree) or (
             f"{DID_NOT_CONVERGE} command timed out after {timeout_s:.0f}s"
         )
     except OSError as exc:
         _abort(p)
         return "", _tool_moved(state_before, tree) or f"could not execute: {exc}"
+    if stdout or p.returncode == 0:
+        note_answer()
     moved = _tool_moved(state_before, tree)
     if moved:
         return "", moved
@@ -445,12 +519,15 @@ def _post_json(url: str, payload: dict, headers: dict, timeout_s: float) -> tupl
         resp = _post(
             rewrite_localhost(url), data, {"Content-Type": "application/json", **headers}, timeout_s
         )
+        note_answer()
+        note_cache(resp)
         return json.loads(resp.body.decode("utf-8", "replace")), ""
     except HttpStatusError as exc:
         return None, f"HTTP {exc.status}: {exc.body[:300].decode('utf-8', 'replace')}"
     except TimeoutError:
         return None, _no_answer_in_time(timeout_s)
     except HttpProtocolError as exc:
+        note_answer()  # it had begun to answer
         return None, _cut_off(exc)
     except OSError as exc:
         return None, f"unreachable: {exc}"
@@ -483,12 +560,18 @@ def _chat_openai(rev: Reviewer, system: str, user: str, timeout_s: float) -> tup
     return _chat_kind(CLIENTS["openai"], rev, system, user, timeout_s)
 
 
-def parse(text: str) -> tuple[list[Finding], bool]:
-    """(findings, on_contract). Off contract means no STATUS: block at all."""
-    status = _STATUS_RE.search(text or "")
+def _place(said: str) -> str:
+    """The location without the marks around it (`<a.py:1>`, `[a.py:1]`, the end of a bold line), and
+    a rule's id that stands before it put behind."""
+    said = re.sub(r"^\*\*|\*\*$", "", said.strip()).strip()
+    said = re.sub(r"^(\[[\w-]+\])[ \t]+(\S.*)$", r"\2 \1", said)
+    return re.sub(r"^(?:<([^<>\n]+)>|\[([^\[\]\n]*[./][^\[\]\n]*)\])", r"\1\2", said).strip()
+
+
+def _findings(form: re.Pattern[str], text: str) -> list[Finding]:
     findings = []
-    for m in _FINDING_RE.finditer(text or ""):
-        location = (m.group(2) or "").strip()
+    for m in form.finditer(text):
+        location = _place(m.group(2) or "") if form is not _FINDING_RE else m.group(2).strip()
         #: The finding's text is the reviewer's paragraph. A reviewer may write only a
         #: location -- `FINDING MEDIUM y.py:1` with no paragraph -- and that still names
         #: the spot the author must answer, so its text is derived from the location and
@@ -510,7 +593,59 @@ def parse(text: str) -> tuple[list[Finding], bool]:
                 malformed=_malformed_reason(location),
             )
         )
-    return findings, status is not None
+    return findings
+
+
+def _read(text: str, declared: int) -> list[Finding]:
+    """The findings of ``text``, in the first form that yields as many as were ``declared``, else in
+    the one that yields the most."""
+    best: list[Finding] = []
+    for form in _FORMS:
+        if len(best) < declared or form is _FINDING_RE:
+            best = max(best, _findings(form, text), key=len)
+    return best
+
+
+def _counted(text: str) -> tuple[int, list[Finding]] | None:
+    """(findings declared, findings read) in ``text``, None without a STATUS block. A chunk that was
+    halved joins several replies, so the blocks add up; only the last one, written again with nothing
+    around it, is the same one said twice. Some models put the block first: what follows counts."""
+    blocks = [(m.start(), m.end(), int(m.group(2) or 0)) for m in _STATUS_RE.finditer(text)]
+    while len(blocks) > 1 and not text[blocks[-1][1] :].strip():
+        (_s, end, n), (start, last, again) = blocks[-2:]
+        if n != again or text[end:start].strip():
+            break
+        blocks.pop()
+        text = text[:end] + text[last:]
+    if not blocks:
+        return None
+    declared, found, at = sum(n for _s, _e, n in blocks), [], 0
+    for start, end, n in blocks:
+        found += _read(text[at:start], n)
+        at = end
+    return declared, found + _read(text[at:], declared - len(found))
+
+
+def unread(text: str) -> str:
+    """Why ``text`` is no complete review, "" when it is one: it has no STATUS block, or declares more
+    findings than can be read in it, which is never a clean review."""
+    if (got := _counted(text or "")) is None:
+        return "no STATUS: block"
+    declared, found = got
+    return (
+        f"{declared} finding(s) declared, {len(found)} could be read"
+        if len(found) < declared
+        else ""
+    )
+
+
+def parse(text: str) -> tuple[list[Finding], bool]:
+    """(findings, on_contract). Off contract (`unread`) means no STATUS: block at all, or one that
+    declares more findings than can be read; what can be read is returned all the same."""
+    got = _counted(text or "")
+    if got is None:
+        return _read(text or "", 1), False
+    return got[1], len(got[1]) >= got[0]
 
 
 def ensure_running(

@@ -117,6 +117,7 @@ def stop_text(out, a) -> str:
         + (f": {r['why']}" if r["why"] else "")
         + (f"\n  NOT committed: {r['not_committed']}" if r.get("not_committed") else "")
         + (f"\n  owed: {', '.join(r['owed'])}" if r.get("owed") else "")
+        + (f"\n  {r['final_report']}" if r.get("final_report") else "")
         for r in d["actions"]
     )
 
@@ -359,6 +360,8 @@ def claim_body(out, a) -> Any:
             "bug",
             "paused",
             "restarted_abandoned",
+            "one_test",
+            "took",
         )
         if out.data.get(k)
     )
@@ -379,6 +382,18 @@ def _bug_globs_line(note: dict, item: str) -> str:
 def _claimed_line(item: str, d: dict) -> str:
     via = f" (the fix task of bug {d['bug']})" if d.get("bug") else ""
     return f"claimed {item}{via} (lease {d['ttl_s']}s, renew every {d['heartbeat_s']}s)"
+
+
+def _slow(d: dict) -> str:
+    """Where the time of a slow claim went, or ""."""
+    return f"\n  {d['took']['said']}" if d.get("took") else ""
+
+
+def _one_test(d: dict) -> str:
+    """How to run a test by its name there, or "" (B0fcfc61197: a uv worktree's own .venv starts empty)."""
+    how = d.get("one_test", "")
+    empty = "  (.venv is empty until the first `uv run`)" if how.startswith("uv run ") else ""
+    return f"\n  test by name: {how}{empty}" if how else ""
 
 
 def _sync_warn(d: dict) -> str:
@@ -477,7 +492,7 @@ def claim_text(out, a, ctx) -> str:
             f"\n  a tree of its own, because {d['tree']['why']}."
             f"\n  cd there and work."
         )
-    msg += _sync_warn(d) + _guard_notes(d)
+    msg += _one_test(d) + _slow(d) + _sync_warn(d) + _guard_notes(d)
     # Every claim says what it now covers: an agent that passed ten paths and was
     # recorded holding one had no way to tell (Bb3cb64444e).
     msg += f"\n  globs:    {', '.join(d['globs']) or '(none -- nothing is protected)'}"
@@ -712,12 +727,10 @@ def merge_reason(out) -> str:
 def merge_body(out, a) -> Any:
     if "queued" in out.data:
         return out.body(MERGE_PAYLOAD)
-    local = (
-        ()
-        if out.data.get("pr")
-        else tuple(k for k in ("export_refresh", "post_merge_check") if k in out.data)
+    local = () if out.data.get("pr") else ("export_refresh", "post_merge_check")
+    return out.body(
+        MERGE_PAYLOAD + tuple(k for k in (*local, "tests_not_counted") if k in out.data)
     )
-    return out.body(MERGE_PAYLOAD + local)
 
 
 def merge_notes(out, a, ctx) -> Iterator[str]:

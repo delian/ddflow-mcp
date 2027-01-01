@@ -48,6 +48,8 @@ from ._core import (
     busy_after_s,
 )
 from ._instructions import _obligation_footer
+from ._refusals import early as _early
+from ._refusals import note as _note_refusal
 from ._reply import (
     _bounds,
     _finish_list_read,
@@ -60,6 +62,7 @@ from ._reply import (
     _text,
     deprecation_note,
 )
+from ._resident import held_state
 
 
 @dataclass
@@ -197,7 +200,7 @@ class _Handlers:
         args, allow_older = self._split_allow_older(args)
         routed, name, spec, args, used, clash = self._resolve(params.get("name", ""), args)
         if isinstance(routed, str):
-            return _ok(mid, _text(routed, error=True))
+            return _early(self, msg, modern, routed)
         # A routed call was checked by `route` (one rule, on the family's names); only an argument
         # given under both its current and an old spelling is left to say here.
         problem = (
@@ -206,7 +209,7 @@ class _Handlers:
             else self._check_call(name, spec, args, clash)
         )
         if problem:
-            return _ok(mid, _text(problem, error=True))
+            return _early(self, msg, modern, problem)
         # An argument kept only for callers of an older release: dropped here, so no api
         # lambda sees it, and said once in the reply (`deprecation_note`).
         args, retired = self._split_retired(spec, args)
@@ -217,7 +220,7 @@ class _Handlers:
         # declaration: it becomes a log shard filename either way.
         agent, per_call, args, bad = self._caller(params, args, modern)
         if bad:
-            return _ok(mid, _text(bad, error=True))
+            return _early(self, msg, modern, bad)
         # A per-call name (`as_agent`, or a `_meta` agent) is the caller's real identity;
         # its shell is a different process and derives the tree name, which split the
         # review's attribution from the reviewer (B-ddflow-review-wrong-agent-name).
@@ -435,6 +438,7 @@ class _Handlers:
             tree = _identity().tree_identity(call.name.removeprefix("ddflow_"))
             with tree, noting_private() as left_out:
                 reply = self._run_api(mid, call, max(bound.left, 0.1) if bound else 0.0)
+            _note_refusal(self.repo, call, reply)
             return _say_left_out(reply) if left_out else reply
 
     def _run_api(self, mid: Any, call: _Call, wait_s: float) -> dict[str, Any]:
@@ -445,7 +449,8 @@ class _Handlers:
         try:
             if call.allow_older is not None:
                 self._override_skew(call.allow_older, agent)
-            result = self._invoke(spec, args, agent, call.per_call, call.params)
+            with held_state(self, name):
+                result = self._invoke(spec, args, agent, call.per_call, call.params)
             if name == "ddflow_list":
                 result = _finish_list_read(self.repo, result, args)
         except Exception as exc:

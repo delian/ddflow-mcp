@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from ..commands.lanes import cmd_lanes
+from ..commands import cmd_lanes
 from ..declared.lanes import COMMANDS
 from ..registry import add_commands
 

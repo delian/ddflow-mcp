@@ -25,6 +25,47 @@ def reviewer_order(
     return chain, [] if requested is not None else rest, requested
 
 
+def nobody_asked(gate: str, cfg: Any, why: str) -> dict[str, Any] | None:
+    """What the record keeps of a gate whose explicit order brought no reviewer; None without one."""
+    requested = RP.parse_gate_order(cfg.review.gate_order).get(gate)
+    return {"failover": {"chain": [], "requested": requested, "reason": why}} if requested else None
+
+
+def misnamed(
+    every: list[RV.Reviewer],
+    serving: list[RV.Reviewer],
+    gate: str,
+    cfg: Any,
+    say: Callable[[str], None],
+) -> str:
+    """Why nobody the gate's explicit order names can review it, "" when somebody can. A name that is
+    wrong beside a right one is said, and the round goes on. Asked before anything is spent on the
+    round (B7c80b648c7): of ``every`` configured reviewer, ``serving`` have the gate."""
+    requested = RP.parse_gate_order(cfg.review.gate_order).get(gate, [])
+    able = [r.name for r in serving]
+    known = {r.name: r for r in every}
+    wrong = []
+    for name in dict.fromkeys(requested):
+        if name in able:
+            continue
+        if name not in known:
+            wrong.append(f"{name} is no configured reviewer")
+        elif not known[name].enabled:
+            wrong.append(f"{name} is disabled")
+        else:
+            wrong.append(f"{name} serves {', '.join(known[name].gates) or 'no gate'}, not {gate}")
+    if not wrong:
+        return ""
+    said = f"[review].gate_order for {gate}: {'; '.join(wrong)}"
+    if any(name in able for name in requested):
+        say(f"NOTE: {said}. Going on with the others it names.")
+        return ""
+    return (
+        f"{said}. It names no eligible reviewer for gate {gate!r}, so none was asked and nothing was "
+        f"spent. Reviewers of {gate}: {', '.join(able) or 'none'}"
+    )
+
+
 def run_reviewers(
     revs: list[Any],
     gate: str,
@@ -74,6 +115,7 @@ def run_reviewers(
     evidence["failover"] = {**out.evidence, "chain": [r.name for r in chain]}
     by_name = {r.name: r for r in chain}
     answer = out.answer
+    RP.keep_findings(answer, out.results)
     if retry is not None and rc.retry_unreviewed and answer.status == RV.PARTIAL:
         tried = {a.get("reviewer") for a in out.evidence.get("attempts", ())}
         tried.add(answer.reviewer)

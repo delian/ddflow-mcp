@@ -25,6 +25,9 @@ from ddflow.surfaces import registry as R
 from ddflow.surfaces.mcp import TOOLS, Server
 from ddflow.surfaces.registry import Alias, Command, Param, SuggestingParser, add_commands
 
+#: It walks every command or tool (B302dfa4c6a).
+GOVERNS = ("ddflow/surfaces/declared/**", "ddflow/surfaces/tools/**")
+
 SINCE = "0.1.17"
 
 
@@ -179,7 +182,8 @@ def test_an_unknown_command_gets_a_did_you_mean(capsys):
     assert "Did you mean" not in capsys.readouterr().err
 
 
-def test_main_says_so_once_on_stderr(monkeypatch, capsys):
+def test_main_says_so_once_on_stderr(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)  # not the real project, where a command keeps its log
     ran = []
     cmd = Command(
         path=("show",),

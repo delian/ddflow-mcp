@@ -16,6 +16,7 @@ id. `.` is the project root, the same whole suite. A run that only collects or p
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 #: pytest options whose value is the NEXT word (`-k expr`, `-n 4`, `--timeout 420`), so that
 #: value is not mistaken for a target. An option missing here makes its value look like a
@@ -65,9 +66,9 @@ _LITERAL = re.compile(r"[\w:.]")
 INSTEAD = (
     "this pytest names no file, directory or node id, so it collects and runs the WHOLE "
     "suite (an empty `$array`/`$var` expands to nothing, and -k/-m only narrow what runs, "
-    "not what is collected). Name the tests your change reaches (`ddflow tests` lists them), "
-    "or let ddflow run the suite once: `ddflow ci run` / `ddflow gate run <item> unit_tests`. "
-    "A deliberate whole-suite run names its target (`pytest tests/`)"
+    "not what is collected). Name the tests your change reaches: `ddflow tests --item <item>` "
+    "lists them. What the item owes beyond them, its gates run: `ddflow gate run <item> ci`, then "
+    "`ddflow gate run <item> unit_tests`. The whole suite is not an item's to run"
 )
 
 
@@ -132,9 +133,64 @@ def has_target(args: list[str]) -> bool:
     return False
 
 
+#: A redirection operator as a word of its own (`>`, `>>`, `>&`, `&>`, `>|`, `<`, `<<<`).
+_REDIRECT = re.compile(r"&?(?:>{1,2}|<<-|<>|<{1,3})[&|]?")
+
+
+def without_redirects(words: list[str]) -> list[str]:
+    """``words`` without redirections: the file or stream a redirect names is no test target
+    (`pytest > out.log` runs the whole suite). The descriptor before the operator goes too; an
+    operator-looking word that is an option's value (`-k ">"`) stays."""
+    out: list[str] = []
+    skip = False
+    for word in words:
+        if skip:
+            skip = False
+        elif _REDIRECT.fullmatch(word) and not (out and out[-1] in _VALUED):
+            if out and (out[-1].isdigit() or out[-1].startswith("{")) and out[-2:-1] != ["-n"]:
+                out.pop()
+            skip = True
+        else:
+            out.append(word)
+    return out
+
+
 def whole_suite(args: list[str]) -> bool:
     """True when a pytest given `args` would collect the whole project."""
     return not has_target(args)
+
+
+#: What can execute or keep what a lookup printed: an expansion (`$?` is only a status), a command
+#: or process substitution, `eval`, or a redirect anywhere but to /dev/null or another stream.
+_USES_OUTPUT = re.compile(
+    r"\$(?!\?)|`|[<>]\(|\beval\b|>(?![>|]?\s*/dev/null(?![\w/.-])|&\s*(?:\d|/dev/null(?![\w/.-])))"
+)
+#: Programs a pipe may feed on such a line: they only show what they read.
+_READERS = frozenset({"cat", "grep", "head", "tail", "wc"})
+
+
+def inert_lookup(
+    words: list[str],
+    line: str,
+    commands: list[list[str]],
+    head_of: Callable[[list[str]], list[str]],
+) -> bool:
+    """Whether ``words`` (one command of ``line``) only LOOKS a program up (`command -v pytest`) and
+    nothing on the line can run what it printed. ``commands`` are all the line's commands: one fed
+    by a pipe must be a reader. ``head_of`` drops a command's wrappers."""
+    words = without_redirects(words)  # `>/dev/null command -v pytest` is the same lookup
+    wrappers = words[: len(words) - len(head_of(words))]
+    for i, word in enumerate(wrappers):
+        if word == "command":
+            for flag in wrappers[i + 1 :]:
+                if flag == "--" or not flag.startswith("-"):
+                    break
+                if "v" in flag or "V" in flag:
+                    return not _USES_OUTPUT.search(line) and all(
+                        getattr(c, "prev", None) is None or c[0].rsplit("/", 1)[-1] in _READERS
+                        for c in commands
+                    )
+    return False
 
 
 #: `xargs` options that take the next word, so it is not mistaken for the command.

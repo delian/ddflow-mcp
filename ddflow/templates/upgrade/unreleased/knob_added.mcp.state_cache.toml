@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.state_cache"
+new = '"on"'
+why = "Every MCP call read and folded the whole event log again, seconds each on a large project."
+effect = "The MCP server keeps the folded state between calls that only read (show, list, recall, gate status, bug search) and takes in what any process appended. `off` reads the log on every call, as before. Nothing is stored on disk."
+impact = "additive"

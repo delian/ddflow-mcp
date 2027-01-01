@@ -1,4 +1,5 @@
-"""Fast CLI entry point for commands that need no workflow imports.
+"""Fast CLI entry point: `--version` with no import at all, then `cli_parser.read`, which ends `--help`,
+a usage error and `help` before anything a command needs is imported (`core.light_start`).
 
 It also answers for a command that met two versions of ddflow's own code (B4094c8040f). ddflow often
 runs from a checkout that other lanes merge into. git writes a merge file by file, so a command that
@@ -25,6 +26,8 @@ SIGNATURE = r"[\w.<>]+\(\) (got (an unexpected|multiple values)|missing \d|takes
 WITH_VALUE = ("--repo", "--agent", "--reason")
 #: Changed files that the message names.
 SHOWN = 4
+#: When this process began its one command, on the monotonic clock; empty inside a longer process.
+STARTED: list[float] = []
 
 
 def _is_hook(typed: list[str]) -> bool:
@@ -109,13 +112,23 @@ def main(argv: list[str] | None = None) -> int:
     if argv is not None:  # a caller inside a longer process
         return importlib.import_module("ddflow.surfaces.cli").main(typed)
     # Before the `try`: without the time nothing can be told. Not at the top: `--version` needs none.
-    began, begun = importlib.import_module("ddflow.adapters.clock").DEFAULT.wall(), False
+    clock = importlib.import_module("ddflow.adapters.clock").DEFAULT
+    began, begun = clock.wall(), False
+    STARTED.append(clock.monotonic())
     try:
-        cli = importlib.import_module("ddflow.surfaces.cli")
+        light_start = importlib.import_module("ddflow.core.light_start")
+        light_start.begin()  # before `cli_parser`: it imports `ddflow.api`
+        read = importlib.import_module("ddflow.surfaces.cli_parser").read(typed)
+        if isinstance(read, int):
+            return read
         oneshot = importlib.import_module("ddflow.surfaces.oneshot")
         oneshot.own_process()
-        begun = True
-        code = cli.main(typed)
+        code = importlib.import_module("ddflow.surfaces.light_run").run(typed, read)
+        if code is None:
+            light_start.full()
+            cli = importlib.import_module("ddflow.surfaces.cli")
+            begun = True
+            code = cli.main(typed, parser=read)
     except (ImportError, SyntaxError, AttributeError, TypeError) as exc:
         if (told := _two_versions(exc, typed, began, begun)) is None:
             raise

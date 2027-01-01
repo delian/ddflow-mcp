@@ -44,6 +44,7 @@ from ._core import (
 )
 from ._handlers import _Handlers
 from ._instructions import _instructions_parts, _upgrade_note
+from ._resident import resident_for
 from ._snapfast import served as _snapshot_served
 
 
@@ -112,6 +113,8 @@ class Server(_Handlers):
         #: `[mcp].output_schemas`, read ONCE here like the tier: declare an `outputSchema`
         #: and return `structuredContent` (D-compat-json-views).
         self.output_schemas = resolve_output_schemas(self.repo)
+        #: The folded State kept between read calls (`_resident`), or None.
+        self.resident = resident_for(self.repo)
         #: What the client called itself at `initialize`. A LABEL, never an identity:
         #: every subagent of one harness reports the same `clientInfo.name`, so using
         #: it as an id would reproduce the exact collapse above while looking specific.

@@ -14,33 +14,34 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config
-from ...core import clock
+from ...core import clock, unidiff
 from ...core import outcome as O
-from ...core.digest import content_digest
+from ...core.globs import match
 from ...core.handlers.asks import asks_of
 from ...services import gates as GD
+from ...services import grants as GNT
 from ...services import review as RV
 from ...services.approvals import consume as CN
-from ...services.approvals.canon import Canon
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.gates.rounds import full_rounds as _full_rounds
 from ...services.gates.rounds import rounds_used as _rounds_used
+from ...services.review.lens import LENSES as _LENSES
 from .._base import _load
 from .failover import reviewer_order
 from .findings import _link_refuted
-from .scope import _budget_on_grants, _justification
+from .scope import (
+    ForcedGates,
+    _asked_for,
+    _budget_on_grants,
+    _grant_ctx,
+    _justification,
+    forced_together,
+)
 
 
 def _run():
     """The public dispatcher, resolved lazily to preserve its compatibility aliases."""
     return sys.modules[f"{__package__}.run"]
-
-
-_LENSES = {
-    "rubber_duck": "refute the change: find the input that makes it wrong",
-    "critic": "criticise it: a wrong design, a missing or vacuous test, a promise the "
-    "code does not keep",
-}
 
 
 def _combined_change_lines(cfg, st, args, plain: bool, alike: bool) -> tuple[int, bool]:
@@ -87,22 +88,57 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     Combined: ONE full review whose intent names every gate's lens, recorded for each gate
     with the same findings and a shared `review_id` (each gate's findings are triaged on
     that gate). Only for a plain review of known lenses (`_LENSES`), served by the same
-    reviewers, with every gate in budget: `--chunk`, `--commit` and `--base` work on one
-    gate's record, as does `--delta` without a real multi-gate force approval. An approved
+    reviewers, with every gate in budget and no high-risk file in the change (`_risky_files`:
+    two reviews then):
+    `--chunk`, `--commit` and `--base` work on one gate's record, as does `--delta` without a
+    real multi-gate force approval. An approved
     forced round (including its delta form) stays combined even over the line threshold:
     separating it would spend one single-use approval per gate (Bea2c015b5e, B9b814e16c8).
     The delta form upgrades to a full review of the same tree. An agent's unapproved forced
-    call is preflighted against every capped sibling before any gate runs; a terminal person's
+    call is preflighted against every capped sibling before any gate runs, and asks ONE approval
+    for all of them, whichever way they run (`_forced_gates`); a terminal person's
     reason-forced call, or one fully covered by standing grants, runs gate by gate so each
     gate keeps its own forcing evidence. The change is measured as the changed lines of the
     diff a full review would send.
     """
+    log, cfg, st = _load(args["repo"], args["agent"])
+    with forced_together(_forced_gates(log, cfg, st, args, asked)):
+        return _route_gates(asked, args, log, cfg, st)
+
+
+def _forced_gates(log, cfg, st, args: dict[str, Any], asked: list[str]) -> ForcedGates | None:
+    """The gates one approval is asked for, or was given for: those out of rounds that no grant
+    covers, when there are several. An approval filed for one gate keeps its own meaning."""
+    item, approval, cap = args["item"], args["approval"], cfg.review.max_rounds
+    it = st.items.get(item)
+    if it is None or not (args["force"] and approval) or cfg.review.on_exceed == "warn":
+        return None
+    rounds = []
+    for gate in sorted(set(asked)):
+        used = _rounds_used(it, gate)
+        ctx = _grant_ctx(args["repo"], it, gate, {**args, "gate": gate})
+        if 0 < cap <= used and GNT.pick(st, item, gate, True, ctx=ctx) is None:
+            rounds.append((gate, used))
+    if not rounds[1:]:  # one gate: its own request, as ever
+        return None
+    together = ForcedGates(item, tuple(rounds))
+    if approval != CN.REQUEST:
+        row = asks_of(st).get(approval)
+        if row is None or row["digest"] != together.canon(log.agent_id).digest():
+            return None
+    return together
+
+
+def _route_gates(asked: list[str], args: dict[str, Any], log, cfg, st) -> O.Outcome:
+    """`_review_gates`, the choice between one review and one for each gate."""
     repo, item = args["repo"], args["item"]
-    log, cfg, st = _load(repo, args["agent"])
     under = int(cfg.review.combined_under_lines or 0)
     plain = not (args["chunks"] or args["delta"] or args["commit"] or args["base"])
     alike = all(g in _LENSES for g in asked) and _run()._same_reviewers(repo, asked, cfg=cfg)
     lines, eligible = _run()._combined_change_lines(cfg, st, args, plain, alike)
+    risky = _risky_files(cfg, st, args) if eligible else []
+    if risky:  # each gate gets its own review, whatever the size and whoever approved a round
+        lines, eligible = 0, False
     unjustified = any(
         not _justification(repo, cfg, st, st.items.get(item), {**args, "gate": g})[0] for g in asked
     )
@@ -120,7 +156,15 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     refused = _run()._unapproved_forced_preflight(log, cfg, st, args, asked)
     if refused is not None:  # a refusal is falsy
         return refused
-    return _run()._review_each(asked, args)
+    return _run()._review_each(asked, args, _why_apart(risky))
+
+
+def _why_apart(risky: list[str]) -> str:
+    """The line that says why a small change got no combined review, "" when no file is high-risk."""
+    if not risky:
+        return ""
+    more = f" and {len(risky) - 1} more" if len(risky) > 1 else ""
+    return f"→ one review per gate: {risky[0]}{more} is high-risk ([review].risk_globs)"
 
 
 def _unapproved_forced_preflight(log, cfg, st, args, asked) -> O.Outcome | None:
@@ -202,6 +246,20 @@ def _changed_lines(cfg, st, args: dict[str, Any]) -> int:
     return n
 
 
+def _risky_files(cfg, st, args: dict[str, Any]) -> list[str]:
+    """The high-risk files (`[review].risk_globs`) of the diff a full review of ``args`` would send,
+    under their old and new names (operator, Q168f14431a: they always get two reviews)."""
+    if not cfg.review.risk_globs:
+        return []
+    diff, _how = _run().diff_for(
+        args["repo"], cfg, st, args["item"], args["base"],
+        branch=args["branch"], called_from=args["called_from"],
+    )  # fmt: skip
+    names = {n for f in unidiff.files(diff) for n in (f.old, f.new) if n}
+    globs = cfg.review.risk_globs
+    return sorted(n for n in names if any(match(n, g, bare_any_depth=True) for g in globs))
+
+
 def _any_out_of_rounds(cfg, it, gates: list[str], _args: dict[str, Any]) -> bool:
     """One gate is capped, so an ordinary call must review gate by gate.
 
@@ -223,14 +281,7 @@ def _review_force_approved(cfg, st, item: str, gate: str, args, agent_id: str) -
         return False
     it = st.items.get(item)
     done = _rounds_used(it, gate) if it is not None else 0
-    canon = Canon(
-        verb="review.force",
-        agent=agent_id,
-        item=item,
-        target=gate,
-        args={"round": str(done + 1)},
-        state=content_digest(f"{item}.{gate}:rounds={done}"),
-    )
+    _group, canon = _asked_for(agent_id, item, gate, done)
     row = asks_of(st).get(approval)
     level = CN.E.verified_level(row, cfg) if row is not None else 0
     return not CN._problem(row, canon, clock.now_utc().timestamp(), level, cfg)
@@ -355,14 +406,16 @@ def _rounds_for(it, gate: str, ev: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _review_each(asked: list[str], args: dict[str, Any]) -> O.Outcome:
+def _review_each(asked: list[str], args: dict[str, Any], why: str = "") -> O.Outcome:
     """One review per gate, one after the other: the event log's read caches and its
     transaction guard are per process and unlocked, so two reviews in threads could fold
     an event twice or append outside the lock (why MCP offloads to a PROCESS). Each review
     already sends its chunks at once."""
+    if why and args["on_progress"]:
+        args["on_progress"](why)
     outs = [_run()._review_gate(**{**args, "gate": g}) for g in asked]
     worst = max(outs, key=lambda o: (o.exit != O.OK, o.exit))
-    text = "\n\n".join(
+    text = f"{why}\n\n" * bool(why) + "\n\n".join(
         f"== {g}\n{o.data.get('text', o.reason)}" for g, o in zip(asked, outs, strict=True)
     )
     data = {

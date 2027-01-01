@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import shutil
 import stat
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -125,6 +128,21 @@ def test_a_path_longer_than_a_socket_address_still_binds(tmp_path):
     listener.close()
 
 
+def test_a_path_of_every_length_around_the_limit_binds():
+    """Also where the path fits a socket address and the longer private name beside it does not."""
+    ep = UnixEndpoint()
+    with tempfile.TemporaryDirectory(dir="/tmp") as top:  # the lengths need a short start
+        for length in range(85, 125):
+            folder = Path(top) / ("d" * (length - len(top) - len("//s")))
+            folder.mkdir()
+            address = str(folder / "s")
+            assert len(address) == length
+            listener = ep.listen(address)
+            ep.connect(address, 2.0).close()
+            assert listener.reachable() is True, length
+            listener.close()
+
+
 def test_a_broken_stream_raises_stream_error_and_would_block_answers_zero(sock_dir):
     ep = UnixEndpoint()
     listener = ep.listen(str(sock_dir / "b.sock"))
@@ -203,3 +221,209 @@ def test_the_fake_endpoint_refuses_what_a_real_one_would():
     with pytest.raises(StreamError):
         ep.listen("a")
     assert len(ep.clients) == 0
+
+
+def _listening(tmp_path):
+    path = tmp_path / "s"
+    return path, D.UnixEndpoint().listen(str(path))
+
+
+def test_a_listener_knows_when_its_address_leads_elsewhere(tmp_path):
+    path, first = _listening(tmp_path)
+    assert first.reachable()
+    path.unlink()
+    assert not first.reachable()
+    second = D.UnixEndpoint().listen(str(path))
+    assert second.reachable() and not first.reachable()
+    first.close()
+    assert path.exists() and second.reachable(), "it removes only its own file"
+    second.close()
+    assert not path.exists()
+    second.close()
+
+
+def _denied(*_a):
+    raise PermissionError(13, "no")
+
+
+def test_a_listener_whose_folder_is_gone_or_hidden(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    _path, listener = _listening(home)
+    monkeypatch.setattr(D, "_file_at", _denied)
+    assert listener.reachable() is None, "it cannot be told"
+    monkeypatch.undo()
+    shutil.rmtree(home)
+    assert not listener.reachable()
+    listener.close()
+
+
+@pytest.mark.parametrize("folder_too", [False, True])
+def test_a_place_taken_while_a_socket_is_made_stays_the_others(tmp_path, monkeypatch, folder_too):
+    """Another listener comes first, in the same folder or in one made again at its path."""
+    path = tmp_path / "home" / "s"
+    path.parent.mkdir()
+    real, others = D.os.link, []
+    monkeypatch.setattr(
+        D, "_alone", lambda _f: contextlib.nullcontext()
+    )  # another program, without the lock
+
+    def taken(*args, **kw):
+        monkeypatch.setattr(D.os, "link", real)
+        if folder_too:
+            shutil.rmtree(path.parent)
+            path.parent.mkdir()
+        others.append(D.UnixEndpoint().listen(str(path)))
+        real(*args, **kw)
+
+    monkeypatch.setattr(D.os, "link", taken)
+    with pytest.raises(StreamError):
+        D.UnixEndpoint().listen(str(path))
+    assert others[0].reachable() and [p.name for p in path.parent.iterdir()] == ["s"]
+    others[0].close()
+
+
+def test_a_live_listener_too_busy_to_answer_keeps_its_place(tmp_path):
+    """Its queue is full, or its process is stopped: that is no proof that it is dead."""
+    ep, address = UnixEndpoint(), str(tmp_path / "s")
+    busy = ep.listen(address, backlog=0)
+    waiting = ep.connect(address, 0.2)
+    with pytest.raises(StreamError):
+        ep.connect(address, 0.2)
+    with pytest.raises(StreamError, match="live"):
+        ep.listen(address)
+    assert busy.reachable() is True
+    waiting.close()
+    busy.close()
+
+
+@pytest.mark.parametrize("address", ["", ".", "/"])
+def test_an_address_without_a_file_name_is_refused_and_opens_nothing(monkeypatch, address):
+    monkeypatch.setattr(D, "open_folder", lambda p: pytest.fail("a folder was opened"))
+    monkeypatch.setattr(D.socket, "socket", lambda *a: pytest.fail("a socket was made"))
+    with pytest.raises(StreamError, match="no socket file"):
+        UnixEndpoint().listen(address)
+
+
+def test_a_file_that_has_the_private_name_already_is_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(D.secrets, "token_hex", lambda n: "taken")
+    other = tmp_path / ".taken"
+    other.write_text("someone's")
+    with pytest.raises(StreamError):
+        UnixEndpoint().listen(str(tmp_path / "s"))
+    assert other.read_text() == "someone's" and not (tmp_path / "s").exists()
+
+
+def test_a_file_that_comes_into_the_place_meanwhile_is_kept(tmp_path, monkeypatch):
+    path, real = tmp_path / "s", D.os.link
+
+    def written(*args, **kw):
+        path.write_text("mine")
+        real(*args, **kw)
+
+    monkeypatch.setattr(D.os, "link", written)
+    with pytest.raises(StreamError):
+        D.UnixEndpoint().listen(str(path))
+    assert path.read_text() == "mine"
+
+
+def test_a_closing_listener_removes_nothing_from_a_folder_made_again(tmp_path):
+    path = tmp_path / "home" / "s"
+    path.parent.mkdir()
+    old = D.UnixEndpoint().listen(str(path))
+    shutil.rmtree(path.parent)
+    path.parent.mkdir()
+    new = D.UnixEndpoint().listen(str(path))
+    old.close()
+    assert new.reachable()
+    new.close()
+
+
+def test_a_touched_socket_is_the_same_socket(tmp_path):
+    path, listener = _listening(tmp_path)
+    D.os.utime(path, (1, 1))
+    assert listener.reachable()
+    listener.close()
+
+
+def test_nobody_can_take_the_place_of_a_listener_that_closes(tmp_path, monkeypatch):
+    path, listener = _listening(tmp_path)
+    real, tried = D.os.unlink, []
+    monkeypatch.setattr(
+        D, "_alone", lambda _f: contextlib.nullcontext()
+    )  # another program, without the lock
+
+    def meanwhile(name, *a, **k):
+        if name == path.name and not tried:
+            tried.append(True)
+            with pytest.raises(StreamError):  # it still answers
+                D.UnixEndpoint().listen(str(path))
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(D.os, "unlink", meanwhile)
+    listener.close()
+    assert tried and not path.exists()
+
+
+def test_two_that_find_the_same_stale_socket_come_one_after_the_other(tmp_path, monkeypatch):
+    """The second must not remove what the first has put there since it looked."""
+    path = tmp_path / "s"
+    D.listen_unix(path).close()  # a dead server's file
+    answers, got, second = D._answers, [], []
+
+    def try_too():
+        try:
+            got.append(D.UnixEndpoint().listen(str(path)))
+        except StreamError as exc:
+            got.append(exc)
+
+    def slow(p):
+        said = answers(p)
+        if not second:
+            second.append(threading.Thread(target=try_too))
+            second[0].start()
+            second[0].join(0.5)  # it waits, or it would be done by now
+        return said
+
+    monkeypatch.setattr(D, "_answers", slow)
+    first = D.UnixEndpoint().listen(str(path))
+    second[0].join(10)
+    assert first.reachable() and isinstance(got[0], StreamError), got
+    first.close()
+
+
+@pytest.mark.parametrize("broken", ["socket", "folder", "bind"])
+def test_a_socket_that_cannot_be_made_leaves_nothing_open(tmp_path, monkeypatch, broken):
+    def fails(*_a, **_k):
+        raise OSError(24, "too many open files")
+
+    before = sorted(Path("/proc/self/fd").iterdir())
+    with monkeypatch.context() as m:
+        if broken == "socket":
+            m.setattr(D.socket, "socket", fails)
+        elif broken == "folder":
+            m.setattr(D, "open_folder", fails)
+        else:
+            m.setattr(D, "_address", fails)
+        with pytest.raises(StreamError):
+            D.UnixEndpoint().listen(str(tmp_path / "s"))
+    assert sorted(Path("/proc/self/fd").iterdir()) == before and not list(tmp_path.iterdir())
+
+
+def test_a_live_socket_in_a_folder_that_is_renamed_meanwhile_is_kept(tmp_path, monkeypatch):
+    home, moved = tmp_path / "home", tmp_path / "moved"
+    home.mkdir()
+    live = D.UnixEndpoint().listen(str(home / "s"))
+    real = D._make_room
+
+    def renamed(path, folder):
+        home.rename(moved)
+        home.mkdir()
+        real(path, folder)
+
+    monkeypatch.setattr(D, "_make_room", renamed)
+    with pytest.raises(StreamError):
+        D.UnixEndpoint().listen(str(home / "s"))
+    assert (moved / "s").exists() and not list(home.iterdir())
+    D.UnixEndpoint().connect(str(moved / "s"), 1).close()
+    live.close()

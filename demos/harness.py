@@ -43,6 +43,20 @@ def _load() -> str:
         return "?"
 
 
+def _pythonpath(root: Path) -> str:
+    """The tree under test before what the caller has there: the suite's own entry tells its
+    commands' processes that an agent ABOVE the suite is not the caller (B4dca65427b)."""
+    return os.pathsep.join(p for p in (str(root), os.environ.get("PYTHONPATH", "")) if p)
+
+
+def _child_env(root: Path, drop: tuple[str, ...] = ()) -> dict[str, str]:
+    """What a scenario's ddflow starts with: the caller's environment, its tree first. Without the
+    word of the gate that runs this suite: the scenario's project is not that gate's, and a
+    `ddflow ci run` inside a gate leaves the record to it (B-scenarios-fail-inside-ci-gate)."""
+    env = {k: v for k, v in os.environ.items() if k not in (*drop, "DDFLOW_RUNNING_GATE")}
+    return {**env, "PYTHONPATH": _pythonpath(root)}
+
+
 class Fail(AssertionError):
     pass
 
@@ -90,7 +104,7 @@ class Scenario:
         if agent:
             cmd += ["--agent", agent]
         cmd += list(argv)
-        env = {**os.environ, "PYTHONPATH": str(ROOT)}
+        env = _child_env(ROOT)
         t0 = time.monotonic()
         p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=600)
         took = time.monotonic() - t0
@@ -120,12 +134,11 @@ class Scenario:
         """`ddflow config --set` as the OPERATOR, from a shell with no agent marker."""
         from ddflow.services.identity import HARNESS_MARKERS
 
-        env = {k: v for k, v in os.environ.items() if k not in (*HARNESS_MARKERS, "DDFLOW_AGENT")}
         p = subprocess.run(
             [PY, "-m", "ddflow", "--repo", str(self.repo), "config", "--set", key, value],
             capture_output=True,
             text=True,
-            env={**env, "PYTHONPATH": str(ROOT)},
+            env=_child_env(ROOT, drop=(*HARNESS_MARKERS, "DDFLOW_AGENT")),
             timeout=600,
         )
         self.check(f"the operator set {key}", p.returncode == 0, p.stdout + p.stderr)
@@ -206,7 +219,7 @@ class McpClient:
 
     def __init__(self, repo: Path, root: Path, agent: str = "") -> None:
         self.repo, self.root, self.agent, self._id = repo, root, agent, 0
-        env = {**os.environ, "PYTHONPATH": str(root)}
+        env = _child_env(root)
         if agent:
             env["DDFLOW_AGENT"] = agent
         self.proc = subprocess.Popen(

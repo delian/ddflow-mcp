@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ddflow import api
 from ddflow.api.dispatch import _render as _render_dispatch
+from ddflow.core.clock import epoch
 from ddflow.surfaces.declared import all_commands
 from ddflow.surfaces.mcp import TOOLS
 
@@ -86,7 +87,10 @@ def _without_measured(value, measured=frozenset()):
 #: thing the field carries. The caller MEASURES how long its two calls took together and
 #: passes it (`apart_s`): no fixed allowance, so a span that differs by more than the calls
 #: really took still fails.
-_ABSOLUTE_TIME_KEYS = {"ddflow_dispatch": "deadline_at"}
+_ABSOLUTE_TIME_KEYS = {
+    "ddflow_dispatch": "deadline_at",
+    "ddflow_digest": "since",  # now less one day, as text (B-digest-wire-test-crosses-a-second)
+}
 _NUMBER = re.compile(r"(\d+)")
 
 
@@ -108,13 +112,34 @@ _DERIVED_TEXT = {"ddflow_dispatch": ("text", _dispatch_text)}
 _ROW_PRINTS = {"ddflow_dispatch": frozenset({"question"})}
 
 
+#: A clock reading as text, to the second and no finer: `2026-12-30T17:35:26Z`.
+_ISO_SECOND = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+
+
+def _whole_seconds(value) -> int | None:
+    """A clock reading as whole epoch seconds, a number or text to the second; None for else, a
+    date that does not exist among it."""
+    if type(value) is int:
+        return value
+    if type(value) is not str or not _ISO_SECOND.fullmatch(value):
+        return None
+    read = epoch(value, default=math.nan)
+    return None if math.isnan(read) else int(read)
+
+
 def _clock_pair(ours, theirs, key, bound):
     """(later, earlier) when the two rows hold ONE clock-derived time read ``bound`` whole
     seconds apart at most, else None. A row whose time is FIXED is never one: an operator
     question's deadline is its approval's `expires_at`, the same on every call."""
     a, b = ours.get(key), theirs.get(key)
+    seconds = [_whole_seconds(x) for x in (a, b)]
     fixed = any((row.get("approval") or {}).get("expires_at") for row in (ours, theirs))
-    ok = type(a) is int and type(b) is int and not fixed and 0 < a - b <= bound
+    ok = (
+        None not in seconds
+        and type(a) is type(b)
+        and not fixed
+        and 0 < seconds[0] - seconds[1] <= bound
+    )
     return (a, b) if ok else None
 
 
@@ -378,8 +403,6 @@ TEXT_BODIED = {
     # The sites a forbidden pattern reappeared at ARE the finding (B20): a caller reads
     # which, rather than parsing how many.
     "ddflow_lesson_verify",
-    # A rendered queue document meant to be put to a person as-is (`prose`).
-    "ddflow_digest",
     "ddflow_configure",
     "ddflow_reviewers_list",
     "ddflow_doctor",

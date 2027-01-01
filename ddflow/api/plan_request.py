@@ -9,12 +9,15 @@ the `[intake]` knobs, build. A read: no event is appended, no item or lease is m
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..config import csv_list
 from ..config_sections.intake import PACK_SECTIONS
 from ..core import outcome as O
+from ..infra import worktree as W
+from ..services.intake import landing as LA
 from ..services.intake import pack as PK
 from ._base import _load
 
@@ -67,6 +70,7 @@ def plan_request_pack(
         )
     if phase and phase not in st.items:
         return O.refused(KIND, f"no such phase {phase!r}")
+    base = functools.cache(lambda: cfg.worktree.base_ref or W.default_branch(repo))
     data = PK.build(
         cfg,
         st,
@@ -79,5 +83,6 @@ def plan_request_pack(
         max_chars=max_chars,
         rows=rows,
         floor=floor,
+        landing=lambda done: LA.evidence(repo, done, base, cfg.intake.landing_items),
     )
     return O.ok(KIND, **data)

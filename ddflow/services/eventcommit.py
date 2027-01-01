@@ -18,10 +18,12 @@ from __future__ import annotations
 import contextlib
 import json
 import shlex
+from collections.abc import Sequence
 from pathlib import Path
 
 from ..adapters import git as G
 from ..adapters.clock import DEFAULT as CLOCK
+from ..core.globs import match
 from ..infra import worktree as W
 from ..infra.fsio import LockTimeout, file_lock
 from .eventcommit_scan import BLOBS, EVENTS, NAMED, names, refused
@@ -88,19 +90,20 @@ def dirty_other(repo: Path) -> list[str] | None:
 _OTHER_NAMED = 3
 
 
-def dirty_files_note(repo: Path) -> str:
-    """The end-of-run note a finished agent sees when the primary working tree still holds
-    files no door commits (its config edits, whatever agent left them): names each file and
-    the exact command to commit it, or "" when there are none. A git refusal is a note, never
-    "".
+def dirty_files_note(repo: Path, own: Sequence[str]) -> str:
+    """The end-of-run note a finished agent sees when the primary working tree still holds files
+    that no door commits and that lie in ``own``, the globs of its items: each one named, with the
+    exact command to commit it, or "" when there are none. Of any other dirty file it says nothing:
+    an agent that was told of 37 of them would have committed other people's work (B5ae145774c).
 
-    It WARNS, it never commits: who left a shared primary file dirty is not known here (a
-    `.ddflow/config.toml` edit has no owner), so the note names the working tree's dirt and
-    the command to commit IT, scoped to exactly those paths -- never `git add -A`, which
-    would also stage a path outside the list (another agent's shard, a tag not shown)."""
+    It WARNS, it never commits, and the command is scoped to exactly those paths, never
+    `git add -A`."""
+    if not own:
+        return ""
     listed = dirty_other(repo)
     if listed is None:
         return "could not tell whether the working tree holds uncommitted files: git status failed"
+    listed = [p for p in listed if any(match(p, glob) for glob in own)]
     if not listed:
         return ""
     named = ", ".join(listed[:_OTHER_NAMED]) + (", ..." if len(listed) > _OTHER_NAMED else "")
@@ -108,8 +111,8 @@ def dirty_files_note(repo: Path) -> str:
     # char (`.ddflow/events*`) is not expanded to match another path (a shard) the note lists.
     add = " ".join(shlex.quote(f":(literal){p}") for p in listed)
     return (
-        f"working tree holds {len(listed)} uncommitted file(s) the event-log commit does not "
-        f"take ({named}); commit them with `git add -- {add} && git commit -m 'WIP' -- {add}`"
+        f"working tree holds {len(listed)} uncommitted file(s) of your items ({named}); commit "
+        f"them with `git add -- {add} && git commit -m 'WIP' -- {add}`"
     )
 
 
@@ -143,8 +146,8 @@ def uncommitted_blobs(repo: Path) -> list[str]:
     return (split_loose_blobs(repo) or ([], []))[0]
 
 
-#: How many orphan blobs a commit note names before it says "...".
-_NAMED_ORPHANS = 3
+#: How many refused paths a commit note names before it says "...".
+_NAMED_LEFT = 3
 
 
 def named_blobs(repo: Path) -> set[str] | None:
@@ -463,14 +466,6 @@ def _update_shared_index(repo: Path, taken: dict[str, bytes]) -> str:
     )
 
 
-def _uncommitted_blob_note(paths: list[str], why: str) -> str:
-    """Why these blobs remain on disk, naming the first few without an unbounded note."""
-    if not paths:
-        return ""
-    named = ", ".join(paths[:_NAMED_ORPHANS]) + (", ..." if len(paths) > _NAMED_ORPHANS else "")
-    return f"{len(paths)} blob(s) {why} left uncommitted: {named}"
-
-
 def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | None, hold) -> tuple:
     """(early answer, message, {path: bytes}, the note): the shards and blobs read once, each
     shard checked to hold whole lines. The early answer is the finished ``("", why)`` when
@@ -504,8 +499,7 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
         return stop(
             "event log not committed: git could not list .ddflow/blobs, or a shard was unreadable"
         )
-    named_loose, orphans = split  # only the NAMED half is ever taken
-    orphans = _still_unnamed(repo, orphans, hold)
+    named_loose = split[0]  # only the blobs a shard names are ever taken
     if only is not None:
         named_loose = _of_taken(named_loose, taken)
     for rel in named_loose:
@@ -513,19 +507,17 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
             taken[rel] = (repo / rel).read_bytes()
         except OSError:
             left.append(rel)
-    refused_note = refused(repo, taken, _NAMED_ORPHANS)  # no hooks run: its own door
+    refused_note = refused(repo, taken, _NAMED_LEFT)  # no hooks run: its own door
     skipped = f"left out, being written or unreadable: {', '.join(left)}" if left else ""
-    orphan_note = "; ".join(
-        filter(None, [refused_note, _uncommitted_blob_note(orphans, "no event names")])
-    )
     if not taken:
-        # Only orphans left: the log itself is committed, so it is not "not committed".
+        # Nothing of the log to commit. A blob no shard names is said nowhere here: whose it is
+        # cannot be told, so no lane is told; `ddflow cleanup` lists them.
         if skipped:
             return stop(
-                "; ".join(filter(None, [f"event log not committed: {skipped}", orphan_note]))
+                "; ".join(filter(None, [f"event log not committed: {skipped}", refused_note]))
             )
-        return stop(orphan_note)
-    skipped = "; ".join(filter(None, [skipped, orphan_note]))
+        return stop(refused_note)
+    skipped = "; ".join(filter(None, [skipped, refused_note]))
     busy = _busy(repo)
     if busy:
         return stop(f"event log not committed: {busy}")
@@ -537,20 +529,6 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
     except (KeyError, IndexError, ValueError):
         message = f"events: {reason}"
     return None, message, taken, skipped
-
-
-def _still_unnamed(repo: Path, orphans: list[str], hold) -> list[str]:
-    """``orphans`` that no shard names even after every writer that was inside its
-    transaction has left it: a blob is written just before the event naming it, so one
-    listed between the two only looks like nobody's."""
-    if not orphans:
-        return []
-    with hold():
-        pass  # a barrier, nothing more: the names are read outside the lock
-    named = named_blobs(repo)
-    if named is None:  # a shard could not be read: call none of them nobody's
-        return []
-    return [rel for rel in orphans if Path(rel).stem not in named]
 
 
 def _of_taken(loose: list[str], taken: dict[str, bytes]) -> list[str]:
@@ -630,15 +608,16 @@ def commit_at(
     return {**({"events_committed": sha} if sha else {}), **({"events_note": note} if note else {})}
 
 
-def end_of_run(log, cfg, reason: str, door: str = "stop") -> dict[str, str]:
+def end_of_run(
+    log, cfg, reason: str, door: str = "stop", own: Sequence[str] = ()
+) -> dict[str, str]:
     """The agent's end-of-run step (DX-agent-end-commit): the stop door commit of the event
-    shards, then — at that door alone — the note naming any OTHER file of the agent's still
-    uncommitted in the primary working tree, with the exact command. A finished or parked
-    agent used to leave its shard and its config edits dirty and untraced; the shards are
-    committed and the rest is named. Never raises and never fails the caller."""
+    shards, then, at that door alone, the note naming any other file still uncommitted in the
+    primary working tree that lies in ``own``, the globs of the agent's items. Never raises and
+    never fails the caller."""
     out = dict(commit_at(log, cfg, door, reason))
     if door == "stop":
-        note = dirty_files_note(log.root)
+        note = dirty_files_note(log.root, own)
         if note:
             out["dirty_files"] = note
     return out

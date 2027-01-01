@@ -113,16 +113,15 @@ def _config(repo: Path) -> Any:
 
 
 def resolve_tier(repo: Path) -> str:
-    """`[mcp].tools` for this repository (env `DDFLOW_MCP_TOOLS` wins), read once.
+    """`[mcp].tools` for this repository (env `DDFLOW_MCP_TOOLS` wins), read once."""
+    return tier_of(_config(repo))
 
-    Forward-compatible by construction: a value this version does not know (a newer
-    release's tier in a shared config) advertises EVERYTHING rather than failing the handshake;
-    a config that cannot be read at all is the default (`auto`: the lean core). Over-listing costs context; under-listing
-    would hide a tool the agent needs.
-    """
-    cfg = _config(repo)
-    #: A config that cannot be read is the default (`auto`); a value this version does not know
-    #: is the newer release's, and lists everything.
+
+def tier_of(cfg: Any) -> str:
+    """The tier ``cfg`` names. Forward-compatible by construction: a value this version does not
+    know (a newer release's tier in a shared config) advertises EVERYTHING rather than failing the
+    handshake; a config that cannot be read at all (None) is the default (`auto`: the lean core).
+    Over-listing costs context; under-listing would hide a tool the agent needs."""
     tier = (cfg.mcp.tools if cfg is not None else AUTO).strip().lower() or AUTO
     return tier if tier in (*TIERS, *PROFILES, AUTO, FULL) else DEFAULT_TIER
 
@@ -138,6 +137,12 @@ def resolve_output_schemas(repo: Path) -> bool:
     does not know, or a config that cannot be read, is off -- the smaller, unchanged list."""
     cfg = _config(repo)
     return cfg is not None and cfg.mcp.output_schemas == "on"
+
+
+def resolve_state_cache(repo: Path) -> bool:
+    """`[mcp].state_cache` for this repository, read once. Off when the config cannot be read."""
+    cfg = _config(repo)
+    return cfg is not None and cfg.mcp.state_cache == "on"
 
 
 def tier_note(tier: str, *, names: bool = True, rare: frozenset[str] = RARE_TOOLS) -> str:

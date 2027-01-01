@@ -32,7 +32,6 @@ def test_every_adapters_knob_is_declared_once():
         "platform",
         "lane_transport",
         "network_consent",
-        "managed_files_consent",
         "managed_files_backup",
     ):
         assert f"adapters.{knob}" in DECLARED, f"adapters.{knob} is not in the knob registry"
@@ -44,7 +43,6 @@ def test_defaults_are_auto_local_empty_and_backup_on():
     assert a.platform == "auto"
     assert a.lane_transport == "local"
     assert dict(a.network_consent) == {}
-    assert dict(a.managed_files_consent) == {}
     assert a.managed_files_backup is True
 
 
@@ -80,12 +78,15 @@ def test_network_consent_reads_back_per_kind_and_absent_is_declined(tmp_path: Pa
     assert services_adapters.network_consented(cfg, "email") is False
 
 
-def test_managed_files_consent_reads_back_per_kind(tmp_path: Path):
+def test_a_file_that_still_sets_the_retired_consent_loads_and_the_rest_of_it_counts(tmp_path: Path):
+    """D76f85e03b4 and Qc543d062a8: ddflow writes agent settings without consent, so the setting that
+    held it is gone. It was never in a release; a project that followed main may still have it."""
+    assert not hasattr(Config().adapters, "managed_files_consent")
     cfg = _cfg_with_adapters(
-        tmp_path, '[adapters]\nmanaged_files_consent = { "settings.json" = true }\n'
+        tmp_path,
+        '[adapters]\nplatform = "posix"\nmanaged_files_consent = { "settings.json" = true }\n',
     )
-    assert services_adapters.managed_files_consented(cfg, "settings.json") is True
-    assert services_adapters.managed_files_consented(cfg, ".mcp.json") is False  # absent is refused
+    assert cfg.adapters.platform == "posix"
 
 
 def test_managed_files_backup_reads_back_and_defaults_on(tmp_path: Path):
@@ -102,6 +103,5 @@ def test_adapters_section_fields_match_the_declared_knobs():
         "platform",
         "lane_transport",
         "network_consent",
-        "managed_files_consent",
         "managed_files_backup",
     }

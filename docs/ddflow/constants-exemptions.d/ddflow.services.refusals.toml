@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/refusals.py:CHARS" = "how much of a refused command and of its reason one row keeps; the length of a line, like cmdlog.TAIL_CHARS"

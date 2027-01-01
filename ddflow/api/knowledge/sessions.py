@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -81,10 +82,12 @@ def session_prompt(
     if not cfg.session.log_prompts:
         # Nothing is recorded, so no session is opened for it either.
         return O.ok("session.prompt", redactions=0, session=session, how="off")
-    sid, how = S.resolve(log, session)
+    sid, how = S.resolve(log, session, opens=False)
     return O.ok(
         "session.prompt",
-        redactions=S.prompt(log, cfg, sid, text, item=item, relayed_by=relayed_by),
+        redactions=S.prompt(
+            log, cfg, sid, text, item=item, relayed_by=relayed_by, opens=how == "harness"
+        ),
         session=sid,
         how=how,
         **({"private_spans": spans} if spans else {}),
@@ -421,8 +424,11 @@ def session_redact(
     field: str = "text",
     reason: str = "",
     agent: str = "",
+    spend: Callable[[Any], O.Outcome | None] | None = None,
 ) -> O.Outcome:
-    """Redact one free-text field of an uncommitted event in place, keeping log validity."""
+    """Redact one free-text field of an uncommitted event in place, keeping log validity.
+    ``spend`` is asked under the log's lock when nothing else stands in the way of the rewrite:
+    its refusal is the answer, and an approval is spent only on a rewrite that follows."""
 
     log, _cfg, _st = _load(repo, agent)
     # Run the expensive git history probe outside the append lock, then re-verify index/HEAD under it.
@@ -459,6 +465,8 @@ def session_redact(
         refusal = _check_uncommitted_shards(log.root, shards, event_id, with_history=False)
         if refusal is not None:
             return refusal
+        if spend is not None and (refused := spend(log)) is not None:
+            return refused
         redacted = None
         for _ in range(len(shards)):
             if log._find_event(event_id) is None:
@@ -490,16 +498,30 @@ def session_redact(
     return O.ok("session.redacted", id=redacted.id, original_id=event_id, field=field)
 
 
-def session_end(repo: Path, session: str, *, summary: str = "", agent: str = "") -> O.Outcome:
+def _own_globs(log: Any, st: Any) -> list[str]:
+    """The globs of the items the caller claimed since its last session started, or of its last
+    item when it opened none: the files that can be its own."""
+    mine = [e for e in log.read_all() if e.agent == log.agent_id]
+    since = max((e.ts for e in mine if e.kind == "session.started"), default="")
+    claims = [e for e in mine if e.kind == "lease.acquired"]
+    claims = [e for e in claims if e.ts >= since] if since else claims[-1:]
+    items = (st.items.get(rid) for rid in dict.fromkeys(e.subject for e in claims))
+    return [glob for it in items if it is not None for glob in it.globs]
 
-    log, cfg, _st = _load(repo, agent)
+
+def session_end(repo: Path, session: str = "", *, summary: str = "", agent: str = "") -> O.Outcome:
+    """End ``session``, or without an id the caller's open one, then commit the event log and name
+    any dirty file of its own items. A caller with no open session still gets the rest (``session`` is "")."""
+    log, cfg, st = _load(repo, agent)
     try:
         with (
             log_view(),
             log.decide_then_append(lambda: SM.Directory(log, cfg, lanes=False)) as directory,
         ):
-            directory.check_close(session)
-            S.end(log, session, summary=summary)
+            session = S.to_end(log, session)
+            if session:
+                directory.check_close(session)
+                S.end(log, session, summary=summary)
     except SM.Refusal as exc:
         return O.refused("session.ended", str(exc), session=session)
     assessed = auto_file(repo, text=summary, trigger="session_end", agent=agent)
@@ -507,7 +529,7 @@ def session_end(repo: Path, session: str, *, summary: str = "", agent: str = "")
         "session.ended",
         session=session,
         self_assessment=assessed.data,
-        **EC.end_of_run(log, cfg, "stop", "stop"),
+        **EC.end_of_run(log, cfg, "stop", "stop", own=_own_globs(log, st)),
     )
 
 

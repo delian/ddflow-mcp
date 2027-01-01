@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import marked_ancestors_seam as seam
 import pytest
 
 from ddflow.adapters.fsio import file_lock
@@ -67,7 +68,7 @@ def ddflow_cli(repo: Path, *args: str) -> subprocess.CompletedProcess:
     from ddflow.services.identity import HARNESS_MARKERS
 
     src = str(Path(sys.modules["ddflow"].__file__).resolve().parent.parent)
-    env = {**os.environ, "PYTHONPATH": src}
+    env = {**os.environ, "PYTHONPATH": seam.pythonpath(src)}
     env.pop("DDFLOW_AGENT", None)
     env.pop("PYTEST_XDIST_WORKER", None)
     for var in HARNESS_MARKERS:

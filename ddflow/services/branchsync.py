@@ -265,7 +265,8 @@ class MergeBack:
     Computed with the cheap dry-run primitives that already exist -- the two ancestry
     questions, then the ``git merge-tree`` conflict probe -- so a parked/stalled branch is
     resumed, restarted or abandoned on an ANSWER, not on judgement (B909a5afe72). ``verdict``
-    is ``up_to_date`` | ``superseded`` | ``clean`` | ``conflicts:<n>`` | ``unavailable``;
+    is ``up_to_date`` | ``superseded`` | ``nothing_yet`` | ``uncommitted`` | ``clean`` |
+    ``conflicts:<n>`` | ``unavailable``;
     "" only when it was never asked (the caller sets it). ``unavailable`` is never a wrong
     "clean": a probe that could not run leaves the verdict unresolved so the caller decides.
     """
@@ -286,9 +287,49 @@ def merge_back_note(verdict: str) -> str:
         return f"merge-back {verdict}: restart it, or resolve the conflicts deliberately"
     return {
         "up_to_date": "merge-back up_to_date: the base is already in its branch",
-        "superseded": "merge-back superseded: its work is already in the base — abandon",
+        "superseded": "merge-back superseded: its commits are already in the base and nothing else "
+        "is in its tree, so there is nothing left to merge: complete it, or abandon it if nobody "
+        "works on it",
+        "nothing_yet": "merge-back nothing_yet: git's log of the branch shows no commit made on it yet",
+        "uncommitted": "merge-back uncommitted: its tree holds work that is in no commit; commit it "
+        "first, and never abandon it as it is",
         "clean": "merge-back clean: resuming it is low-risk",
     }.get(verdict, "")
+
+
+#: How git's log of a branch begins the line of a move that put work of the branch's own on it. A
+#: merge, a reset and the branch's creation bring in what others committed.
+_MADE = ("commit", "cherry-pick", "revert", "am")
+#: A rebase, `pull --rebase` too, and the commit it went onto: where the branch then is when nothing
+#: of its own was kept.
+_REBASED = re.compile(r"(?:rebase|pull) (?:.* )?\(finish\): \S+ onto (\w+)")
+
+
+def _own_commit(tree: Path, head: str) -> bool | None:
+    """Whether ``head`` still holds a commit made on its branch, as git's log of the branch has it;
+    None when there is no such log."""
+    name = W.git(tree, "rev-parse", "--abbrev-ref", head)
+    log = W.git(tree, "reflog", "show", "--format=%H %gs", name.out.strip()) if name.ok else None
+    if log is None or not log.ok or not log.out.strip():
+        return None
+    for row in log.out.splitlines():
+        sha, _, move = row.partition(" ")
+        rebased = _REBASED.match(move)
+        made = not sha.startswith(rebased[1]) if rebased else move.startswith(_MADE)
+        if made and G.is_ancestor(tree, sha, head):
+            return True
+    return False
+
+
+def _in_the_base(tree: Path, base: str, head: str) -> str:
+    """What a ``head`` that ``base`` holds already is (B-sync-says-abandon-live-work): a claimed
+    branch nobody committed on is one too, and `superseded` told its lane to abandon the test it had
+    just written. ``uncommitted`` whenever the tree holds work, or cannot be read; ``superseded``
+    only for commits made on the branch itself."""
+    if W.dirty(W.Worktree(item="", path=tree, branch="", base=base)):
+        return "uncommitted"
+    own = _own_commit(tree, head)
+    return "unavailable" if own is None else "superseded" if own else "nothing_yet"
 
 
 def merge_back(
@@ -303,23 +344,19 @@ def merge_back(
     The resume path (a parked branch folded with the main that moved on) is only safe when
     this is clean. Two `git merge-base --is-ancestor` answers settle it without a merge --
     ``base`` already in ``head`` -> ``up_to_date``, ``head`` already in ``base`` ->
-    ``superseded`` (abandon) -- and the conflict probe's dry run then says ``clean`` (resume
+    `_in_the_base` says which way -- and the conflict probe's dry run then says ``clean`` (resume
     is low-risk) vs ``conflicts:<n>`` (restart, or resolve deliberately). ``unavailable``
     when git could not say; never a guessed ``clean``.
 
-    ``up_to_date``/``superseded``/``clean`` describe the COMMITTED ``head`` only: the two
-    ancestry answers and the conflict probe all read refs, not the working tree. A caller
-    that reads ``superseded`` as "abandon" must ALSO know the tree is measured clean -- a
-    worktree holding uncommitted edits is not in ``head``, so "already in the base" is not a
-    fact about it (the adopt/adoption resume paths refuse a dirty tree on that before they
-    act on the verdict).
+    ``up_to_date`` and ``clean`` describe the COMMITTED ``head`` only: they read refs, not the
+    working tree.
     """
     up = G.is_ancestor(tree, base, head)
     if up is True:
         return MergeBack("up_to_date", base, "none")
     sup = G.is_ancestor(tree, head, base)
     if sup is True:
-        return MergeBack("superseded", base, "none")
+        return MergeBack(_in_the_base(tree, base, head), base, "none")
     if up is None or sup is None:
         return MergeBack("unavailable", base, "none", "git could not ask merge-base --is-ancestor")
     p = PR.run(tree, head, base, timeout_s=timeout_s)

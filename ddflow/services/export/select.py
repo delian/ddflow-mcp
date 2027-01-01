@@ -75,10 +75,11 @@ def lock_label(lock: dict[str, Any]) -> str:
 
 
 def _write_selection(
-    repo: Path, pairs: list[tuple[str, object]], *, local: bool, agent: str
+    repo: Path, pairs: list[tuple[str, object]], *, local: bool, agent: str, tree: Path | None
 ) -> list[tuple[str, object]]:
 
-    res = apply_edit(repo, SetPairs(pairs), layer="local" if local else "file", agent=agent)
+    layer = "local" if local else "file"
+    res = apply_edit(repo, SetPairs(pairs), layer=layer, agent=agent, tree=tree)
     if res.error:
         raise ExportError(f"could not edit the selection: {res.error}", EXIT_UNAVAILABLE)
     return pairs
@@ -158,6 +159,7 @@ def enable(  # noqa: PLR0913 -- one keyword per facet of an enable; all keyword-
     requested_agent: str = "",
     via_mcp: bool = False,
     approval: str = "",
+    tree: Path | None = None,
 ) -> dict[str, Any]:
     """Select ``doc``. Returns what happened; raises ``ExportError`` (exit 3) when refused.
 
@@ -206,10 +208,10 @@ def enable(  # noqa: PLR0913 -- one keyword per facet of an enable; all keyword-
     if mode and mode != current.mode:
         pairs.append((f"export.{doc}.mode", mode))
     if pairs:
-        _write_selection(repo, pairs, local=local, agent=requested_agent)
+        _write_selection(repo, pairs, local=local, agent=requested_agent, tree=tree)
     if spec.mode == R.APPEND:  # an append target is union-merged by git (D-export (2))
-        W.register_append_only(repo, spec.path)
-    now = Config.load(repo)
+        W.register_append_only(repo, spec.path, tree)
+    now = Config.load(repo, committed=tree)
     if doc not in ops.selection(now):
         result["warnings"].append(
             f"{doc} is not in the effective selection: another config layer sets "
@@ -254,7 +256,7 @@ def _lock_note(doc: str, agent_id: str, by_agent: bool) -> str:
     )
 
 
-def disable(
+def disable(  # noqa: PLR0913 -- one keyword per facet of a disable; all keyword-only
     repo: Path,
     log: Any,
     cfg: Config,
@@ -266,6 +268,7 @@ def disable(
     requested_agent: str = "",
     via_mcp: bool = False,
     approval: str = "",
+    tree: Path | None = None,
 ) -> dict[str, Any]:
     """Stop selecting ``doc`` (the file, if any, stays). ``lock`` is the operator's veto."""
 
@@ -284,9 +287,10 @@ def disable(
             [("export.documents", [d for d in selected if d != doc])],
             local=local,
             agent=requested_agent,
+            tree=tree,
         )
     warnings = []
-    if doc in ops.selection(Config.load(repo)):
+    if doc in ops.selection(Config.load(repo, committed=tree)):
         warnings.append(
             f"{doc} is still selected: another config layer sets [export].documents "
             f"(try {'without' if local else 'with'} --local)"

@@ -45,7 +45,7 @@ from . import announce as AN
 from . import retire as RT
 from . import stale as ST
 from .child import Check
-from .limits import RESTART_AUTO, RESTART_OFF, RESTART_ON_UPGRADE
+from .limits import DEFAULTS, RESTART_AUTO, RESTART_OFF, RESTART_ON_UPGRADE, clamp
 from .wire import LineInput, answer, in_place, log, request
 
 if TYPE_CHECKING:
@@ -149,6 +149,9 @@ class Restart:
         now = ST.stamp(ST.own_scan(self.shim.src_root))
         if now == ST.stamp(self.shim.own):
             self.wanted = False  # the code on disk is the code that runs
+            return None
+        if self.shim.lim["hard_restart"] == OFF:  # a worker started meanwhile told so
+            self.refuse("[mcp].shim_hard_restart was turned off")
             return None
         if self.waits() and not self.willing(now):
             self.wanted = False  # other code than `ddflow upgrade` asked for came meanwhile
@@ -285,6 +288,8 @@ class Restart:
             with AN.of(s).lock, s.out_lock, s.lock:  # nobody is writing, nobody will
                 if s.gone or self.busy():
                     return  # (a late notification opened one: look again later)
+                if s.lim["hard_restart"] == OFF:
+                    return  # turned off since it was decided: `_advance` says so
                 if ST.stamp(ST.own_scan(s.src_root)) != now:
                     return  # changed again since the try: try that
                 if not ST.own_settled(s.src_root):
@@ -320,6 +325,8 @@ class Restart:
                     "watching": a.watching,
                     "unacknowledged": a.unacknowledged,
                     "subs": [[cid, dict(on)] for cid, on in a.subs.items()],
+                    # (left out when not known, as by a shim older than this field)
+                    **({} if a.offered is None else {"offered": a.offered}),
                 },
             }
 
@@ -349,6 +356,7 @@ class Restart:
         self.told, self.done = data["digest"], deque(float(t) for t in data["done"])
         a.modern, a.info, a.session = bool(ann["modern"]), dict(ann["info"]), ann["session"]
         a.watching, a.unacknowledged = bool(ann["watching"]), bool(ann["unacknowledged"])
+        a.offered = ann["offered"] if isinstance(ann.get("offered"), bool) else None
         a.subs = streams
 
     def intercept(self, msg: dict[str, Any]) -> bool:
@@ -388,7 +396,7 @@ def start(shim: Shim, handed: dict[str, Any] | None, stdin: Any, stdout: Any) ->
         except (ValueError, KeyError, TypeError):
             log("hard restart: the connection's state could not be taken over: restart your agent")
         else:
-            ST.forget(shim.repo)  # the record names the code of the process before
+            ST.forget(shim.repo, tools=False)  # the record names the code of the process before
             early = not r.trial and r.told is not None  # the client knows an interface
     shim.out = stdout
     lines = _arm(shim, stdin)
@@ -433,6 +441,9 @@ def said_hello(shim: Shim, w: Worker, frame: dict[str, Any]) -> None:
     the client was told of, the snapshot is of the past: from here on the worker answers the lists
     (B491003f1d3)."""
     w.worker_proto, w.digest = frame.get("worker_proto"), str(frame.get("digest", ""))
+    if known := clamp(frame.get("limits")):  # the settings of now; ours may be from an old snapshot
+        with shim.lock:  # `replace` looks at it last of all, under this lock
+            shim.lim = {**DEFAULTS, **known}
     if shim.restart.told not in (None, w.digest):
         shim.snapshot = None
     w.ready.set()

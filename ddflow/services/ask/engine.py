@@ -80,6 +80,8 @@ class Command:
     uses: int = 1
     use_ttl_s: int = 0
     canon: str = ""
+    #: The requester's whole untrusted reason, kept beside (never inside) the canonical digest.
+    agent_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,46 @@ def _now(now: float | None) -> float:
 def digest_of(content: str | bytes) -> str:
     """The content digest an approval is of (sha256, hex)."""
     return content_digest(content)
+
+
+def _act(subject: str) -> tuple[str, str, set[str]] | None:
+    """(verb, item, targets) of a command ask's subject `cmd:<verb>:<item>:<target>`
+    (`canon.Canon.subject`); a list of gates is each of them."""
+    kind, _, rest = subject.partition(":")
+    verb, _, rest = rest.partition(":")
+    item, sep, target = rest.partition(":")
+    if kind != "cmd" or not sep:
+        return None
+    # undo `Canon.subject`'s two escapes (no url parser: the core imports no network module)
+    verb, item, target = (p.replace("%3A", ":").replace("%25", "%") for p in (verb, item, target))
+    return verb, item, set(target.split(","))
+
+
+def denial(state: Any, subject: str) -> dict[str, Any] | None:
+    """The request by which a person's latest word on the act ``subject`` names is no: denied, or
+    an approval revoked. None when they never said, or approved it since. The act is the verb,
+    item and target, whatever state of the tree or arguments the request was of; where the target
+    lists gates, a no to any one of them holds. No standing rule answers such an act
+    (B-retry-rule-approves-after-operator-denied)."""
+    want = _act(subject)
+    if want is None:
+        return None
+    latest: dict[str, tuple[str, bool, dict[str, Any]]] = {}
+    for row in asks_of(state).values():
+        if row.get("revoked_by"):
+            at, no = row.get("revoked_at", ""), True
+        elif row["state"] == ANSWERED and row["human"]:
+            at, no = row["answered_at"], row["outcome"] != APPROVED
+        else:
+            continue
+        act = _act(row["subject"])
+        if act is None or act[:2] != want[:2]:
+            continue
+        for target in act[2] & want[2]:
+            if target not in latest or at >= latest[target][0]:
+                latest[target] = (at, no, row)
+    said_no = [(at, row) for at, no, row in latest.values() if no]
+    return max(said_no, key=lambda said: said[0])[1] if said_no else None
 
 
 def _state(log):
@@ -128,7 +170,7 @@ def _check_request(kind, subject, text, digest, content, bot_answerable, actor) 
 def _command_fields(command: Command, kind: str) -> dict[str, Any]:
     if kind != APPROVAL or command.uses < 1 or command.min_level < 1 or command.use_ttl_s < 0:
         raise AskRefused("a command ask is an approval spent 1+ times at level 1+, usable 0+ s")
-    return {
+    fields = {
         "verb": command.verb,
         "tier": command.tier,
         "min_level": command.min_level,
@@ -136,6 +178,9 @@ def _command_fields(command: Command, kind: str) -> dict[str, Any]:
         "use_ttl_s": command.use_ttl_s,
         "canon": command.canon,
     }
+    if command.agent_reason:
+        fields["agent_reason"] = command.agent_reason
+    return fields
 
 
 def request(  # noqa: PLR0913 -- one keyword per facet of an ask; all keyword-only
@@ -361,6 +406,8 @@ def record_policy(
     spend: a rule whose effect lands later records the spend with [`consume_policy`] once it has
     (the pins rule, Bebbcb8261c)."""
     with transaction_state(log):
+        if said := denial(_state(log), subject):  # the one writer of a rule's answer
+            raise AskRefused(f"the person denied this act ({said['id']}): no rule answers it")
         asked = request(log, cfg, subject=subject, digest=digest, text=text, command=command)
         answered = {
             "id": asked.id,

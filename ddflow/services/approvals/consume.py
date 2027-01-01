@@ -10,7 +10,7 @@ ask engine's record, and `engine.judge` re-verifies the answer's own proof.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,7 @@ class Decision:
     #: What the effect event records: who approved, by which channel and level, the digest.
     stamp: dict[str, Any] = field(default_factory=dict)
     ask_id: str = ""
+    use: str = ""  #: the id of the use `spend` recorded, for `give_back`
 
 
 def _route_repo(log) -> Path | None:
@@ -94,6 +95,8 @@ def _problem(
     # Not owner-gated: the digest binds the ACTION (verb, item, target, args, state), not the
     # actor, and `judge` below re-verifies the answer. A successor lane re-running the same act
     # may spend a predecessor's granted answer, so a dead agent does not orphan it (B86be969daf).
+    if said := row.get("denied_since"):
+        return f"the person has denied this act since ({said}): request a new approval"
     if row["state"] != ANSWERED:
         state = E.status(row, now)
         return f"{ask_id} is {state}" + (
@@ -145,8 +148,13 @@ def _looked_up(log, ask_id: str) -> dict | None:
     is NOT read here: it depends on a file outside the log, which the log's mark cannot vouch
     for, so `_judged` reads it where the verdict is made."""
     with log_view():
-        row = asks_of(view_state(log)).get(ask_id)
-    return dict(row) if row is not None else None  # a copy: an outer view moves its State
+        state = view_state(log)
+        row = asks_of(state).get(ask_id)
+        if row is None:
+            return None
+        said = E.denial(state, row["subject"])
+    # a copy: an outer view moves its State
+    return {**row, **({"denied_since": said["id"]} if said and said["id"] != ask_id else {})}
 
 
 def _judged(
@@ -203,7 +211,7 @@ def spend(
         now = clock.now_utc().timestamp() if now is None else now
         d = _judged(row, canon, ask_id, now=now, cfg=cfg)
         if d.ok:
-            log.append(
+            used = log.append(
                 "ask.consumed",
                 ask_id,
                 {
@@ -211,7 +219,29 @@ def spend(
                     **({"grade": d.stamp["grade"]} if "grade" in d.stamp else {}),
                 },
             )  # fmt: skip
+            d = replace(d, use=used.id)
+            _SPENT_HERE.add(used.id)
     return d
+
+
+#: The ids of the uses this process spent: it alone may give one back.
+_SPENT_HERE: set[str] = set()
+
+
+def give_back(log, ask_id: str, use: str, *, why: str) -> bool:
+    """Give back ``use`` (`Decision.use`) of ``ask_id``, spent by THIS process for an effect that
+    never happened, once it KNOWS that nothing happened. The use is spent first, so two runs never
+    share it and a killed one keeps it spent. What a wrong return could buy is bounded by the
+    approval's own digest (a review's holds the round's number). The approval's time to be used runs
+    on from its answer. False when that use is not there (given back already) or not this run's."""
+    with log_view(), log.decide_then_append(lambda: _looked_up(log, ask_id)) as row:
+        held = row["consumed"] if row is not None else []
+        if use not in _SPENT_HERE or not any(
+            (c["use"], c["by"]) == (use, log.agent_id) for c in held
+        ):
+            return False
+        log.append("ask.returned", ask_id, {"id": ask_id, "use": use, "why": why})
+    return True
 
 
 #: `--approval request`: the agent asks for the approval now (sites that must not file one on
@@ -241,8 +271,13 @@ def operator_gate(
     # `--approval request` is the agent deciding to ask a person: a standing auto-approval
     # must not answer for it, window or not (Bef8d328af3). Only when the agent has NOT named
     # "request" may a standing rule supply the person's stand-in stamp.
-    if approval_id != REQUEST and (
-        stamp := PO.apply(log, cfg, state, canon, reason=reason, consume=not defer, facts=facts)
+    said = E.denial(state, canon.subject())  # a person's no beats every standing rule
+    if (
+        approval_id != REQUEST
+        and not said
+        and (
+            stamp := PO.apply(log, cfg, state, canon, reason=reason, consume=not defer, facts=facts)
+        )
     ):
         return Decision(True, stamp=stamp, ask_id=stamp["ask"])
     if not approval_id and not auto:
@@ -273,6 +308,12 @@ def operator_gate(
             f"refusing: '{canon.verb}' is the operator's act; file a request with "
             "`ddflow approvals request`, have them approve it, then re-run with --approval ID.",
         )
+    no = (
+        f" The person denied this on {said['answered_at'][:10]} ({said['id']}): no standing rule "
+        "answers it until they approve it."
+        if said
+        else ""
+    )
     return Decision(
         False,
         "refusing: "
@@ -283,6 +324,7 @@ def operator_gate(
             chat=H.chat_t3(cfg),
             repo=_route_repo(log),
         )
-        + PO.pins_identity_note(state, cfg, canon),
+        + PO.pins_identity_note(state, cfg, canon)
+        + no,
         ask_id=filed.id,
     )

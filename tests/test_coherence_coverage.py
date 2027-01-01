@@ -27,8 +27,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _cli_helpers import run_cli_here as run_cli
 from coherence_exempt import _CONFIG, EXEMPT
-from conftest import run_cli
 from test_add_dedupe_cli import ADDS
 
 from ddflow.api import rules as R

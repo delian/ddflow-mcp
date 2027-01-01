@@ -57,9 +57,8 @@ a thin re-export at its old import path until its import-linter baseline is empt
 Which adapter serves a multi-adapter port is a config knob. A port with a dedicated section
 keeps its selector next to its reader -- `[flow].forge`, `[schedule].optimizer`,
 `[notify].channel` -- and the ports without one (`[adapters].platform`,
-`[adapters].lane_transport`) and the consent knobs of D-adapters-answers-2/3
-(`[adapters].network_consent`, `[adapters].managed_files_consent`,
-`[adapters].managed_files_backup`) live in `ddflow/config_sections/adapters.py`. The code
+`[adapters].lane_transport`) and the knobs of D-adapters-answers-2/3
+(`[adapters].network_consent`, `[adapters].managed_files_backup`) live in `ddflow/config_sections/adapters.py`. The code
 that reads them is `ddflow.services.adapters` (the bottom `ddflow.adapters` layer cannot
 import config, r-core-pure); a caller that must pick a `Platform`, a `Transport`, or honour
 consent asks it, and never imports the adapter at the call site.

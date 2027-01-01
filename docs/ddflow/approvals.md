@@ -14,8 +14,9 @@ it: [decisions/remote-approvals.md](decisions/remote-approvals.md),
    on by default), prints its id and names the route. An agent can also file one with
    `ddflow approvals request` (MCP: `ddflow_session action=ask`) or re-run with `--approval request`.
 2. You see it. `ddflow approvals list` (also `pending`, `show ID`) prints what ddflow rendered: the
-   canonical command, the state it applies to, the digest. The agent's own reason is quoted and cut
-   (`reason_chars`); it is never part of what you approve.
+   canonical command, the state it applies to, the digest. The agent's own reason is quoted, and it is never
+   part of what you approve: a list and the question put to you cut it at `reason_chars`, `show ID` has
+   the whole of it, also for what a standing rule approved or ddflow accepted by itself.
 3. You approve. At a terminal, over ssh included:
    `ddflow approvals approve ID --digest XXXXXXXX`, typing the first characters of the digest
    (`min_digest_chars`, default 8) so you cannot approve a request you did not read. Or in the agent's
@@ -102,6 +103,14 @@ every pending) request from the transcript, records the person's answer as their
 (`to AGENT: request ID answered by the operator: 'ANSWER'; spend it at once, usable for 1 h.`, the time left of the window recorded on the request, from `[approvals].use_ttl_s` when it was filed). It refuses a request that was not answered by a person, never approves anything, and an
 answer already recorded (by an earlier settle) is messaged again but not recorded twice.
 
+## Your no ends the matter
+
+When you deny a request, or revoke an approval, no standing rule, no retry count, no away window
+and no automatic baseline-red acceptance answers that act again: the same command, item and target
+(a gate inside a list of gates counts), whatever state of the tree the next request is of. An
+older approval of it that was not spent yet is refused too. It lasts until you approve a later
+request of the same act; the agent may still file one, and is told you said no.
+
 ## Standing rules (off by default, but one)
 
 `[approvals].policy` lists rules you switch on. One ships on: `skip_exhausted_rounds_triaged`
@@ -128,6 +137,8 @@ generated files). It needs three things from you, in the machine-local layer
 `[lease].shared_globs`. A recipe not on the list, a bare `pins regenerate` (every recipe), a recipe
 whose definition in the agent's tree differs from the primary checkout's, an agent that does not
 hold exactly one live work item, `--approval request` and a second use all ask you as before.
+`review_delta_triaged` is the rule for one more review: see
+[its section](#one-more-delta-review-off-by-default).
 `auto_approve_after_retries` answers the next filing after N refused ones and notifies you. Relayed
 consent (an agent's `--yes --reason "the operator said so"`) still works for a few operations until
 you list them in `require_approval`; each use is warned about.
@@ -153,6 +164,10 @@ approval for you): "let agents regenerate the generated pin files without asking
 (over MCP: `ddflow_configure` with the same key and value); change the list with
 `approvals.policy_pin_recipes`. Each use is `policy:pins_regenerate` in `ddflow approvals log` and
 `doctor`. It works inside the same standing window as the other rules. The window choice is not offered on a pins request itself: make it on a request of another routine command. Keep at least one of those (such as `complete.force`) in `standing_verbs`: with only `pins.regenerate` there, no request ever offers the choice, so the window cannot be opened.
+
+**While you are away.** An [away window](away.md) arms a few of these rules from a start to an end you
+choose, up to 72 hours or night after night, with one answer in chat. It needs no request of a routine
+command to answer first, and it does not change `policy`.
 
 ## The round-cap review skip (on by default)
 
@@ -193,6 +208,43 @@ stay free. A project or machine layer that already sets `policy` keeps exactly i
 replace, see above): add `skip_exhausted_rounds_triaged` to it to opt in, or set `policy = []` to
 turn every rule off.
 
+## One more delta review (off by default)
+
+When a gate's `[review].max_rounds` are used up, every further round asks you (`review.force`), also
+one that would only look at the fix of the last finding. `review_delta_triaged` lets an agent run that
+one round without you: `ddflow review <id> --gate <gate> --delta --force --reason "..."`. It grants a
+review, never a pass: the reviewer's verdict is what the gate records. The rule is consulted only when
+that command runs without `--approval`: `--approval request` always asks you, so an agent runs it plain
+first and adds `--approval request` only when that is refused. ddflow checks every condition
+itself, and the agent's reason and the text of its triage probes count for nothing:
+
+- the gate's review rounds are used up;
+- every finding of every earlier round has a verdict, and no failure recorded by hand is unanswered;
+- for every confirmed finding, a delta round already cleared it or a commit of the item, made after the
+  last round that raised it, changed the file it cites, to other content than that round saw. Not a
+  merge, not an uncommitted edit;
+- the round is a delta from the gate's last review, which covered its whole diff. Never the first
+  round, a full one, a combined one, or one with `--base`, `--commit`, `--branch` or `--chunk`;
+- every reviewer that may answer is of another model family than the author.
+
+It works only inside a window you opened, at most `policy_review_delta_rounds` times per item and gate
+(default 1, 0 for never) and never more than `policy_max_uses`. A round no reviewer replied to counts
+too. Each use is recorded as `policy:review_delta_triaged` and notifies you in `approvals log` and
+`doctor`. Otherwise you are asked as before, and the refusal says which condition did not hold.
+
+Two limits to know before you switch it on:
+
+- **"Fixed" means the file changed, not that the defect is gone.** ddflow cannot tell whether a commit
+  fixes a finding, so any change by the item to the cited file counts. The granted review judges it.
+- **Who the author is rests on a declaration.** The author's family is `[agent].family`, or without it
+  the model the agent named at `session start`. An agent that names a wrong model could make a reviewer
+  of its own family look like another's. Set `[agent].family` to take the agent's word out of it.
+
+Switch it on with two settings: add `review_delta_triaged` to `policy` and `review.force` to
+`standing_verbs` (each list replaces the one above it, so name everything you want). An agent's edit
+of either, or of the cap, needs your approval. The window choice says what the rule allows once both
+are set; making the choice does not switch the rule on.
+
 ## Limits, stated plainly
 
 - **Same user, same host.** The event log is a file the agent's user can write. On one uid an agent
@@ -203,6 +255,13 @@ turn every rule off.
   transcripts are writable by the agent's own user. They suit a solo operator who accepts that.
 - **T3 is rated L1 on a single-uid host** until a signer is pinned outside the repository; doctor
   says "no approval signer pinned". Signing is deferred; no key work is done in this phase.
+- **Who is a person.** A call is an agent's when it carries a marker (`--agent`, `DDFLOW_AGENT`,
+  `CLAUDECODE`), comes over MCP, gives `--approval`, or runs below a process whose environment has
+  `DDFLOW_AGENT` or `CLAUDECODE` (so `env -i` or `unset` does not make an agent a person). The limit:
+  this reads `/proc` (no check without it), a process detached from the agent's tree is not seen,
+  and a harness that sets neither variable is not seen. A terminal whose own parents carry a marker
+  (a `tmux` server an agent started, say) is refused too: the refusal names the variable and the
+  pid. `[agent].require_operator_token` closes what is left.
 - **An agent that relays "the operator agreed" is not an approval.** Only a recorded answer is.
 - Nothing here leaves the machine: no approval is sent to a service unless you configure a sink.
 

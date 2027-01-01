@@ -484,7 +484,11 @@ def cmd_review(a, c: Ctx) -> int:
 
 def _reviewers_detect(a, c: Ctx) -> int:
     out = A.reviewers_detect(
-        c.repo, write=a.write, shared=bool(getattr(a, "shared", False)), agent=c.requested_agent
+        c.repo,
+        write=a.write,
+        shared=bool(getattr(a, "shared", False)),
+        agent=c.requested_agent,
+        where=c.called_from,
     )
     if out.exit in (NOTHING, FAIL, REFUSED):
         print(out.reason, file=sys.stderr)
@@ -530,6 +534,7 @@ def _reviewers_add(a, c: Ctx) -> int:
         shared=bool(getattr(a, "shared", False)),
         person=not why,
         agent=c.cfg.agent.id,
+        where=c.called_from,
     )
     if out.exit != OK:
         print(out.reason, file=sys.stderr)

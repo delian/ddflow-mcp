@@ -9,6 +9,7 @@ from typing import Any
 from . import agent_brief as AB
 from . import gates as G
 from . import prompts as P
+from . import report_closing as RC
 
 
 def _bullets(lines: list[str]) -> str:
@@ -50,9 +51,9 @@ def _review_clause(rr: dict[str, Any]) -> str:
     return line
 
 
-def _gate_line(g: dict[str, Any]) -> str:
+def _gate_line(g: dict[str, Any], most: int = 12) -> str:
     who = g["model"] or g["by"]
-    line = f"{g['gate']}: {g['outcome']}"
+    line = f"{g['gate']}: {g['outcome']}{RC.last(g.get('history') or [])}"
     if g["model"] or g["reviewer"]:
         line += f" — reviewer {g['model'] or g['reviewer']} (family {g['family'] or 'unknown'})"
     elif who and g["outcome"] != "passed":
@@ -64,13 +65,16 @@ def _gate_line(g: dict[str, Any]) -> str:
     t = g.get("triage")
     if t:
         line += f", {G.triage_line(t)}"
+    if g.get("tests"):
+        line += f", {g['tests']}"
     if g.get("covered_by"):
         line += f" ({g['covered_by']})"
     if g["reason"]:
         line += f" — {g['reason']}"
     if g.get("earlier_tree"):
         line += f" [ran on an earlier tree: {g['earlier_tree']}]"
-    return line
+    past = RC.earlier(g.get("history") or [], most)
+    return f"{line}. {past[0].upper()}{past[1:]}" if past else line
 
 
 def _tests(d: dict[str, Any], shown_files: int) -> str:
@@ -109,6 +113,8 @@ def variables(d: dict[str, Any], test_files: int = 12) -> dict[str, str]:
     filed = [f"{b['id']} (bug{_open(b)}{_unlinked(b)}): {b['title']}" for b in f["bugs"]]
     filed += [f"{t['id']} (task{_open(t)}{_unlinked(t)}): {t['title']}" for t in f["tasks"]]
     filed += [f"{n['id']} ({n['kind']}{_unlinked(n)}): {n['title']}" for n in f.get("notes", [])]
+    filed += [f"{m['id']} (bug, matched{_open(m)}): {m['title']}" for m in f.get("matched", [])]
+    unknown = [RC.NOT_KNOWN, *filter(None, [f.get("refusals_unknown")])]
     return {
         "item": it["id"],
         "title": it["title"],
@@ -121,7 +127,7 @@ def variables(d: dict[str, Any], test_files: int = 12) -> dict[str, str]:
         "overrides": _bullets(d["overrides"]),
         "filed": _bullets(filed),
         "follow_ups": _bullets(d["follow_ups"]),
-        "not_done": _bullets(d["not_done"]),
+        "not_done": _bullets([*(d["not_done"] or ["none recorded"]), *unknown]),
     }
 
 

@@ -58,6 +58,8 @@ _SUBMODULE_OF = {
     "is_started": "_record",
     "new_session_id": "_record",
     "note": "_record",
+    "start_data": "_record",
+    "to_end": "_record",
     "open_sessions": "_record",
     "orphans": "_record",
     "plan_adoptions": "_record",

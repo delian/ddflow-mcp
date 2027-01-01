@@ -23,10 +23,14 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
 from ..infra import worktree as W
 from ..services.lanes import ended as EN
+from ..services.lanes import launch_template as T
+from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
+from ..services.session_note_report import SOFT_ERRORS
 from ..services.spawn import result as RS
 from . import spawn_run as SR
 from ._base import _load
+from .report import item_report
 
 
 def _git(repo: Path, cfg: Any, item: Any) -> RS.Git:
@@ -60,6 +64,27 @@ def _dropped(detail: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+def _report(repo: Path, item: str, agent: str) -> tuple[str, str]:
+    """(the item's report from the records, why there is none): without it the rest still counts."""
+    if not item:
+        return "", "the lane has no item"
+    try:
+        out = item_report(repo, item=item, agent=agent)
+    except SOFT_ERRORS as e:
+        return "", f"{type(e).__name__}: {e}"
+    return out.data.get("text") or "", out.reason
+
+
+def _known_errors(repo: Path, cfg: Any, template: str, harness: str) -> dict[str, str]:
+    """The lane's harness's ``ran_anyway_errors`` (the harness of its end record, else of its
+    template while it runs); {} when neither names a readable descriptor."""
+    if not harness:
+        templates, _ = T.load(repo / cfg.swarm.launch_templates_file, repo)
+        harness = templates[template].harness if template in templates else ""
+    desc = PR.descriptor(harness, repo) if harness else None
+    return dict(desc.headless.ran_anyway_errors) if desc and desc.headless else {}
+
+
 def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any] | None]:
     if not lane:  # `status` with no lane LISTS lanes; a result is always one lane's
         return O.failed("spawn.status", "name the lane (`ddflow spawn status` lists them)"), None
@@ -73,6 +98,7 @@ def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any
     ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
     item = st.items.get(data.get("item", ""))
     rows, whole = REG.read_events_checked(repo, lane)
+    report, why = _report(repo, item.id if item else "", agent)
     res = RS.build(
         data,
         rows,
@@ -82,7 +108,15 @@ def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any
         result_chars=cfg.spawn.result_chars,
         dropped=_dropped(data.get("detail", "")),
         events_readable=whole,
+        report=report,
+        report_why=why,
     )
+    known = _known_errors(
+        repo, cfg, data.get("template", ""), str((ended or {}).get("harness") or "")
+    )
+    res["ran_anyway"] = RS.ran_anyway(rows, known)
+    cut = bool(_dropped(data.get("detail", ""))) or not whole  # then the counts are lower bounds
+    res["ran_anyway_lines"] = [RS.ran_anyway_line(r, at_least=cut) for r in res["ran_anyway"]]
     return st_out, res
 
 

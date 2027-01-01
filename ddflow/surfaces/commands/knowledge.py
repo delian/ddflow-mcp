@@ -114,14 +114,18 @@ def cmd_job(a, c: Ctx) -> int:
             a.command,
             log_file=a.log or "",
             cwd=a.cwd or "",
+            again=a.again,
             agent=c.requested_agent,
         )
         msg = (
             out.reason
-            if out.exit
-            else f"job {out.data['id']} running as pid {out.data['pid']}; log {out.data['log']}"
+            or out.data.get("already")
+            or (f"job {out.data['id']} running as pid {out.data['pid']}; log {out.data['log']}")
         )
-        c.out(msg, out.body(("id", "pid", "log", "cwd")))
+        c.out(
+            msg,
+            out.body(("id", "pid", "log", "cwd", "already")),
+        )
         return out.exit
     if a.job_cmd == "add":
         out = AJ.job_add(
@@ -413,13 +417,15 @@ def _fix_task_tail(data: dict) -> str:
     never dressed as either."""
     gone = data.get("fix_task_removed", "")
     task, why = data.get("fix_task", ""), data.get("fix_task_kept", "")
+    moved = data.get("needs_moved") or {}
+    now = f"; {', '.join(moved['of'])} waits for {moved['to']} instead" if moved else ""
     if gone:
-        return f"\nfix task {gone} removed from the queue"
+        return f"\nfix task {gone} removed from the queue{now}"
     if data.get("fix_task_abandoned"):
         tree = data.get("fix_task_tree", "")
         return (
             f"\nfix task {data['fix_task_abandoned']} ended (abandoned) and released from "
-            f"your lease" + (f"; {tree}" if tree else "")
+            f"your lease{now}" + (f"; {tree}" if tree else "")
         )
     if not task or not why:
         return ""
@@ -500,6 +506,14 @@ def _on_item(d: dict) -> str:
     return f" on item {item}" if item else ""
 
 
+def _ended(d: dict) -> str:
+    """The session that ended, then what the end did with the event log and left uncommitted."""
+    lines = [f"ended {d['session']}" if d["session"] else "no open session of yours to end"]
+    if sha := d.get("events_committed"):
+        lines.append(f"event log committed as {sha[:10]}")
+    return "\n".join([*lines, *(d[k] for k in ("events_note", "dirty_files") if d.get(k))])
+
+
 def cmd_session(a, c: Ctx) -> int:
     if a.session_cmd == "start":
         out = A.session_start(
@@ -549,8 +563,12 @@ def cmd_session(a, c: Ctx) -> int:
         c.out(f"adopted {out.data['adopted']} orphan(s)", out.body(("adopted",)))
         return OK
     if a.session_cmd == "end":
-        A.session_end(c.repo, a.session, summary=a.summary or "", agent=c.requested_agent)
-        c.out("ended", {})
+        out = A.session_end(c.repo, a.session, summary=a.summary or "", agent=c.requested_agent)
+        if out.exit != OK:
+            print(out.reason, file=sys.stderr)
+            return out.exit
+        said = [k for k in ("events_committed", "events_note", "dirty_files") if k in out.data]
+        c.out(_ended(out.data), out.body(("session", *said)))
         return OK
     return FAIL
 

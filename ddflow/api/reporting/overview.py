@@ -15,6 +15,7 @@ from ...core.plain import plain
 from ...infra.log import EventLog, reads_once
 from ...services import gates as G
 from ...services import hostline as HL
+from ...services import lane_blocked as LBL
 from ...services import leasebreak as LBR
 from ...services import leases as L
 from ...services import mainwatch as MW
@@ -27,6 +28,7 @@ from ...views.markdown import may_hold_work, split_harness
 from .. import resume_lanes as RL
 from .._base import _load, events_or_read
 from ..lifecycle.planning import plan_for
+from .digest import waiting_line
 from .waitcycles import health_lines, wait_findings, wait_report, wait_rows
 
 
@@ -112,6 +114,34 @@ def _health(log, st, cfg, repo, cycles, rec, p, events=None) -> list[str]:
     lines = health_lines(log, st, cfg, repo, cycles, recoveries=rec, events=events)
     resumable = RL.status_line(repo, log, cfg, st, p, rec, events=events)
     return [*lines, resumable] if resumable else lines
+
+
+def _blocked_rows(repo, st, cfg) -> dict[str, list[str]]:
+    """`status`'s ``blocked_lanes`` key, only when there are any (`services.lane_blocked`)."""
+    at = time.time()
+    found = LBL.lines(LBL.shown(repo, st, cfg, at), at)
+    return {"blocked_lanes": found} if found else {}
+
+
+def _waiting(repo: Path, cfg, st, main) -> dict[str, Any]:
+    """What waits for the operator, each key only when something does: the queue's one line (OD-cli),
+    and every request with its answer form (RA-cli)."""
+    data: dict[str, Any] = {}
+    if waits := waiting_line(repo, cfg, st, main):  # OD-cli: only when something waits
+        data["operator_queue"] = waits
+    if approvals := V.waiting_for_a_person(st):  # RA-cli: only when a request waits
+        data["approvals_pending"] = [
+            {
+                "id": r["id"],
+                "verb": r["verb"],
+                "agent": r["requested_by"],
+                "digest": r["digest"],
+                "expires_at": r.get("expires_at", ""),
+                "answer": V.answer_form(r),
+            }
+            for r in approvals
+        ]
+    return data
 
 
 @reads_once  # the log is read from disk once per call (B7d27cdbbcf)
@@ -229,6 +259,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
             }
             for v in yield_vs
         ]
+    data.update(_blocked_rows(repo, st, cfg))
     cycles, alarms = wait_report(log, st, cfg, events)
     data.update(wait_rows(cycles, alarms))  # the structured form of the lines under Health
     health = _health(log, st, cfg, repo, cycles, rec, p, events=events)
@@ -256,18 +287,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
             "items": len({r["item"] for r in flagged}),
             "list": "ddflow gate list --refuted",
         }
-    if approvals := V.waiting_for_a_person(st):  # RA-cli: only when a request waits
-        data["approvals_pending"] = [
-            {
-                "id": r["id"],
-                "verb": r["verb"],
-                "agent": r["requested_by"],
-                "digest": r["digest"],
-                "expires_at": r.get("expires_at", ""),
-                "answer": V.answer_form(r),
-            }
-            for r in approvals
-        ]
+    data |= _waiting(repo, cfg, st, main)
     if st.highest_version:
         # Which ddflow versions have worked on this log, and the highest (the version stamp).
         data["ddflow_version"] = {
@@ -297,6 +317,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         "taken_over": {i: by for i, (_holder, by) in taken.items()},
         "contested": contested,
         "waiting": [WG.line(w) for w in waits],
+        "blocked_lanes": data.get("blocked_lanes", []),
         "yields": [LBR.yield_text(v) for v in yield_vs],
         "stranded": [x["text"] for x in stranded],
         "health": [*wait_findings(cycles, cfg, alarms), *health],
@@ -316,6 +337,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         "open_bugs": len(open_bugs),
         "refuted": len(flagged),
         "approvals": len(data.get("approvals_pending", ())),
+        "waits": data.get("operator_queue", {}).get("text", ""),
         "approvals_pending": data.get("approvals_pending", []),
         "release": release,
         "by_tag_lines": _by_tag_lines(data["by_tag"]) if by_tag else [],
@@ -489,7 +511,7 @@ def _bound(data: dict[str, Any]) -> None:
     # The by-tag view is a list too: a namespace with thousands of distinct values (an
     # `assignee:` label space) is exactly the unbounded answer Bd6aa9ffde9 is about, so
     # the bounded MCP path cuts it the same way (the first values, lowest tag first).
-    for key in ("wait_cycles", "wait_alarms"):  # present only when there are any
+    for key in ("wait_cycles", "wait_alarms", "blocked_lanes"):  # present only when there are any
         if len(data.get(key, ())) > STATUS_LIST_LIMIT:
             cut[key] = len(data[key])
             data[key] = data[key][:STATUS_LIST_LIMIT]

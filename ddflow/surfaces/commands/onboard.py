@@ -5,38 +5,8 @@ from __future__ import annotations
 import sys
 
 from ...api import onboard_run
-from ...api.onboard import STAGES
 from ..context import Ctx
 from ..render import emit_json
-
-
-def add_onboard_parser(sub) -> None:
-    ob = sub.add_parser(
-        "onboard",
-        help="run an onboarding stage: one report, propose by default "
-        "(status|preflight|legacy|memory|test-gate|verify|harness)",
-    )
-    ob.add_argument(
-        "stage",
-        nargs="?",
-        default="status",
-        choices=list(STAGES),
-        help="which stage (default status: the standing drift report)",
-    )
-    ob.add_argument(
-        "--apply",
-        action="store_true",
-        help="act on the stage's proposal (preflight/legacy/memory/harness)",
-    )
-    ob.add_argument(
-        "--accept",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="approve one named item (repeatable); without it, apply acts on everything "
-        "the report marked safe",
-    )
-    ob.set_defaults(fn=cmd_onboard)
 
 
 def cmd_onboard(a, c: Ctx) -> int:

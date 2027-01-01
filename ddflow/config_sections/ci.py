@@ -49,7 +49,7 @@ class CiConfig:
     )
     ruff_autofix: bool = knob(
         True,
-        doc="Whether the `ci` gate auto-corrects ruff lint/format drift it finds on an item's branch before it can merge. When a `ddflow ci run` for an item fails on the PRE-COMMIT ruff hooks (`ruff check`, `ruff format --check`) and this is on, the run also runs `ruff check --fix` then `ruff format` over the changed Python files in the item's own worktree and records the corrections (``reformatted``/``fixed`` files) in the gate evidence; the gate stays failed until the agent commits them and re-runs, so a file with drift cannot reach the merge (the recurring `git push` pre-commit failure, Bci-ruff-format-check-ci-lint-*). Ruff is run as `uv run ruff` when the project has a `uv.lock` (the pinned venv the `repo: local` hooks use), else as `ruff` when it is on PATH; with neither the correction is recorded unavailable. false: only report the failure.",
+        doc="Whether a `ddflow ci run` auto-corrects ruff lint/format drift it finds on an item's branch before it can merge. When a `ddflow ci run` you start for an item fails on the PRE-COMMIT ruff hooks (`ruff check`, `ruff format --check`) and this is on, the run also runs `ruff check --fix` then `ruff format` over the changed Python files in the item's own worktree and names each file it changed in its output, its log and the gate evidence; the gate stays failed until the agent commits them and re-runs, so a file with drift cannot reach the merge (the recurring `git push` pre-commit failure, Bci-ruff-format-check-ci-lint-*). Ruff is run as `uv run ruff` when the project has a `uv.lock` (the pinned venv the `repo: local` hooks use), else as `ruff` when it is on PATH; with neither the correction is recorded unavailable. `ddflow gate run <id> ci` never writes in the tree it judges: it names the commands to run. false: a `ci run` only names them too.",
     )
     pins_precheck: bool = knob(
         True,
@@ -186,6 +186,15 @@ class CiConfig:
         choices=CI_TESTS_SCOPES,
         strictest=("full", "every item's ci run takes the whole suite"),
     )
+    wide_change_paths: list[str] = knob(
+        factory=list,
+        doc="Globs of the files so widely used that a change to one needs one WHOLE-suite run before it merges (entry points such as setup or upgrade, the shared conftest.py): `ddflow merge` refuses the item until its ci gate passed on the whole suite (`ddflow gate run <id> ci --full`); every other ci run keeps its selection. It supersedes the deferral of D-deferred-full-suite-2026-12-01 for these changes only. Empty (default): no file is wide.",
+    )
+    wide_change_cut: int = knob(
+        0,
+        doc="The other measure of a wide change (see `wide_change_paths`): a change that leaves this many or more reached test files past the budget (`[gates].unit_tests_max_files`), or that reaches every test (a hub), needs that whole-suite run before it merges. 0 (default): not measured. A small value makes many merges slower and the machine busier.",
+        check=int_between(0, 1_000_000),
+    )
     suite_scope: str = knob(
         "auto",
         doc="How each ci / unit_tests suite is contained on this host (DX-ci-suite-cgroup-scope): auto | off | required. auto runs each suite in a transient systemd USER scope when `systemd-run` is on PATH and the user bus (`$XDG_RUNTIME_DIR`) is present -- a cgroup with a hard wall-clock cap (`RuntimeMaxSec` = the run's budget) and kill-on-owner-exit (`KillMode=control-group`, `systemctl --user stop`), which reaches children that left the process group -- and otherwise runs under the process-group watcher alone. required refuses the run (never runs uncontained) rather than fall back. off is the watcher alone. The scope's unit name is recorded in the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a scope that outlived its run. Never kills a live owner's suite: the scope's RuntimeMax is the run's own budget, and a stop is only issued by the run that owns it.",
@@ -261,6 +270,10 @@ class CiConfig:
             "tests/test_mcp_parity.py",
         ],
         doc="Test-file globs a selected `ddflow ci run` (see `tests_scope`) runs for EVERY item in addition to the tests its change reaches, plus any test file declaring `ALWAYS = True` at module level. They are the repo-wide guards and pins (the constants ratchet, the layering guard, golden snapshots, the setup-ops and loop transcripts, the README table pins, the tool budget, CLI/MCP parity: the ones that have broken main past a selection; measured about 30 s plus the loop transcript's one long test). Left out of the default for their cost, add them when they bite: `tests/test_architecture_guards.py` (18 s), `tests/test_compat*.py`, `tests/test_uc_surf_registry_rule_transcript.py` (37 s): their input is the whole code base, so no import closure can know a change affects them. Recorded in the gate evidence as `always` (count, files) and `always_s` (the seconds they cost); an empty closure still runs the whole suite (which holds them). Empty list: only the selection (and any `ALWAYS = True` file) runs.",
+    )
+    preflight: list[str] = knob(
+        factory=list,
+        doc="Globs of the cheap test files a `ddflow ci run` runs FIRST, on the merged tree: the static rules (a file size, a layout, a list that must be complete) that would otherwise fail a run after its selected tests. The run stops there and is failed only when a test fails that the base is shown to pass, or to fail with another text. Any other failure, and a check that gave no answer, is named and stops nothing. Files that passed are not run again by the later stages of a selected run. They are narrowed through the project's test runner, as `tree_guards` are. Empty list (default): no first checks.",
     )
     tree_guards: list[str] = knob(
         factory=lambda: ["auto"],

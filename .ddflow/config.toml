@@ -124,6 +124,26 @@ new = "UNPARSEABLE = (TypeError, OverflowError, OSError)"
 # Mutation (B-mut-ci-registry): `gate verify <item> ci` commits this to a scratch ref, so
 # `ddflow ci run` reads it at HEAD, and ruff must reject an unused import (F401).
 selected_lock_tests = 100
+# A change to one of these needs ONE whole-suite run on its final commit before it merges
+# (`ddflow gate run <id> ci --full`; CI-wide-change-full-run). Narrow on purpose, and no cut
+# measure: the operator wants few full runs (Qc7f55c410e).
+wide_change_paths = ["ddflow/api/setup/**", "ddflow/services/adopt/**", "ddflow/services/upgrade*", "ddflow/services/upgrade*/**", "ddflow/api/onboard.py", "ddflow/surfaces/commands/setup.py", "tests/conftest.py", "tests/_isolation.py", "conftest.py"]
+wide_change_cut = 0
+# The cheap static rules, first in every ci run: one that fails newly ends the run in seconds
+# (CI-static-preflight). About 15 s together at load 100. Only quick files belong here.
+preflight = [
+    "tests/test_file_size_ratchet.py",
+    "tests/test_constants_ratchet.py",
+    "tests/test_module_splits.py",
+    "tests/test_lifecycle_layout.py",
+    "tests/test_code_size_ratchet.py",
+    "tests/test_project_builder_ratchet.py",
+    "tests/test_wallclock_ratchet.py",
+    "tests/test_numeric_knob_ratchet.py",
+    "tests/test_config_layout.py",
+    "tests/test_architecture_import_contracts.py",
+    "tests/test_architecture_doc.py",
+]
 [gate.ci]
 pycache_python = ".venv/bin/python"
 

@@ -9,23 +9,26 @@ in, not on the way out: the log is committed, so a secret written once is leaked
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from collections.abc import Iterable
+from pathlib import Path
 
 from ...adapters import fs as FS
+from ...adapters.env import DEFAULT as ENV
 from ...config import Config
 from ...core import clock
 from ...core import ids as IDS
-from ...core.digest import content_digest
+from ...core.events import Event
 from ...core.redact.private import strip_private
 from ...core.redact_errors import PatternError, fail_closed_text
-from ...core.slug import safe_filename
-from ...infra.log import EventLog
+from ...infra.log import EventLog, _parse_lines, _sorted_unique
 from .. import harnessreg as HR
 from ..jobs import proc_start
 from ..logview import view_events
 from ..redact_report import redactor
+from ._caller import harness_here, harness_session_id, of_the_caller
 
 
 def redact(text: str, cfg: Config) -> tuple[str, int]:
@@ -67,6 +70,14 @@ def _cwd() -> str:
         return ""
 
 
+def start_data(cfg: Config, *, model: str = "", tool: str = "") -> dict:
+    """What every session start records: the harness is the one this process runs in, by which a
+    write without an id is told from another conversation's (`_caller`); "" when none is known."""
+    here = harness_here(cfg)
+    ident = here.id if here is not None else ""
+    return {"model": model, "tool": tool or ident, "cwd": _cwd(), "harness": ident}
+
+
 def start(
     log: EventLog,
     cfg: Config,
@@ -77,7 +88,7 @@ def start(
     mailbox: dict | None = None,
 ) -> str:
     sid = session_id or new_session_id(cfg, log.read_all())
-    data = {"model": model, "tool": agent_tool, "cwd": _cwd()}
+    data = {**start_data(cfg, model=model), "tool": agent_tool}
     if mailbox:
         data["mailbox"] = mailbox
     log.append("session.started", sid, data)
@@ -123,10 +134,31 @@ def process_started_at() -> float:
     return time.time() - max(0.0, age)
 
 
+def _lines_with(shard: Path, needle: bytes) -> bytes:
+    """The shard's lines that hold ``needle``."""
+    try:
+        data = shard.read_bytes()
+    except FileNotFoundError:
+        return b""
+    if needle not in data:
+        return b""
+    return b"\n".join(line for line in data.split(b"\n") if needle in line) + b"\n"
+
+
+def _events_of(log: EventLog, sid: str) -> list[Event]:
+    """The events of session ``sid``, as a whole read of the log has them. The prompt hook asks,
+    and a person waits for it: every shard is searched for the id, and only the lines that hold
+    it are parsed, which is what costs."""
+    needle = json.dumps(sid, ensure_ascii=False)[1:-1].encode()
+    lines = b"".join(_lines_with(shard, needle) for shard in log.shards())
+    return _sorted_unique([e for e in _parse_lines(lines)[0] if e.subject == sid])
+
+
 def _recorded_recently(
     log: EventLog,
     clean: str,
     *,
+    events: Iterable[Event] | None = None,
     window: float = DEDUPE_WINDOW_S,
     subject: str = "",
     auto_only: bool = False,
@@ -135,6 +167,7 @@ def _recorded_recently(
     """True when `clean` was already recorded as a prompt inside the window around `now`
     (default: the current time).
 
+    ``events`` are those to look among (default: all of the log).
     `subject` restricts the match to one session (a hook that fired twice for one
     conversation). `auto_only` restricts it to hook-captured prompts, for an AGENT's own
     record of words the hook already took. The window is an absolute distance in EITHER
@@ -145,7 +178,7 @@ def _recorded_recently(
     capture within the window is treated as the copy; the capture holds the same words, so
     no text is lost.
     """
-    for ev in view_events(log):
+    for ev in view_events(log) if events is None else events:
         if ev.kind != "session.prompt" or ev.data.get("text") != clean:
             continue
         if abs(_age_s(ev.ts, now)) > window:
@@ -202,36 +235,59 @@ def open_sessions(events: list, agent: str) -> list[str]:
     return sorted(live, key=lambda sid: last.get(sid, (0, "")), reverse=True)
 
 
+def _open(log: EventLog, events: list, sid: str, *, model: str, tool: str) -> None:
+    """Start session ``sid`` unless it is open; an ended one is resumed."""
+    data = start_data(_cfg_of(log), model=model, tool=tool)
+    if not is_started(events, sid):
+        log.append("session.started", sid, data)
+    elif _is_ended(events, sid):
+        log.append("session.started", sid, {**data, "resumed": True})
+
+
+def _of_the_caller(log: EventLog, events: list) -> tuple[str, str, bool]:
+    """(session, how it was found, whether it is open) of a caller that gave no id; "" = none."""
+    live = open_sessions(events, log.agent_id)
+    literal = (ENV.get("DDFLOW_SESSION_ID") or "").strip()
+    if literal and literal in live:
+        return literal, "harness", True
+    return of_the_caller(_cfg_of(log), events, live, ENV.snapshot())
+
+
+def to_end(log: EventLog, session_id: str = "") -> str:
+    """The session an end closes: the caller's id, else its own open session; "" when it has none
+    open (nothing is opened just to be closed)."""
+    if session_id.strip():
+        return session_id.strip()
+    sid, _how, is_open = _of_the_caller(log, view_events(log))
+    return sid if is_open else ""
+
+
 def resolve(
-    log: EventLog, session_id: str = "", *, model: str = "", tool: str = ""
+    log: EventLog, session_id: str = "", *, model: str = "", tool: str = "", opens: bool = True
 ) -> tuple[str, str]:
     """The session a prompt or note belongs to, and how it was found.
 
     explicit (the caller's id) / harness (the session the prompt hook keys on, named by
-    the environment) / latest (this agent's most recently active open session) / implicit
-    (nothing open: a new session, marked implicit in its start event). Never empty.
+    the environment) / latest (this agent's most recently active open session, never the
+    conversation of another harness than the caller's) / implicit (nothing open: a new session,
+    marked implicit in its start event). Never empty. ``opens`` False leaves a harness session
+    that is not open to the caller, who opens it once it has something to write.
     """
     if session_id.strip():
         return session_id.strip(), "explicit"
     events = view_events(log)  # inside `log_view`: only what was appended (`adopt` holds the lock)
-    live = open_sessions(events, log.agent_id)
-    literal = os.environ.get("DDFLOW_SESSION_ID", "").strip()
-    if literal and literal in live:
-        return literal, "harness"
-    for var in HR.session_env_vars():
-        hid = harness_session_id(os.environ.get(var, ""))
-        if hid and hid in live:
-            return hid, "harness"
-    if live:
-        return live[0], "latest"
+    sid, how, is_open = _of_the_caller(log, events)
+    if sid:
+        if opens and not is_open:
+            _open(log, events, sid, model=model, tool=tool)
+        return sid, how
     sid = new_session_id(_cfg_of(log), events)
     log.append(
         "session.started",
         sid,
         {
-            "model": model,
-            "tool": tool or HR.detect(os.environ),
-            "cwd": _cwd(),
+            **start_data(_cfg_of(log), model=model),
+            "tool": tool or HR.detect(ENV.snapshot()),
             "implicit": True,
         },
     )
@@ -298,8 +354,10 @@ def prompt(
     *,
     item: str = "",
     relayed_by: str = "",
+    opens: bool = False,
 ) -> int:
-    """Record one operator prompt verbatim (after redaction). Returns redaction count.
+    """Record one operator prompt verbatim (after redaction). Returns redaction count. ``opens``
+    starts or resumes the session first, when it is not open and the prompt is written.
 
     Not written again when the prompt hook already captured the same words a moment ago.
 
@@ -312,33 +370,14 @@ def prompt(
     clean, n = redact(text, cfg)
     if _recorded_recently(log, clean, auto_only=True):
         return n
+    if opens:
+        _open(log, log.read_all(), session_id, model="", tool="")
     log.append(
         "session.prompt",
         session_id,
         {"text": clean, "item": item, "relayed_by": relayed_by, "redactions": n},
     )
     return n
-
-
-def harness_session_id(raw: str) -> str:
-    """The ddflow session id for a harness's own session id (one session per conversation)."""
-    raw = str(raw)
-    if not raw:
-        return ""
-    safe = safe_filename(raw, repl="", max=48)
-    if safe == raw:
-        return f"h-{raw}"
-    # Sanitising or truncating changed the raw (or emptied it). Digest the FULL raw: the
-    # 64-hex suffix makes the id longer than any clean id (`safe == raw` caps at 48), so a
-    # sanitised id can never collide with the clean id that spells its digest back, and an
-    # id like '///' that sanitises to nothing still gets a non-empty id. (`surrogatepass`
-    # keeps a lone-surrogate harness id, e.g. from a surrogateescape-decoded env var, from
-    # raising here.)
-    return (
-        f"h-{safe}-{content_digest(raw, errors='surrogatepass')}"
-        if safe
-        else f"h-{content_digest(raw, errors='surrogatepass')}"
-    )
 
 
 def capture_prompt(
@@ -368,21 +407,17 @@ def capture_prompt(
     clean, n = redact(text, cfg)
     if not clean.strip():  # nothing but a <private> span: no record, no session
         return "empty"
-    sid = harness_session_id(harness_id) or resolve(log, model=model, tool=tool)[0]
-    events = log.read_all()
+    if sid := harness_session_id(harness_id):
+        events = _events_of(log, sid)
+    else:  # whose it is takes the whole log, so that decides the rest too
+        sid = resolve(log, model=model, tool=tool, opens=False)[0]
+        events = [e for e in log.read_all() if e.subject == sid]
     now = time.time()
     fired = now if fired_at is None else min(now, max(fired_at, now - HOOK_START_MAX_S))
-    if _recorded_recently(log, clean, window=DOUBLE_FIRE_S, subject=sid, now=fired):
+    if _recorded_recently(log, clean, events=events, window=DOUBLE_FIRE_S, now=fired):
         return "duplicate"
     # Only a prompt that is accepted opens or reopens its session: a duplicate firing must not.
-    if not is_started(events, sid):
-        log.append("session.started", sid, {"model": model, "tool": tool, "cwd": _cwd()})
-    elif _is_ended(events, sid):  # a prompt on an ended session reopens it
-        log.append(
-            "session.started",
-            sid,
-            {"model": model, "tool": tool, "cwd": _cwd(), "resumed": True},
-        )
+    _open(log, events, sid, model=model, tool=tool)
     log.append("session.prompt", sid, {"text": clean, "item": "", "redactions": n, "auto": True})
     return "recorded"
 

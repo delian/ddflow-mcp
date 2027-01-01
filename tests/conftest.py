@@ -8,7 +8,9 @@ import time
 from contextvars import Context, ContextVar
 from pathlib import Path
 
+import _cli_server
 import _gitquiet
+import marked_ancestors_seam
 import pytest
 from _cli_helpers import RUN_CLI_TIMEOUT_MAX_S, RUN_CLI_TIMEOUT_S, _text, run_cli, run_setup  # noqa: F401
 
@@ -40,6 +42,17 @@ os.environ["GIT_CEILING_DIRECTORIES"] = os.pathsep.join(_ceilings)
 # The suite-side owner watchdog (DX-ci-suite-owner-watchdog): registered for every session but
 # inert unless `ddflow ci run` handed it an owner pid and a deadline in the environment.
 pytest_plugins = ("ddflow.services.ci.owner_watchdog",)
+
+
+@pytest.fixture(autouse=True)
+def _real_processes_where_the_process_is_tested(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork server is not used by a test that is about the process (`_cli_server.REAL_PROCESS_FILES`)."""
+    if request.node.get_closest_marker("real_process") or _cli_server.real_process_file(
+        request.path.name
+    ):
+        monkeypatch.delenv(_cli_server.ENABLE_ENV, raising=False)
 
 
 def dedupe_sys_path(path: list[str]) -> int:
@@ -239,6 +252,17 @@ def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _a_merge_requires_no_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[merge].checks`` (default ci, unit_tests) refuses a merge whose checks never ran;
+    a test about landing something else would have to record both first. So no item owes one in
+    this process; `run_cli` says the same to a person's landing (`_cli_helpers.LANDS_UNCHECKED`).
+    A FAILED ci refuses here too. tests/test_merge_unrun_checks.py turns both back on."""
+    from ddflow.services import merge_force
+
+    monkeypatch.setattr(merge_force, "unsettled_checks", lambda *_a, **_k: [])
+
+
+@pytest.fixture(autouse=True)
 def _no_auto_integrator(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[merge_queue].auto_run`` (default on) starts a detached integrator when a release is
     accepted; the suite's release tests run ``queue run`` themselves and must not race a
@@ -314,9 +338,13 @@ def pytest_configure(config: pytest.Config) -> None:
     lists see the scrubbed environment, not a lane's."""
     for var in CALLER_IDENTITY_VARS:
         os.environ.pop(var, None)
+    marked_ancestors_seam.install()  # or an agent's suite could never act as the person
     config.addinivalue_line(
         "markers",
         "reads_shared_timings: may read the test durations of this machine from the real project",
+    )
+    config.addinivalue_line(
+        "markers", "real_process: `run_cli` starts a process even with the fork server on"
     )
 
 

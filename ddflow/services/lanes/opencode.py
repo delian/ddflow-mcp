@@ -48,6 +48,7 @@ from ..lane_driver import (
 from ..lane_headless import ProcessHeadless
 from ..swarm import conformance as cf
 from ..swarm import lanehooks as LH
+from . import ended as EN
 from . import endpoint as E
 from . import isolation as ISO
 from . import mcp_timeout
@@ -115,16 +116,23 @@ STREAM_RULES = (
     {"when": {"path": "type", "equals": "tool_use"}, "emit": "tool",
      "fields": {"name": "part.tool", "action": "part.state.input.action",
                 "error": "part.state.error", "output": "part.state.output",
-                "status": "part.state.status"}},
+                "status": "part.state.status"},
+     # 2.x Code Mode: the tools its `execute` ran (ddflow's among them) are only listed here
+     "expand": {"path": cf.NESTED_CALLS, "whole": ["output"],
+                "fields": {"name": "tool", "action": "input.action", "status": "status"}}},
     {"when": {"path": "type", "equals": "step_finish"}, "emit": "usage",
-     "fields": {"tokens": "part.tokens.total", "cost": "part.cost"}},
+     "fields": {**EN.STEP_TOKEN_PATHS, "cost": "part.cost"}},
     # the model's prose (SW-live-smoke: `text` carries it). Every prose line settles: the newest is
     # the final message `spawn status --result` returns (AA-ext-final-text); a reader of a lane that
     # is still running gets its latest prose, with the result's `over` false until the lane ends
     {"when": {"path": "type", "equals": "text"}, "emit": "settled",
      "fields": {"text": "part.text"}},
-    {"when": {"path": "type", "equals": "error"}, "emit": "error",
+    # Kilo (and 1.x) nest the message under `data`; opencode 2.x has it on `error` itself. A rule
+    # tests one path, so these come after every other type: stray error data reclassifies none
+    {"when": {"path": "error.data.message", "exists": True}, "emit": "error",
      "fields": {"message": "error.data.message"}},
+    {"when": {"path": "type", "equals": "error"}, "emit": "error",
+     "fields": {"message": "error.message"}},
 )  # fmt: skip
 
 
@@ -175,7 +183,14 @@ def select(
     return unavailable(f"none of {list(binaries)} is installed (PATH, {list(extra_dirs)})")
 
 
-def instructions(agent: str, item: str, worktree: Path, *, ask_wait_s: int = 90) -> str:
+def instructions(
+    agent: str,
+    item: str,
+    worktree: Path,
+    *,
+    ask_wait_s: int = 90,
+    ran_anyway: Mapping[str, str] | None = None,
+) -> str:
     return _tpl.DEFAULT.render_from(
         paths.package_dir() / "templates",
         "harness/opencode/instructions.md.j2",
@@ -183,6 +198,7 @@ def instructions(agent: str, item: str, worktree: Path, *, ask_wait_s: int = 90)
         item=item,
         worktree=str(worktree),
         ask_wait_s=ask_wait_s,
+        ran_anyway={e: b for e, b in (ran_anyway or {}).items() if e},
     )
 
 
@@ -490,9 +506,13 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
                    allow_unverified_harness=allow_unverified)  # fmt: skip
     if isinstance(ep, Result):
         return ep
+    desc = descriptor if descriptor is not None else harnessreg.get(b.name)
+    ran_anyway = desc.headless.ran_anyway_errors if desc and desc.headless else {}
     instr = write_instructions(
         home,
-        instructions(agent, item, worktree, ask_wait_s=conf.agent.ask_wait_s),
+        instructions(
+            agent, item, worktree, ask_wait_s=conf.agent.ask_wait_s, ran_anyway=ran_anyway
+        ),
     )
     eff = _effective_mcp(b.name, descriptor)
     _merge_config(

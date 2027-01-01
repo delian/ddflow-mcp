@@ -129,7 +129,9 @@ def _schema_problem(edit: Edit, text: str, path: Path, *, layer: str = "file") -
     return ""
 
 
-def _human_removed(repo: Path, edit: Edit, prev: str, text: str, layer: str) -> str:
+def _human_removed(
+    repo: Path, edit: Edit, prev: str, text: str, *, local: bool, tree: Path | None
+) -> str:
     """The refusal for an edit that REMOVES a human-approval gate from a pipeline, or "".
 
     Refusing the FLAG was not enough. `workflow drop <human-gate>` took the checkpoint out
@@ -137,11 +139,15 @@ def _human_removed(repo: Path, edit: Edit, prev: str, text: str, layer: str) -> 
     by omission, and the local file is read after the committed `gates.toml`, so an
     appended `[gates] task_pipeline` there could drop it on this machine with nothing in
     any diff to show it. Checked on the RESULT, for every kind of edit, at the choke point.
+    A gate is human when the primary or the ``tree`` being written says so.
     """
-    local = layer == "local"
     removed = sorted(
-        _guarded_human_gates(repo, prev, local=local)
-        - _guarded_human_gates(repo, text, local=local)
+        {
+            gate
+            for where in (None, tree)
+            for gate in _guarded_human_gates(repo, prev, local=local, tree=where)
+            - _guarded_human_gates(repo, text, local=local, tree=where)
+        }
     )
     if not removed:
         return ""
@@ -173,7 +179,9 @@ def _gate_problem(prev: str, text: str) -> str:
     return (KeyRefused if any(isinstance(m, KeyRefused) for m in said) else str)("; ".join(said))
 
 
-def _workflow_refusal(repo: Path, before: set[str], text: str, layer: str) -> str:
+def _workflow_refusal(
+    repo: Path, before: set[str], text: str, *, local: bool, tree: Path | None
+) -> str:
     """The refusal for problems an edit INTRODUCES into the workflow (`workflow.check`), or "".
 
     `workflow.check` is the MEANING; `Config.check` the SCHEMA. Without it
@@ -181,7 +189,7 @@ def _workflow_refusal(repo: Path, before: set[str], text: str, layer: str) -> st
     requirement `ddflow workflow` then reports as a problem. Only NEW problems are
     refused, so a config already broken can still be repaired by the tool that reports it."""
 
-    introduced = sorted(_workflow_problems(repo, text, local=layer == "local") - before)
+    introduced = sorted(_workflow_problems(repo, text, local=local, tree=tree) - before)
     if not introduced:
         return ""
     return (
@@ -220,14 +228,15 @@ def _result_problem(
             return str(exc)
         return ""
     local = layer == "local"
-    before = _workflow_problems(repo, prev, local=local) if guards.workflow else set()
+    tree = None if local else path.parent.parent
+    before = _workflow_problems(repo, prev, local=local, tree=tree) if guards.workflow else set()
     if problem := _schema_problem(edit, text, path, layer=layer):
         return problem
     if new_range := _new_range_problems(repo, prev, text, local):
         return KeyRefused(_range_refusal(new_range))
     return (
         _gate_problem(prev, text)
-        or _human_removed(repo, edit, prev, text, layer)
+        or _human_removed(repo, edit, prev, text, local=local, tree=tree)
         or KeyRefused(
             AG.problem(
                 _parsed(prev),
@@ -236,7 +245,9 @@ def _result_problem(
                 operator=operator,
             )
         )
-        or (_workflow_refusal(repo, before, text, layer) if guards.workflow else "")
+        or (
+            _workflow_refusal(repo, before, text, local=local, tree=tree) if guards.workflow else ""
+        )
     )
 
 
@@ -291,8 +302,8 @@ def apply_edit(
     file reaches the project through the caller's branch, so writing the primary's copy from
     a worktree dirtied the primary and left that branch with nothing (B542ea15064). The
     machine-local layer is one per machine and is always ``repo``'s. Every judgement is the
-    one a write in the primary gets: the result is judged from its text, against ``repo``'s
-    gate table and local layer, and reviewer trust reads the tree being written.
+    one a write in the primary gets: the result is judged from its text, against the gates of
+    the tree being written and ``repo``'s local layer; reviewer trust reads that tree too.
 
     ``layer`` is `"file"` (the committed `.ddflow/config.toml`, which every clone gets) or
     `"local"` (the git-ignored `.ddflow/local/config.toml`: this machine's endpoints, hosts

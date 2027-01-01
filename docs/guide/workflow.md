@@ -187,6 +187,7 @@ placement: 1 shown, left out: 0
 |---|---|---|
 | `done` | Finished items that overlap, with their landed paths | the item table |
 | `open` | Open, running and blocked items that overlap: phase, wave, holder, and a proposed relation (`duplicate?`, `depend-on?`, `extend?`, `neighbour`) | the item table, live leases |
+| `feature` | For the phase the request matches (or `--phase`): all its tasks, what is left first; what can start as far as needs, leases and files go (free lanes are `ddflow next`'s to say); what each waits for, blockers in other phases too; the decisions the tasks cite; for finished tasks the recorded commit, whether the base holds it, whether it was reverted, and whether its files are still there. A commit shows that something landed, not that it works. `[intake].feature_rows` caps the tasks and `landing_items` the commits looked up; what is over a cap is counted or reads "not checked" | the item table, live leases, git once for all commits |
 | `guidance` | Binding rules and decisions first, then lessons, memories and research notes | the retrieval call `claim` and `recall --item` use, given the neighbours' globs |
 | `direction` | Goals and intent | `unavailable` until a project has such records |
 | `bugs` | Open and recently fixed bugs on the text or filed against a neighbour | the bug table |
@@ -412,6 +413,10 @@ An umbrella is never offered as ready (its children are), and cannot complete wh
 descendant at any depth is unfinished. An *abandoned* child counts as settled, so a
 sub-task you decide against does not hold its parent open forever.
 
+An item tagged `operator-gated` is the exception: its own run is its work, so finished
+sub-tasks neither complete it nor offer to. It stays blocked until the operator gives the
+go-ahead (`ddflow claim <id> --approval request`), and then completes on its own gates.
+
 **Restarting an abandoned item.** `abandon` records that work will not resume, and there is no
 separate reopen verb: the item is taken up again by claiming it. `ddflow claim <id>` on an
 abandoned item restarts it (a DONE item is refused without `--force`; an abandoned one is not).
@@ -457,7 +462,10 @@ ddflow job end J3f2 --note "loss 0.12, ckpt in out/"         # refused while it 
 A launched job runs in the item's worktree, in a session of its own and, where systemd
 can run one, in a transient systemd user scope of its own (`[lanes].job_unit`; see "What a
 detached job survives" below), and appends its exit code to its log so a run nobody watched
-still says how it ended. Liveness is computed, not
+still says how it ended. The same command for the same item, run again while the first job
+still runs (or within a minute of its start, once it exited 0), starts nothing and answers with
+the first job: a caller told that its call failed cannot start the work twice. Ask for a second
+copy with `--again` (MCP `again: true`). Liveness is computed, not
 stored: a zombie is not alive, and a reused pid is caught by the process start time.
 `ddflow job add --pid` registers a process started some other way. Every `brief` lists
 jobs not yet recorded as ended — "WAIT, do not start it again" for a running one. Running
@@ -958,6 +966,10 @@ what changed still runs, below, and where only `ci` can run that test, `ci` does
   unless a test needs to run (below); a docstring-kind edit keeps the scoped selection. A shebang,
   a file mode, a symlink, a new file, or any uncommitted work is behaviour too: the full
   pipeline applies.
+* **After the merge** the same rules judge exactly the commits that landed: the branch `ddflow merge`
+  landed and what the landing did to the base, whatever a checkout holds by then. A landing recorded
+  by hand (`update --landed`), a pull request, or a change of which a part was on the base before
+  is judged as code, and `complete` asks for every gate.
 * **Unless a test reads what changed.** A document, template, golden or the README a test
   opens by its path (a test in any language: Python tests by the reads index, every test file,
   by `test_*`, `*_test.*`, `*.spec.*` or a `tests/` directory, by spelling the path or its base
@@ -1582,8 +1594,8 @@ part that matters.
   directory or node-id argument, which is also what `pytest "${files[@]}"` becomes when the
   array is empty (the hook cannot expand a variable, so a bare `$var` is no target), and
   what `-k`/`-m` alone leave, since they narrow what runs, not what is collected. The
-  refusal names `ddflow tests` (what your change reaches), `ddflow ci run` and
-  `ddflow gate run <item> unit_tests`. An explicit target is never refused: `pytest tests/`
+  refusal names `ddflow tests --item <item>` (what your change reaches) and the item's own
+  `ci` and `unit_tests` gates, and says that the whole suite is not an item's to run. An explicit target is never refused: `pytest tests/`
   (the gate runner's own command, or a deliberate whole-suite run), any file, `file::node`,
   `--collect-only`, `--help`, `xargs -r pytest`. `DDFLOW_HOOKS_ALLOW=pytest` lifts it for a
   session (`all` lifts every guard). It guards agents' Bash, not the operator's terminal.
@@ -1612,8 +1624,8 @@ part that matters.
   not judged as a write.
 * **One hook entry point for every agent**: `ddflow hooks run <event> --harness <id>`,
   where `<event>` is one of the canonical lifecycle events (`session_start`, `prompt`,
-  `pre_tool`, `post_tool`, `pre_compact`, `stop`, `session_end`) and `<id>` is an agent's
-  descriptor in `ddflow/harnesses/`. The agent's JSON goes in on stdin and is read in that
+  `pre_tool`, `post_tool`, `pre_compact`, `stop`, `subagent_stop`, `session_end`) and `<id>`
+  is an agent's descriptor in `ddflow/harnesses/`. The agent's JSON goes in on stdin and is read in that
   agent's own dialect (Claude's `session_id`, Copilot's `sessionId`, Cursor's
   `conversation_id`, Cline's `taskId`...); the reply is shaped the way that agent's hook
   contract accepts it (plain stdout for Claude Code and Codex, `additionalContext` JSON for

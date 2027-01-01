@@ -15,9 +15,12 @@ from typing import Any
 from ...core.clock import parse_ts
 from .. import logblobs as LB
 
+#: What the one who reads a deferred result does: a lane took it for a request to run the suite
+#: (Bccb3adbd24).
+GO_ON = "nothing more to run here: go on with the next gate"
 REASON = (
     "the whole suite is deferred to the scheduled run ([ci].full_suite_interval_s): this run "
-    "passed the guards and the tests it could name, and awaits that run"
+    f"passed the guards and the tests it could name, and awaits that run; {GO_ON}"
 )
 
 
@@ -35,7 +38,37 @@ def cut_reason(scope: Mapping[str, Any]) -> str:
     return (
         f"{cut_counts(reached, reached - cut, cut)} at the budget ([gates].unit_tests_max_files): the "
         "tests it ran passed, the cut ones await the scheduled whole-suite run "
-        "([ci].full_suite_interval_s)"
+        f"([ci].full_suite_interval_s); {GO_ON}"
+    )
+
+
+def unchosen_reason(scope: Mapping[str, Any]) -> str:
+    """Why a run that chose no test for its change is no ordinary partial ("" when it chose one). A
+    file the change reaches may have run all the same, with the checks that every change runs (the
+    guards, the whole-tree checks): it is counted. This comes first: the report keeps the first `[session].report_note_chars`."""
+    why = str(scope.get("unchosen") or "")
+    if not why:
+        return ""
+    reached, left = int(scope.get("reached") or 0), int(scope.get("cut") or 0)
+    return (
+        f"NO TEST WAS CHOSEN FOR THIS CHANGE: of {reached} test file(s) it reaches, {left} did not "
+        f"run and {reached - left} ran with the checks every change runs, because {why}. Whether the change works, the "
+        f"scheduled whole-suite run has to show ([ci].full_suite_interval_s); {GO_ON}"
+    )
+
+
+def narrowed_reason(scope: Mapping[str, Any]) -> str:
+    """What a run says whose tests are a choice among many more ("" for any other): it judged a
+    part, and the whole suite judges the change."""
+    why = str(scope.get("narrowed") or "")
+    if not why:
+        return ""
+    return (
+        f"ONLY PART OF WHAT THIS CHANGE CAN BREAK WAS RUN: {int(scope.get('selected') or 0)} test "
+        f"file(s) chosen, {int(scope.get('cut') or 0)} of the {int(scope.get('reached') or 0)} it "
+        f"reaches not run, because {why}. Chosen first are the changed and declared tests, then "
+        "those that failed most often before. The scheduled whole-suite run judges the rest "
+        f"([ci].full_suite_interval_s); {GO_ON}"
     )
 
 
@@ -48,7 +81,10 @@ def settle_deferred(outcome: str, scope: Mapping[str, Any] | None) -> tuple[str,
     """``(outcome, reason)`` of a ci run: a pass of a deferred run is partial; a failure, an
     unavailable run and every ordinary run keep their outcome."""
     if outcome == "passed" and is_deferred(scope):
-        return "partial", cut_reason(scope or {}) or REASON
+        scope = scope or {}
+        return "partial", narrowed_reason(scope) or unchosen_reason(scope) or cut_reason(
+            scope
+        ) or REASON
     return outcome, ""
 
 
@@ -98,6 +134,14 @@ def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
         return is_deferred(LB.value(ev, "ci_scope"))
     # ran nothing and left it all, or passed the tests it could name and left the rest
     return ev.get("scope") == "deferred" or ev.get("deferred") is True
+
+
+def settled_by_run(cfg: Any, item: Any, gate: str) -> bool:
+    """Whether the scheduled whole-suite run, and nobody else, settles ``item``'s partial ``gate``: it
+    awaits that run, and one is still scheduled (with the deferral off nothing would ever settle it).
+    `complete` excuses such a gate, and `gate status` does not name it as the next step."""
+    ours = gate in ("ci", "unit_tests")  # the only ones it settles (`gates_to_settle`)
+    return ours and cfg.ci.full_suite_interval_s > 0 and awaits_deferred_run(item, gate)
 
 
 def leaves_suite_to_run(item: Any) -> bool:

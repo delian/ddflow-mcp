@@ -36,6 +36,33 @@ Switch it off for the project with `ddflow config gates.unit_tests_reads_index o
 machine with `--local`, per run with `DDFLOW_GATES_UNIT_TESTS_READS_INDEX`, or over MCP with
 `ddflow_configure`. Prompt example: "do not select tests by the files they read" is that command.
 
+## The first checks
+
+A change that breaks a static rule (a file one line too long, a constant nobody listed) fails its
+run whatever the other tests say. `[ci].preflight` names the test files of such rules, by glob, and
+every `ddflow ci run` runs them first, on the branch merged with its base:
+
+```toml
+[ci]
+preflight = ["tests/test_file_size_ratchet.py", "tests/test_*_layout.py"]
+```
+
+- A failing test that the base is shown to pass, or to fail with another text, ends the run there:
+  ci is failed, and no other test has run.
+- A failure the base has too, with the same text, is named and stops nothing.
+- Any other failure stops nothing either (the base does not have the test, or could not be asked):
+  the run goes on, runs the check again and is failed by it.
+- A check that gives no answer (it does not import, it holds no test) is said and stops nothing.
+- Neither is a pass: such a file runs once more among the later stages, and the run's outcome counts
+  it as it counts any other check.
+- Files that passed are not run again by the later stages of a selected run. (A whole-suite run is
+  one command, and runs them with all the rest.)
+- They run within the time of the run (`[ci].timeout_s`, or `--timeout`), and it pays for them.
+
+Name only what is quick: these files run in every ci run, before anything else. The list is empty by
+default. It takes test files only: a cheap check that is a command (`go vet`) cannot run first yet. In
+`tree_guards_command` it is part of every run, but after the tests, so it does not end a run early.
+
 ## A selection over the budget is not a pass
 
 `[gates].unit_tests_max_files` (default 100; 0 = no bound) bounds how many of the reached test
@@ -45,14 +72,41 @@ tested the change, so it is never recorded `passed`:
 * `ci`: when its tests pass, the gate is `partial` and the item awaits the scheduled whole-suite
   run (`[ci].full_suite_interval_s`), which settles it to passed or failed and files a bug for
   what it finds. The gate's reason and `ddflow gate status` say `N test file(s) reached, R run,
-  C cut`; the evidence has `reached`, `selected`, `cut` and the cut files. With the scheduled run
-  off (`full_suite_interval_s = 0`) there is no later run to owe them to and the whole suite runs.
+  C cut`; the evidence has `reached`, `selected`, `cut` and the cut files. Nothing is to be run
+  again: `gate status` names the next gate that is still owed. With the scheduled run off
+  (`full_suite_interval_s = 0`) there is no later run to owe them to and the whole suite runs.
 * `unit_tests`: it is `covered` by the ci run only when every reached test ran there. After a ci
   that awaits the scheduled run it awaits that run too; otherwise it runs the tests past the
   budget as well.
 
+A whole-suite ci on this very tree that is `partial` only because the base fails the same tests
+(baseline-red) is not run a second time by `unit_tests` either. The gate then has ci's outcome:
+`partial`, never `passed`, and it is accepted or not on the measurement ci made. A test that failed
+in `unit_tests` after that ci is run again all the same.
+
 Raise the budget to test more before a merge (`ddflow config gates.unit_tests_max_files 300`),
 lower it to leave more to the scheduled run.
+
+## A wide change needs one whole-suite run before it merges
+
+Some changes are too wide to merge on a partial or a deferred run: if they break something, main
+is red until the scheduled run finds it. Two settings say which; both are off unless the project
+sets them, and only a person may change them.
+
+* `[ci].wide_change_paths`: globs of the widely used entry points (setup, upgrade, the shared
+  `conftest.py`).
+* `[ci].wide_change_cut`: a change that leaves this many or more reached test files past the
+  budget, or that reaches every test (a hub). 0 = not measured.
+
+`ddflow merge` refuses such an item until its `ci` gate has passed on the whole suite (or is
+partial there only because the base is red too), whether or not its pipeline has a `ci` gate:
+
+```
+ddflow gate run <id> ci --full
+```
+
+Run it once, on the final commit, through the host's suite slot. Every other `ci` run of the item
+keeps its normal selection, and every other change is deferred as before.
 
 ## The guard tier: the contract tests every selected ci takes
 
@@ -75,6 +129,22 @@ prints the tier, what each file cost and what was left out; `guard_tier` in the 
 carries the counts. `tests/test_guard_tier.py` fails when the declared tier alone outgrows the
 budget and names the dearest modules to move to the slow tier (drop `ALWAYS = True` or the glob,
 and the whole-suite runs take them).
+
+What a guard costs is judged by runs of the file as it is on the main branch now:
+
+* Its figure goes **down** only after three unthrottled runs since the file last changed there. It is
+  then the median of those runs. Until then the last figure stands, so neither an edit nor one lucky
+  run makes a guard look cheap.
+* It goes **up** at once while there are fewer than three such runs: a dearer run counts, and so does
+  a dearer median of the runs of all versions. With three or more, it follows their median.
+* A run that does not say which version of the file it timed counts for the current one. With three
+  runs of the current version, runs of other versions no longer matter.
+
+After a guard was made cheaper, the tier therefore stays dear until three such runs are recorded. The
+listing says so: "judged with the runs of all versions of the file, each with fewer than 3 usable
+runs since its file landed" names the guards that still wait. A declared guard that no run has timed
+has no cost at all: `tests/test_guard_tier.py` then skips and names it. It passes only when every
+declared guard has a time and they fit the budget together.
 
 A run on a busy host says little about cost: when all lanes together use up the CPU quota of their
 cgroup, the same test takes several times as long. Each run records the share of its time in which
@@ -139,6 +209,26 @@ or a command that only collects, makes the guard check unavailable.
 A check that cannot run, times out or runs no test makes the ci run `unavailable`, never passed.
 The evidence counts them as `tree_guards` (the checks, files and tests), outside `guard_budget_s`.
 
+Exit 0 alone is no pass either. When pytest prints an `INTERNALERROR>` line, or its progress ends
+below 100% of the tests it collected (a parallel worker can break on its last test and still leave
+exit 0), the run is `unavailable`: in every command gate, each stage of a ci run, the scheduled full
+run, the check after a merge, and a regression proof. The numbers stay in the record of every run,
+passing ones too: `tests` in a gate's evidence, and under each stage of `ci_run.conditions.stages`,
+with `counted`, `collected` (or `counted_percent` when the run fell short) and `internal_error`.
+A run that stops early for a reason of its own (`--maxfail`, a failed test) keeps its outcome, and
+deselected tests are not missed.
+
+A test command that is pytest, or a `unit_tests` command in a project that uses pytest, must show
+pytest's own results: without them the run is `unavailable`. The reason names a plugin that replaces
+the display and how to switch it off (for pytest-sugar, `-p no:sugar`).
+
+What cannot be counted is said. The tests of other runners (go, jest, make) are not counted yet, and
+ddflow does not guess from a `pre-commit` file what a hook runs: a hook whose output shows pytest's
+results is counted, one that shows none is not (pre-commit hides what a passing hook printed, but
+for the calls ddflow writes itself). There the exit code decides, the record says `not_counted`, and
+TESTS NOT COUNTED stands in `ddflow gate status`, in the closing report and, on a line of its own,
+in the answer of `ddflow merge`.
+
 `ddflow merge` runs the same checks on the tree that would land, because main may have moved since
 the item's ci (or the merge queue's run). It skips them when a recorded run passed the same checks
 on that same tree. A failure main shows
@@ -151,10 +241,11 @@ too, with the same text, is named and does not count; the outcome is recorded on
 | `refuse` | a failure, or a check that gave no answer, refuses the merge with the next command |
 | `off` | the checks do not run at merge |
 
-Do not enable `refuse` yet: two known gaps can still let an unchecked landing through it, and it is
-to stay off until both are fixed: B-tree-guards-pass-reused-by-tree-alone (a recorded pass that
-excused main's own failure is reused for the same tree after main changed) and
-B-tree-guards-main-moves-before-landing (main can move between the check and git's landing).
+The checks run before the merge takes its turn in the checkout. When another lane lands code in
+between, they did not judge what would land: `refuse` then refuses the merge and asks to run
+`ddflow merge` again, which checks the branch with the main there is now, and `warn` lands it and
+says so. A commit of the event log alone does not count. A recorded pass that excused a failure of
+main's covers a later merge only while main is the one it was judged against.
 
 What they cost here (192 cores, 2026-12-10): 13 files and 498 tests in 58 s at 13 workers, after
 14 s of lint and format hooks over every file. One after another the tests are about 3 minutes, and
@@ -163,7 +254,30 @@ four files are most of it (`test_architecture_guards.py`, `test_repo_is_generic.
 more workers do not help. Without those four files the tests take about 10 s.
 
 Prompt examples: "which checks see the whole tree?" is `ddflow ci run --list-guards`; "stop a merge
-that breaks one" is `ddflow config merge.tree_guards refuse`, once the two bugs above are fixed.
+that breaks one" is `ddflow config merge.tree_guards refuse`.
+
+## What a run ran under
+
+Every `ddflow ci run`, passing or not, records under `ci_run.conditions` in the `ci` gate's
+evidence what a later comparison of two runs needs:
+
+* `python`: the interpreter of the tree's venv (`.venv`, or `UV_PROJECT_ENVIRONMENT`; absent when
+  there is none);
+* `load_per_core_start`, `load_per_core_end`: the host's one-minute load per core before the
+  checks and after the last stage;
+* `stages`: for each stage (`hooks`, `selected`, the guards), its `wall_s`, `cpu_user_s` and
+  `cpu_sys_s`. The whole-suite command ddflow puts together runs the slow manual hooks after the
+  pre-push stage: each is a stage of its own, by its hook id. A `[ci].command` of your own is one
+  stage, `hooks`, unless it is only `pre-commit run` calls joined by `&&`.
+  A test runner can add figures of its own: each line `ddflow-measure: {"idle_s": 3.5}` it prints (a
+  JSON object of names and numbers, the line at most 2000 characters) is kept under the stage's `measured`,
+  the first 20 of a stage. Other lines of that kind are ignored; none changes a verdict;
+* `check_seconds`: how long each pre-commit check took, by its hook id;
+* `pycache_files`: how many compiled files the ci gate's private bytecode cache held, for each
+  Python version.
+
+A figure that cannot be read is left out, never guessed. The worker counts granted to each stage
+are under `ci_scope.workers`.
 
 ## Which change broke a test
 

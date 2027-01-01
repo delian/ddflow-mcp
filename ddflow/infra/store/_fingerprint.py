@@ -33,7 +33,7 @@ SCHEMA = 13
 #: a hash of the source, so a patch upgrade does not cold-rebuild (bug Bece55b8a77); code that is
 #: not the code it was declared for keeps an index of its own (`_fold_sources`).
 #: `DDFLOW_INDEX_KEY=source` keys on the source hash again (the pre-0.2.11 behaviour).
-FOLD_REV = "1"
+FOLD_REV = "59c277a5"
 
 #: At most this many index files are kept (this one included); `DDFLOW_INDEX_MAX_FILES`.
 INDEX_MAX_FILES = 3
@@ -46,7 +46,9 @@ INDEX_MAX_MB = 2048.0
 MIN_FINGERPRINT_SOURCES = 3
 
 #: Every file a fingerprinted index (or an earlier one) can leave beside it.
-_INDEX_FILE = re.compile(r"^index\.db(-[0-9a-f]{16})?(-wal|-shm|-lock|-rebuilding\..*)?$")
+_INDEX_FILE = re.compile(
+    r"^index\.db(-[0-9a-f]{16})?(-wal|-shm|-lock|-signatures|-rebuilding\..*)?$"
+)
 
 
 def _has_source() -> bool:
@@ -203,7 +205,7 @@ def _capability_tables(con, fts: bool, trig: bool) -> bool:
     return True
 
 
-_COMPANIONS = ("-wal", "-shm", "-lock")
+_COMPANIONS = ("-wal", "-shm", "-lock", "-signatures")
 
 
 def _env_num(name: str, default: float) -> float:

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core import outcome as O
-from ...core.model import DONE, fold
+from ...core.model import DONE
 from ...infra import worktree as W
 from ...services import drift_notice as DN
 from ...services import eventcommit as EC
@@ -19,25 +19,25 @@ from ...services import inbox as IB
 from ...services import leasebreak as LB
 from ...services import leases as L
 from ...services import recall as RC
-from ...services import session_note_report as FNR
 from ...services import waits as WT
 from ...services.approvals import wake as AW
 from ...services.cleanup import stranded_text
 from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
-from ...services.logview import transaction_state
+from ...services.logview import log_view, transaction_state, view_events, view_state
 from .. import controllers as CA
-from .._base import _load, events_of
-from ..report import item_report
+from .._base import _load, events_of, events_or_read
+from ..report import keep_report
 from .claim import _in_leased_tree, _new_report_count, _tree_of
 
 
 def _owner_fenced(log, cfg, st) -> str:
     """A stale control session may not keep the lane alive: the fence's refusal ('' to go on);
     a lane with no owner yet gets this session as its first (`services.lanes.owner`)."""
-    return OW.heartbeat_check(log, cfg, events_of(st) or log.read_all(), log.agent_id)
+    return OW.heartbeat_check(log, cfg, events_or_read(log, st), log.agent_id)
 
 
+@log_view()  # one load, also for a caller that is no command
 def heartbeat(
     repo: Path, item: str, *, agent: str = "", called_from: Path | None = None
 ) -> O.Outcome:
@@ -84,7 +84,7 @@ def heartbeat(
                 renewed = L.renew(log, item, holder=lease.holder)
                 holder = lease.holder
     if not renewed:
-        broken = [n for n in LB.broken_notices(log.read_all(), log.agent_id) if n["item"] == item]
+        broken = [n for n in LB.broken_notices(view_events(log), log.agent_id) if n["item"] == item]
         if broken:  # the lease was taken from this agent: say so wherever it stands
             hint = "; " + LB.notice_text(broken[0])
     if renewed:
@@ -133,7 +133,7 @@ def _last_lease_event(log, item: str, events=None) -> str:
     """The kind of the newest lease event on ``item`` (waiting notices are not the lease's)."""
     kinds = [
         e.kind
-        for e in (log.read_all() if events is None else events)
+        for e in (view_events(log) if events is None else events)
         if e.subject == item and e.kind.startswith("lease.") and e.kind != "lease.waiting"
     ]
     return kinds[-1] if kinds else ""
@@ -142,7 +142,7 @@ def _last_lease_event(log, item: str, events=None) -> str:
 def _is_released(log, gone, item: str, events) -> bool:
     if gone is None or gone.terminal or gone.lease is not None or gone.removed:
         return False
-    loaded = log.read_all() if events is None else events
+    loaded = view_events(log) if events is None else events
     return _last_lease_event(log, item, loaded) == "lease.released" and not [
         n for n in LB.broken_notices(loaded, log.agent_id) if n["item"] == item
     ]
@@ -236,10 +236,10 @@ def _yield_request(log, cfg, item: str) -> str:
     """Why this holder is asked to yield ("" when it is not): another item waits for its
     files and it has shown no progress for `[lease].idle_max_s` (`services.leasebreak`)."""
     now = time.time()
-    st = localize(fold(log.read_all(), strict=False), log, now)
+    st = localize(view_state(log), log, now)
     asked = [
         LB.yield_text(v)
-        for v in LB.verdicts(st, cfg, log.read_all(), now, LB.tree_activity(log.root), log.root)
+        for v in LB.verdicts(st, cfg, view_events(log), now, LB.tree_activity(log.root), log.root)
         if v.item == item
     ]
     asked.append(HW.stop_notice(st, item))  # the watchdog's stop request (DX-health-watch)
@@ -402,6 +402,7 @@ def _commit_events(log, cfg, reason: str, door: str = "complete") -> dict[str, s
     return EC.commit_at(log, cfg, door, reason)
 
 
+@log_view()  # one load, also for a caller that is no command
 def release(
     repo: Path,
     item: str,
@@ -440,14 +441,7 @@ def release(
     waiting = _waiters(repo, item)
     released = L.release(log, item, note=note, forced=bool(forced))
     if released:
-        said = ""
-        try:  # best-effort: released, never blocking (AM-final-report-note)
-            rep = item_report(repo, item=item, agent=agent)
-            fr = FNR.record(repo, item, agent=agent, report_body=(rep.data.get("text") or ""))
-            if fr.exit and fr.kind == "final.report":
-                said = fr.reason
-        except FNR.SOFT_ERRORS as exc:  # informational only; say so, not silence
-            said = f"no final report recorded ({type(exc).__name__})"
+        said = keep_report(repo, item, agent=agent)
         committed = _commit_events(log, cfg, f"release {item}", "release")
         return O.ok(
             "lease.released",

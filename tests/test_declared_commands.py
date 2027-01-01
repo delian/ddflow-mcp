@@ -202,6 +202,8 @@ def test_the_tools_that_need_to_know_where_the_caller_stands_still_say_so():
         "ddflow_cleanup",
         "ddflow_complete",
         "ddflow_configure",
+        # `export enable`/`disable` write the config of the checkout they run in
+        "ddflow_export",
         "ddflow_gate_run",
         "ddflow_gate_record",
         "ddflow_heartbeat",
@@ -213,9 +215,14 @@ def test_the_tools_that_need_to_know_where_the_caller_stands_still_say_so():
         "ddflow_precommit",
         "ddflow_remove",
         "ddflow_review",
+        # these write the committed config of the checkout the caller stands in (B656aa0cd5e)
+        "ddflow_reviewers_detect",
         "ddflow_setup",
         "ddflow_stop",
         "ddflow_tests",
+        "ddflow_workflow_drop",
+        "ddflow_workflow_gate",
+        "ddflow_workflow_pipeline",
     }
 
 

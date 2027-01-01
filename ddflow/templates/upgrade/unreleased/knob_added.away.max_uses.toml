@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "away.max_uses"
+new = '1'
+why = "How often each rule of an away window may answer for the same item and target."

@@ -20,7 +20,6 @@ system temp directory is used only when the operator opts in (``[tmp].allow_syst
 from __future__ import annotations
 
 import contextlib
-import errno
 import re
 import sys
 from collections.abc import Callable, Iterator
@@ -31,13 +30,16 @@ from typing import Any
 from ..adapters import fsio
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.digest import content_digest
+from ..adapters.registry import Lazy
+from ..adapters.unreviewed import UnreviewedWrite
 from ..config import Config
 from ..infra import fsio as IFS
-from ..infra import worktree as _W
+from . import tmpcache as TC
 from . import tmpspill as TS
 from .tmproot_usage import (  # noqa: F401 -- re-exported: callers keep importing these from `tmproot`
     _RUN_DIR,
     _WORKER_DIR,
+    RUN_MARK,
     SCAN_MAX_FILES,
     TOP_NAMED,
     Usage,
@@ -48,11 +50,16 @@ from .tmproot_usage import (  # noqa: F401 -- re-exported: callers keep importin
     _entry_stat,
     _pytest_current_alias,
     _pytest_invocation,
+    _pytest_runs,
     _Race,
+    _race_warning,
     _read_error,
     _real_root_stat,
     _require_same_root,
     _tolerant_entries,
+    look,
+    run_in_progress,
+    run_marks,
     usage,
 )
 
@@ -405,6 +412,28 @@ def human(n: int) -> str:
 
 
 @dataclass(frozen=True)
+class ScratchRule:
+    """How a ci scratch tree is recognised and judged, handed in by the caller (the ci package
+    imports this module, so it cannot be imported back): its name prefix, its owner-marker
+    path, and the liveness rule (True alive, False gone, None unknown)."""
+
+    prefix: str
+    marker: Callable[[Path], Path]
+    alive: Callable[[Path], bool | None]
+
+
+#: What removes things is loaded when something is to be removed: every start loads this module.
+_CLEAN_LANE = Lazy("ddflow.services.tmpleft:clean_lane")
+
+
+def clean_lane(
+    repo: Path, lane: Path, scratch: ScratchRule, *, now: float, quiet_after_s: float
+) -> tuple[list[str], list[dict[str, str]]]:
+    """``(removed, kept)`` in ONE lane folder: `tmpleft.clean_lane`."""
+    return _CLEAN_LANE.resolve()(repo, lane, scratch, now=now, quiet_after_s=quiet_after_s)
+
+
+@dataclass(frozen=True)
 class RunEnd:
     """What `finish_pytest_run` did: the run's size, what stayed and what went."""
 
@@ -428,112 +457,12 @@ class RunEnd:
         return f"tmp: {self.name} holds {human(self.bytes)} in {n}{tail}"
 
 
-@dataclass(frozen=True)
-class ScratchRule:
-    """How a ci scratch tree is recognised and judged, handed in by the caller (the ci package
-    imports this module, so it cannot be imported back): its name prefix, its owner-marker
-    path, and the liveness rule (True alive, False gone, None unknown)."""
-
-    prefix: str
-    marker: Callable[[Path], Path]
-    alive: Callable[[Path], bool | None]
-
-
-def clean_lane(
-    repo: Path, lane: Path, scratch: ScratchRule, *, now: float, quiet_after_s: float
-) -> tuple[list[str], list[dict[str, str]]]:
-    """``(removed, kept)`` in ONE lane folder: the pytest run directories no live process owns,
-    and the ci scratch trees (``scratch.prefix``) whose owner process ``scratch.alive`` reports
-    GONE (False). A scratch tree is a throwaway merge a ci run made, never anyone's work. What stays
-    is named with why: a live or unjudgeable owner, or a removal that failed. A run directory
-    with NO owner marker (a pytest this project's conftest did not start) is only removed once
-    nothing in it changed for ``quiet_after_s``: a marker's absence is not proof of a dead run.
-    Bc79d8ff702."""
-    removed: list[str] = []
-    kept: list[dict[str, str]] = []
-    if not lane.is_dir():
-        return removed, kept
-    runs, unreadable = _pytest_runs(lane)
-    kept += [{"name": n, "why": "could not be read (permissions)"} for n in unreadable]
-    for d in runs:
-        name = str(d.relative_to(lane))
-        if run_in_progress(d):
-            kept.append({"name": name, "why": "a live pytest run owns it"})
-            continue
-        if not any(d.glob(RUN_MARK + "*")) and (
-            quiet_after_s <= 0 or _changed_within(d, now - quiet_after_s)
-        ):  # no quiet period configured: a markerless run is never judged dead
-            kept.append({"name": name, "why": "no owner marker and changed recently"})
-            continue
-        IFS.rmtree_owned(d)
-        _gone(d, name, removed, kept)
-    for d in sorted(lane.glob(f"{scratch.prefix}*")):
-        if not d.is_dir() or d.is_symlink():
-            continue
-        alive = scratch.alive(d)
-        if alive is not False:
-            why = "its ci run is alive" if alive else "its owner cannot be checked"
-            kept.append({"name": d.name, "why": why})
-            continue
-        _W.git(repo, "worktree", "remove", "--force", str(d))  # registered or not
-        IFS.rmtree_owned(d)
-        if _gone(d, d.name, removed, kept):
-            scratch.marker(d).unlink(missing_ok=True)
-    _W.git(repo, "worktree", "prune")
-    return removed, kept
-
-
-def _changed_within(d: Path, since: float) -> bool:
+def _changed_within(d: Path, since: float, each: Callable[[], None] = lambda: None) -> bool:
     """Did anything under ``d`` change after ``since``? Unreadable counts as changed (keep)."""
     try:
-        return d.lstat().st_mtime > since or any(p.lstat().st_mtime > since for p in d.rglob("*"))
+        return look(d, since, CLOCK.wall(), each) is None
     except OSError:
         return True
-
-
-def _gone(d: Path, name: str, removed: list[str], kept: list[dict[str, str]]) -> bool:
-    """Record ``d`` as removed only when it is really gone (a removal can fail silently)."""
-    if d.exists() or d.is_symlink():
-        kept.append({"name": name, "why": "could not be removed (permissions or I/O)"})
-        return False
-    removed.append(name)
-    return True
-
-
-def _pytest_runs(lane_path: Path) -> tuple[list[Path], list[str]]:
-    """``(every pytest run directory, the pytest-of-* folders that could not be listed)`` in one
-    lane folder: an unreadable folder is named, never a reason to stop the whole clean."""
-    out: list[Path] = []
-    unreadable: list[str] = []
-    for base in sorted(Path(lane_path).glob("pytest-of-*")):
-        if base.is_symlink() or not base.is_dir():
-            continue
-        try:
-            children = sorted(base.iterdir())
-        except FileNotFoundError:
-            continue  # removed meanwhile (another clean): nothing left to name
-        except OSError:
-            unreadable.append(base.name)
-            continue
-        out += [
-            d for d in children if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink()
-        ]
-    return out, unreadable
-
-
-#: The marker a running pytest leaves in its own base temp: ``.run-<pid>``.
-RUN_MARK = ".run-"
-
-
-def run_in_progress(run_dir: Path) -> bool:
-    """True when a pytest that is still alive owns ``run_dir`` (a ``.run-<pid>`` marker of a live
-    process, read from /proc; where /proc is absent every marker counts as alive: nothing a
-    concurrent run uses is ever removed, the collision of B4bb3c23c45)."""
-    for mark in Path(run_dir).glob(RUN_MARK + "*"):
-        pid = mark.name[len(RUN_MARK) :]
-        if pid.isdigit() and (Path(f"/proc/{pid}").exists() or not Path("/proc/self").exists()):
-            return True
-    return False
 
 
 def _under(path: Path, root: Path) -> bool:
@@ -588,54 +517,128 @@ def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, no
     return RunEnd(current.name, got.bytes, got.files, green, tuple(kept), tuple(removed))
 
 
-#: errno of a directory another writer refilled (or replaced) while it was being removed.
-_REFILLED = (errno.ENOTEMPTY, errno.EEXIST, errno.EISDIR, errno.ENOTDIR, errno.EBUSY)
+def _cache_kept(cache: Path, held: int, quiet_s: float, limit_s: float) -> str:
+    """Why a cache of ``held`` bytes, past its cap, is not emptied now ("" when it is). First the runs that
+    name their owner, then the files of unmarked ones, within ``limit_s`` and `SCAN_MAX_FILES`."""
+    unmarked: list[Path] = []
+    now, each = CLOCK.wall(), TC.limit(CLOCK.monotonic, limit_s, SCAN_MAX_FILES)
+
+    def live(lane: Path) -> list[str]:
+        runs, found = _pytest_runs(lane, each)
+        for run in runs:
+            try:
+                marks = run_marks(run, each)
+            except OSError:  # gone, or not to be read: the look at its files judges it
+                marks = []
+            if not marks:
+                unmarked.append(run)
+            elif run_in_progress(run, marks):
+                found.append(run.name)
+        return found
+
+    said = f"the temporary cache holds {held} bytes, past [tmp].cache_max_bytes, and is kept"
+    try:
+        user = TC.user_of(cache.parent, live, each) or next(
+            (
+                f"{run.parents[1].name}/{run.name}"
+                for run in TC.newest_first(unmarked, each)
+                if _changed_within(run, now - quiet_s, each)
+            ),
+            "",
+        )
+    except TC.TooMuch:
+        why = (
+            f"{said}: ddflow could not tell in the time it has whether a test run still uses it "
+            f"({len(unmarked)} without a marker found by then, in the lanes' folders in {cache.parent}); "
+            "`ddflow work tmp --clean` removes a lane's own"
+        )
+        return TC.remember(cache.parent, why, now)
+    return user and f"{said} while a run uses it ({user})"
 
 
-def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
-    return (
-        f"{what} changed while it was measured ({got.skipped} entries vanished or "
-        f"changed; the {got.files} files counted, {got.bytes} bytes, are a best-effort figure)"
-    )
+def _quiet_s(cfg: Config) -> float:
+    """A run that changed nothing for as long as a whole ci may take has ended."""
+    return float(cfg.ci.timeout_s) or cfg.tmp.keep_failed_hours * 3600.0
+
+
+#: A branch's own copy of ddflow may not write to the real project (`adapters.unreviewed`).
+_NOT_OURS = "the temporary cache is left as it is: the next run of the installed ddflow empties it"
+
+
+def _cache_taken(cache: Path, held: int, cfg: Config) -> str:
+    """Take the caches out of use; why they are not ("" when they are). A ci run leaves its marker under
+    the same lock."""
+    wait_s = float(cfg.lease.acquire_timeout_s)
+    try:
+        with TC.door(cache.parent, wait_s):
+            if why := TC.remembered(cache.parent, CLOCK.wall(), _quiet_s(cfg)):
+                return why  # another start looked while this one measured or waited
+            began = CLOCK.monotonic()
+            kept = _cache_kept(cache, held, _quiet_s(cfg), wait_s)
+            if CLOCK.monotonic() - began >= wait_s:
+                late = "the temporary cache is kept: looking for runs that use it took too long"
+                return TC.remember(cache.parent, kept or late, CLOCK.wall())
+            if not kept:
+                TC.set_aside(cache)
+            return kept
+    except fsio.LockTimeout:
+        return "the temporary cache is past [tmp].cache_max_bytes; another command is at it now"
+    except UnreviewedWrite:
+        return _NOT_OURS
+    except OSError as exc:
+        why = exc.strerror or exc
+        raise TmpError(f"the temporary cache could not be emptied: {why}") from exc
+
+
+@contextlib.contextmanager
+def before_the_caches_move() -> Iterator[None]:
+    """For the marker of a run in the open `active` scope: it is left before the shared caches are looked at
+    and moved, or after. A lock that cannot be had holds no run up."""
+    if not _OPEN:
+        yield
+        return
+    path, _cap, _repo, cfg = _OPEN[-1]
+    with contextlib.ExitStack() as held:
+        with contextlib.suppress(OSError, fsio.LockTimeout):
+            held.enter_context(TC.door(path.parent, float(cfg.lease.acquire_timeout_s)))
+        yield
 
 
 def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> int:
     """Empty ``<root>/cache`` (the package caches that moved into the project) when it holds more
     than ``[tmp].cache_max_bytes``; the bytes freed. A cache is regenerable, so past its cap it is
-    emptied, never a reason to refuse work. Nothing with the caches off or on the system temp.
+    emptied, never a reason to refuse work -- but not under a ci or test run of any lane, which has its
+    tools in it (`tmpcache`): it is then kept, said in ``warnings``, and emptied by the next call that
+    finds none. Nothing with the caches off or on the system temp.
 
     Other lanes write the cache while it is measured, so the measurement is best effort: entries
     that vanish or listings that change are skipped and said in ``warnings`` (when given), never an
-    error. A cache that cannot be read at all still raises `TmpError`: its bound is then unknown."""
+    error. A cache that cannot be read at all still raises `TmpError`: its bound is then unknown.
+
+    A look that could not tell in time keeps the cache and is not done again for `_quiet_s`."""
     if not cfg.tmp.cache_in_project or is_system(repo, cfg):
         return 0
     cache = shared_root(repo, cfg) / "cache"
-    got = usage(cache, tolerant=True)
+    freed, why = 0, TC.remembered(cache.parent, CLOCK.wall(), _quiet_s(cfg))
+    if why:
+        got = Usage()  # kept: nothing to measure for
+        if warnings is not None:
+            warnings.append(why)
+    else:
+        got = usage(cache, tolerant=True)
     if got.error:
         raise TmpError(f"the temporary cache could not be measured: {got.error}")
     if got.skipped and warnings is not None:
         warnings.append(_race_warning(got))
-    if not got.truncated and got.bytes <= int(cfg.tmp.cache_max_bytes):
-        return 0
-    try:
-        children = sorted(cache.iterdir())
-    except FileNotFoundError:
-        return got.bytes
-    hard: OSError | None = None
-    for child in children:
-        try:
-            IFS.rmtree_owned(child) if child.is_dir() and not child.is_symlink() else child.unlink(
-                missing_ok=True
-            )
-        except FileNotFoundError:
-            continue  # another lane removed it first: the aim is reached
-        except OSError as exc:
-            if exc.errno not in _REFILLED:  # not a race (permissions, read-only): visible, below
-                hard = hard or exc
-            elif (
-                warnings is not None
-            ):  # a writer refilled it while it was emptied: trimmed next run
-                warnings.append(f"the temporary cache could not be fully emptied ({exc.strerror})")
-    if hard is not None:  # after every child was tried, so one bad child never spares the rest
+    if got.truncated or got.bytes > int(cfg.tmp.cache_max_bytes):
+        kept = _cache_taken(cache, got.bytes, cfg)
+        if kept and warnings is not None:
+            warnings.append(kept)
+        freed = 0 if kept else got.bytes
+    hard = TC.remove(cache, warnings)
+    if isinstance(hard, UnreviewedWrite):
+        if warnings is not None and _NOT_OURS not in warnings:
+            warnings.append(_NOT_OURS)
+    elif hard is not None:  # after every child was tried, so one bad child never spares the rest
         raise TmpError(f"the temporary cache could not be emptied: {hard.strerror}") from hard
-    return got.bytes
+    return freed

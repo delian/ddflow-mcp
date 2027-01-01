@@ -82,7 +82,8 @@ def run_route(spec: Any, run: dict[str, Any], default_profile: str = "") -> dict
         why = f"a run's template fixes {' and '.join(asked)}; --{' --'.join(asked)} ask otherwise"
     elif spec.task:
         why = (
-            "spawn --run carries no --task note: the brief that holds it goes by the process route"
+            "a plan with --task goes by the process route, whose brief holds it; to give it to a "
+            "supervised lane call `ddflow spawn --run --task`"
         )
     elif not run["matching"]:
         why = (

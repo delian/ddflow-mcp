@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import clients as C
 from . import clientstore as CS
+from . import held as H
 from .wire import log
 
 if TYPE_CHECKING:
@@ -148,7 +149,6 @@ class Announcer:
     def __init__(self, shim: Shim):
         self.shim = shim
         lim = shim.lim
-        self.enabled = bool(lim.get("announce", 1))
         self.window = float(lim.get("observe_timeout_s", 10.0))
         rows = int(lim.get("observe_cache_rows", 64))
         store = (  # 0 rows: nothing persisted, the sessions of this process only
@@ -164,6 +164,8 @@ class Announcer:
             store, silent_sessions=int(lim.get("observe_silent_sessions", 2))
         )
         self.session = secrets.token_hex(8)
+        #: `capabilities.tools.listChanged` of the `initialize` or `server/discover` answer; None: not said.
+        self.offered: bool | None = None
         self.lock = threading.RLock()
         self.modern = False
         self.info: dict[str, Any] = {}
@@ -174,13 +176,19 @@ class Announcer:
         self.watching = False  # a notification went out and no re-fetch has been seen
         self.unacknowledged = False  # the window passed in silence
 
+    @property
+    def enabled(self) -> bool:
+        """`[mcp].announce_list_changed`, as the newest worker told it; but a client that was told at
+        `initialize` that it would hear nothing hears nothing on this connection."""
+        return self.offered is not False and bool(self.shim.lim.get("announce", 1))
+
     # -- the client's capability --------------------------------------------------------------
 
     def client_info(self) -> dict[str, Any]:
         return self.shim.client_info or self.info
 
     def listening_tools(self) -> bool:
-        return any(s["tools"] for s in self.subs.values())
+        return any(s["tools"] for s in list(self.subs.values()))  # (another thread may add one)
 
     def capability(self) -> str:
         info = self.client_info()
@@ -205,7 +213,9 @@ class Announcer:
             return True
         elif "id" not in msg and method == "notifications/cancelled" and isinstance(params, dict):
             with self.lock:
-                self.subs.pop(params.get("requestId"), None)
+                ended = self.subs.pop(params.get("requestId"), None)
+            if ended is not None:
+                H.listening(self.shim)
         return False
 
     def listen(self, cid: Any, params: Any, modern: bool) -> None:
@@ -242,6 +252,7 @@ class Announcer:
                 "params": {"notifications": agreed, "_meta": {SUB_ID: cid}},
             }
         )
+        H.listening(self.shim)
         if tools:
             self.observations.listen(self.client_info())
 
@@ -301,7 +312,7 @@ class Announcer:
             if self.quiet is None and self.cap is None:
                 return  # the other timer already flushed this burst
             self.quiet = self.cap = None
-            if self.send():
+            if self.enabled and self.send():  # (it may have ended since it was asked for)
                 if self.wait is not None:
                     self.wait.cancel()  # a window left by the previous notification
                 self.watching, self.unacknowledged = True, False

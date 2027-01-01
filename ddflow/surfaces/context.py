@@ -25,8 +25,7 @@ from typing import Any
 from ..api import identity as ID
 from ..api import surf_context as surf
 from ..api._base import first_load, folded, forget_first_load, missing_item_hint
-from ..api.harness import HR
-from ..config import Config, csv_list
+from ..config import Config, csv_list, repairing
 from ..core.ids import auto_id
 from ..core.outcome import (  # noqa: F401  (the commands import these from here)
     FAIL,
@@ -54,8 +53,11 @@ GIT_REFUSED = W.GIT_REFUSED
 
 def _may_need_no_name(args: argparse.Namespace) -> bool:
     """The pre-tool hook runs before every tool call of an agent, and most calls are allowed
-    without asking who makes them: it names its caller only for a lease check or a refusal."""
-    return parsed_path(args)[:1] == ("hooks",) and getattr(args, "hook_event", "") == "pre_tool"
+    without asking who makes them: it names its caller only for a lease check or a refusal. `help`
+    never asks; naming the caller first read the whole log, 18 s on a long one."""
+    path = parsed_path(args)[:1]
+    pre_tool = path == ("hooks",) and getattr(args, "hook_event", "") == "pre_tool"
+    return pre_tool or path == ("help",)
 
 
 class _UnnamedLog(EventLog):
@@ -99,7 +101,8 @@ class Ctx:
         #: The identity whose working tree the caller stands in, when it is not the
         #: caller's own -- see `called_from`. Known once `called_from` has been read.
         self.tree_owner = ""
-        self.cfg = Config.load(self.repo)
+        with repairing(parsed_path(args)[:1] == ("config",)):  # the way out of a bad file
+            self.cfg = Config.load(self.repo)
         if why := PK.declare(self.repo):
             print(f"ddflow: {why}", file=sys.stderr)
         # `DDFLOW_AGENT` is the short alias documented in server.json and used by MCP
@@ -125,7 +128,7 @@ class Ctx:
             # leaving it out would split them again.
 
             harness = self.requested_agent = harness_identity.declared(
-                self.repo, scope=HR.session_fingerprint(os.environ)
+                self.repo, scope=surf.session_fingerprint(os.environ)
             )
         # Before the identity: a presented token IS the identity (P-remote.auth). `api.auth`
         # is imported only when there is a token to read or a proof to demand. A proof a server
@@ -191,10 +194,14 @@ class Ctx:
         """
         if self._where is None:
             self.tree_owner = surf.foreign_tree_owner(
-                self.repo, self._start, self.log.agent_id, self.log.read_all()
+                self.repo, self._start, self.log.agent_id, surf.view_events(self.log)
             )
             self._where = self.repo if self.tree_owner else self._start
         return self._where
+
+    def one_load(self):
+        """The scope in which the log is read once and then followed."""
+        return surf.log_view()
 
     def state(self):
         return folded(self.log)

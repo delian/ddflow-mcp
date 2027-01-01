@@ -5,6 +5,7 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from ...adapters.clock import DEFAULT as CLOCK
@@ -22,6 +23,7 @@ from ...services import leases as LS
 from ...services import mainwatch as MW
 from ...services import merge_force as MF
 from ...services import mergequeue as MQ
+from ...services import own_code as OC
 from ...services.ci import deferred_run as DR
 from ...services.cleanup import (  # noqa: F401  (re-exported)
     dispose_tree,
@@ -29,6 +31,7 @@ from ...services.cleanup import (  # noqa: F401  (re-exported)
 )
 from ...services.gates import deferred_outcome as DO
 from ...services.gates import measured as GM
+from ...services.gates import stale_head as SH
 from .._base import _load
 from ..ci import check_after_merge
 from ..schedule_tick import lazy as _schedule_tick
@@ -54,6 +57,7 @@ from .merge_notes import (  # noqa: F401  (re-exported: callers and tests read t
     _landed_anyway,
     _record_red_proof_deferral,
     _red_proof_deferred,
+    _say_uncounted,
 )
 from .merge_pins import before_landing, landable
 from .merge_records import (
@@ -62,6 +66,7 @@ from .merge_records import (
     _record_reconciled,
     _spend_after_land,
 )
+from .merge_settings import unapproved_settings
 from .merge_target import (  # noqa: F401  (the names this module's callers and tests still read here)
     _branch_to_land,
     _open_request,
@@ -69,12 +74,16 @@ from .merge_target import (  # noqa: F401  (the names this module's callers and 
     _outside_globs,
     _what_to_land,
 )
+from .merge_tree_guards import base_moved
 from .merge_turn import _land_in_turn
 
 
-def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, agent: str):
+def _override(
+    repo: Path, cfg, log, st, item: str, force: bool, approval: str, agent: str, rerun=()
+):
     """(assessment, stamp, pending, refusal): a configuration problem refuses first, then what
-    `[merge].require_gates` makes of the unsettled gates.
+    `[merge].require_gates` and `[merge].checks` make of the unsettled gates. ``rerun``:
+    the checks whose record need not say they ran.
     An agent's approval is only VALIDATED here (`MF.authorise` checks it without spending);
     ``pending`` names the id to spend via `MF.spend` once the git landing has landed, so a
     landing that fails on a conflict or hook does not consume a single-use approval
@@ -87,7 +96,7 @@ def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, a
             "",
             O.refused("worktree.merged", "; ".join(bad), id=item, sha="", dirty=[]),
         )
-    gates = MF.assess(repo, cfg, st, item)
+    gates = MF.assess(repo, cfg, st, item, rerun)
     if not gates.refuses:
         return gates, None, "", None
     stamp, why, pending = MF.authorise(
@@ -99,7 +108,7 @@ def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, a
         gates,
         None,
         "",
-        O.refused("worktree.merged", why, id=item, sha="", dirty=[], unmet_gates=list(gates.unmet)),
+        O.refused("worktree.merged", why, id=item, sha="", dirty=[], unmet_gates=list(gates.open)),
     )
 
 
@@ -128,9 +137,13 @@ def _say_proof_comes_later(repo, cfg, st, item, target, say) -> None:
         )
 
 
-def _land(repo, cfg, wt, item: str, proof, message: str):
-    """``(git's merge, None)``, or ``(None, refusal)`` when the target moved since the run.
-    After a standalone run the commit that was run lands, not the branch's newer tip."""
+def _land(repo, cfg, wt, item: str, proof, message: str, *, judged: str = "", say=None):
+    """``(git's merge, None)``, or ``(None, refusal)`` when the target moved since the run, or since
+    the whole-tree checks ``judged`` it. After a standalone run the commit that was run lands, not
+    the branch's newer tip."""
+    moved = base_moved(repo, cfg, item, wt.base, judged, say or (lambda _line: None))
+    if moved is not None:
+        return None, moved
     if proof is None:
         return W.merge(repo, cfg, wt, message=message), None
     target_sha = W.rev(repo, wt.base)
@@ -211,6 +224,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     landed by hand, outside the log -- no `worktree.merged`, no merge gate.
     """
 
+    OC.load_rest(repo, on_progress)  # first: a landing may replace the code this process runs
     log, cfg, st = _load(repo, agent)
     it = _require(st, item, "worktree.merged", cfg.lease.grace_s, log.clone_id(create=False))
     if isinstance(it, O.Outcome):
@@ -263,14 +277,18 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     stranded, refusal = landable(
         repo, cfg, log, st, it, wt, dirty, item, allow_dirty, allow_empty, on_progress
     )
+    if refusal is None and not stranded:
+        refusal = unapproved_settings(repo, wt, item, agent)
     if refusal is not None:
         return refusal
     # The require_gates check runs for EVERY integration mode (Bc6c07dfe52): under `pr` it
     # must still refuse (mode `refuse`) or name the unmet gates (mode `warn`) instead of
     # opening a request past them. An agent's approval is only checked here; the non-PR path
     # spends it after the git landing below actually landed.
+    # The merge queue ran its checks itself; a branch that has landed already is only recorded.
+    ran = cfg.merge.checks if stranded else SH.rerun_gates(rechecked)
     gates, forced_by, pending_approval, over = _override(
-        repo, cfg, log, st, item, force, approval, agent
+        repo, cfg, log, st, item, force, approval, agent, ran
     )
     if over is not None:
         return over
@@ -307,13 +325,13 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     refreshed, branch_head = _refreshed_and_head(repo, cfg, wt, borrowed)
     # The commit above is the one that lands, so `promiscuous` runs it (and not whatever the
     # branch holds by the time the run ends) before any git action on the target.
-    proof, unproved = before_landing(
+    proof, unproved, judged = before_landing(
         repo, cfg, log, st, it, item, wt, branch_head, refreshed, on_progress
     )
     if unproved is not None:
         return unproved
     landing = _land_in_turn(
-        _land, repo, cfg, log, it, wt, proof, message, branch_head, renew,
+        partial(_land, judged=judged, say=on_progress), repo, cfg, log, it, wt, proof, message, branch_head, renew,
         on_progress=on_progress, borrowed=borrowed,
     )  # fmt: skip
     if isinstance(landing, O.Outcome):
@@ -524,6 +542,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     # Last: the after-merge check may record a result of its own.
     _schedule_tick(repo, via="merge", agent=agent)  # lazy, never raises; its events ride the commit
     committed = EC.commit_at(log, cfg, "merge", f"merge {item}")
+    uncounted = _say_uncounted(say, it)  # last, beside the result
     return O.ok(
         "worktree.merged",
         id=item,
@@ -547,5 +566,6 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         lease_released=freed,
         **_when(refreshed, export_refresh=refreshed),
         **({"red_proof": proof.evidence()} if proof else {}),
+        **uncounted,
         **committed,
     )

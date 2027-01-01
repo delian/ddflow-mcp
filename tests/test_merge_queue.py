@@ -246,7 +246,8 @@ def proj(repo: Path, monkeypatch) -> Path:
         '[ci]\ncommand = "python check.py"\n\n[gates]\n'
         'task_pipeline = ["research", "rules", "implement", "rubber_duck", "critic", "standards",'
         ' "ci", "unit_tests", "bug_hunt", "dedupe", "merge"]\n'
-        '\n[pins]\nderived = ["demo"]\n',  # what a generator writes from `knobs/`: no approval
+        '\n[pins]\nderived = ["demo"]\n'  # what a generator writes from `knobs/`: no approval
+        '\n[merge]\nchecks = ["ci"]\n',  # it has no unit_tests command; the integrator runs ci
     )
     assert not err
     _git(repo, "add", "-A")
@@ -335,7 +336,7 @@ def test_a_behavioural_pin_the_integrator_re_records_is_parked_for_its_approval(
     rows = {p["item"]: p for p in json.loads(out)["processed"]}
     assert rows["T1"]["state"] == "merged", rows
     assert rows["T2"]["state"] == "parked", rows
-    assert "ddflow pins regenerate --only demo --approval request" in rows["T2"]["reason"]
+    assert "ddflow pins regenerate --only demo`" in rows["T2"]["reason"]
 
 
 def test_a_failed_entry_is_parked_and_does_not_block_the_next(proj):

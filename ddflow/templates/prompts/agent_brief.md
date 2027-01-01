@@ -23,14 +23,14 @@ Note from the coordinator: {{ note }}
 <!-- section: start -->
 ## Start
 
-1. `ddflow claim {{ item }}` (this brief replaces `ddflow brief`). Work ONLY in the worktree it prints. If the project is ddflow itself, manual checks there use the `ddflow` shim the claim prints (the one on PATH may run the primary's code).
+1. `ddflow claim {{ item }}` (this brief replaces `ddflow brief`). Work ONLY in the worktree it prints.{% if one_test %} A test by name, there: `{{ one_test }}`{% if one_test.startswith('uv run ') %} (`.venv` is empty until the first `uv run`){% endif %}.{% endif %} If the project is ddflow itself, manual checks there use the `ddflow` shim the claim prints (the one on PATH may run the primary's code).
 2. To write outside the globs, first `ddflow update {{ item }} --globs "<every glob, old and new>"` (it REPLACES the list). Heartbeat during long runs: `ddflow heartbeat {{ item }}` (lease {{ lease_s }}s, renew every {{ heartbeat_s }}s).
 3. `git merge {{ base }}` before you start and again before you merge. Pin files are regenerated with `ddflow pins regenerate`, never by hand and never hand-merged.
 4. Scratch files (review output, logs, drafts): the scratchpad directory your harness names is shared by every subagent of one lead. Inside it make a subdirectory named exactly `{{ agent }}` and write only there, never a bare name like `review.out` that another agent also picks.
 <!-- section: tests -->
 ## Tests
 
-`ddflow tests --item {{ item }}` selects the tests your change can affect: run those while iterating. Run the full suite at most once, right before merge (`ddflow cadence` says who else runs it); never start a second full run while one of yours is running.
+{% if test_advise %}Run tests with `ddflow tests --run --item {{ item }}` while iterating: it runs the ones your change can affect and prints only the failures; rerun those with `--failed` (`ddflow tests --item {{ item }}` only lists them). A long run answers with a run id: its result comes with `ddflow tests --show <id>`, and until then it is no pass. Run the runner directly only for one named test, or when ddflow says it cannot. {% else %}`ddflow tests --item {{ item }}` selects the tests your change can affect: run those while iterating. {% endif %}Who runs the full suite is the project's rule first: where the section "This project" or the decisions in this brief give it to someone else (a merge queue, a cadence, phase end), do not run it. Only when nothing says who does, run it at most once, right before merge (`ddflow cadence` shows who else runs it); never start a second full run while one of yours is running.
 <!-- section: reviews -->
 ## Reviews
 
@@ -62,4 +62,4 @@ Every ddflow defect or gap you notice becomes a bug (`ddflow bug found`) or a ta
 <!-- section: report -->
 ## Report
 
-File any caveat as a task or bug FIRST. Then end your run with the report in this fixed form — at most 6 lines, no tables: verdict, item ids, gate outcomes, blockers, and one pointer to the evidence, each once — and nothing else. Take the facts from `ddflow report {{ item }} --agent {{ agent }} --brief` (MCP: `ddflow_show` with `report=true` and `brief=true`; landing sha, regression test, forced or skipped gates, filed ids, follow-ups, not done) and condense them to that form; the full report stays one command away (`ddflow report {{ item }}`), do not paste it. On a wake-up, report only what changed since the last one.
+ddflow writes the closing report of this run from its records (`ddflow report {{ item }}`): gates, reviews, refused commands, approvals, what you filed. Do not write one. No record holds what you saw and did not file, so BEFORE you end, file every defect (ddflow's or the project's), refusal, surprise and caveat as a bug or a task, or match it to one. Then end with one line that points to that report, and add only what ddflow cannot know: work outside it, a doubt about your own result. Those words are passed on as yours, unchecked. On a wake-up, say only what changed since the last one.

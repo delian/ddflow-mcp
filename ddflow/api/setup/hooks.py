@@ -17,6 +17,7 @@ from ...config import Config
 from ...core import outcome as O
 from ...core.model import fold
 from ...infra import worktree as W
+from ...services import agent_settings_record as ASR
 from ...services import claudehooks as CH
 from ...services import continuation as CS
 from ...services import drift_notice as DN
@@ -34,6 +35,7 @@ from ...services import sessions as S
 from ...services.dispatch import nudge as N
 from ...services.harnessreg_schema import RETIRED_HARNESSES
 from ...services.swarm import lanehooks_check as CK
+from .. import refusal_notes as RN
 from .._base import _load
 from ..dispatch import dispatch as _dispatch
 from .hooks_agents import (  # noqa: F401 -- names re-exported by api.setup
@@ -48,6 +50,7 @@ from .hooks_agents import (  # noqa: F401 -- names re-exported by api.setup
     _prompt_hook_line,
     _state_line,
 )
+from .hooks_continuation import _asked_unfinished
 from .hooks_continuation import _continuation as _decide_continuation
 from .hooks_continuation import _other_open_session as _sib
 from .hooks_continuation import _stop_at_end as _decide_stop_at_end
@@ -64,12 +67,11 @@ def _agent_hooks(repo: Path, action: str, *, claude: bool) -> list[str]:
     msgs: list[str] = []
     # The descriptor decides which rows are this agent's and where they live, as for --harness.
     for h in (s for agent, on in want.items() if on for s in HW.specs(HR.get(agent))):
-        if action != "install":
-            msgs.append(CH.uninstall_spec(repo, h))
-            continue
-        msgs.append(CH.install_spec(repo, h))
+        add = action == "install"
+        if msg := (CH.install_spec if add else CH.uninstall_spec)(repo, h):
+            msgs.append(msg)
         # Said once, after the first hook: every line points where this one does.
-        if h.name == "session-start" and (note := E.redirect_note(CH.command(h))):
+        if add and h.name == "session-start" and (note := E.redirect_note(CH.command(h))):
             msgs.append(note)
     return msgs
 
@@ -372,14 +374,14 @@ def _on_pre_tool(
     def lease() -> _HookResult | None:
         if unread is not None:  # only the command check has built-in settings to fall back on
             raise unread
-        return _lease_guard(repo, who, p, plan, cfg, said)
+        return RN.edit(repo, who, p, _lease_guard(repo, who, p, plan, cfg, said), dry_run)
 
     with GR.noting() as missed:
         if no_input:
             GR.unchecked("the tool call, because its hook input is missing or not a JSON object")
         refused = GR.first_refusal(
             (
-                lambda: _config_guard(repo, p, plan, cfg),
+                lambda: RN.edit(repo, who, p, _config_guard(repo, p, plan, cfg), dry_run),
                 lease,
                 lambda: _command_guard(repo, who, p, plan, cfg, unread, dry_run=dry_run),
             )
@@ -409,7 +411,7 @@ def _on_lifecycle(
     events = log.read_all()
     st = fold(events, strict=False)
     if sid not in st.sessions:
-        log.append("session.started", sid, {"tool": "hook", "cwd": str(Path.cwd())})
+        log.append("session.started", sid, S.start_data(cfg, tool="hook"))
         events = log.read_all()
         st = fold(events, strict=False)
     if ending:
@@ -438,6 +440,10 @@ def _on_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Hook
         text, why = "", f"ddflow hooks: continuation not decided: {type(exc).__name__}: {exc}"
     note = "\n".join(x for x in (res.note, why) if x)
     return _HookResult(context=res.context, note=note, result=res.result, proceed=text)
+
+
+def _on_subagent_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
+    return _HookResult(**_asked_unfinished(repo, p, plan, dry_run=dry_run))
 
 
 def _on_session_end(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
@@ -486,6 +492,7 @@ _HOOK_HANDLERS = {
     "pre_tool": _on_pre_tool,
     "post_tool": _on_nothing,
     "stop": _on_stop,
+    "subagent_stop": _on_subagent_stop,
     "session_end": _on_session_end,
 }
 
@@ -636,7 +643,8 @@ def hooks(  # noqa: PLR0913 -- one keyword per hooks mode; the CLI and MCP map 1
     _log, cfg, _st = _load(repo, agent)
     if action in ("install", "uninstall") and (claude or harness):
         tree = W.files_tree(repo, where)
-        return _agent_hooks_outcome(repo, action, claude, harness, tree=tree, agent=agent)
+        with ASR.ddflow_writes(repo, tree):
+            return _agent_hooks_outcome(repo, action, claude, harness, tree=tree, agent=agent)
     if action == "install":
         return _installed_hooks(E, repo, E.install(repo, force=force))
     if action == "uninstall":

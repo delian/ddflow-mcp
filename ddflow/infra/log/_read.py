@@ -62,6 +62,9 @@ from ._tail import _last_line, _last_of, _window  # noqa: F401  (_last_line: re-
 
 
 class _ReadMixin:
+    #: The names of the shards the last `read_all` took.
+    read_shards: frozenset[str] = frozenset()
+
     # -- reading -------------------------------------------------------------------
     def _read_shard(self, path: Path) -> tuple[list[Event], int]:
         """One shard's events (a fresh list) and its unparseable-line count."""
@@ -447,6 +450,7 @@ class _ReadMixin:
             self.skipped_lines = 0
             self._discard_disabled_snapshots()
             live = self.shards()
+            self.read_shards = frozenset(p.name for p in live)
             memo = _READ_MEMO.get()
             sig = _signature(live) if memo is not None else None
             if sig is not None:

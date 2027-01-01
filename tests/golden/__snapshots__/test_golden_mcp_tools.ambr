@@ -449,6 +449,22 @@
           "type": "string",
           "description": "The item whose worktree and base to use."
          },
+         "run": {
+          "type": "boolean",
+          "description": "Run them."
+         },
+         "failed": {
+          "type": "boolean",
+          "description": "Rerun the failures."
+         },
+         "show": {
+          "type": "string",
+          "description": "A run's detail."
+         },
+         "ids": {
+          "type": "string",
+          "description": "`show`: which tests."
+         },
          "action": {
           "type": "string",
           "enum": [
@@ -705,11 +721,11 @@
          },
          "force": {
           "type": "boolean",
-          "description": "With [merge].require_gates = refuse: land although required gates are unsettled; recorded as a merge.forced event naming them. An agent also needs `approval`."
+          "description": "Land although unit_tests failed or a check has no result, or gates are unsettled that [merge].require_gates holds; recorded as merge.forced. An agent also needs `approval`."
          },
          "approval": {
           "type": "string",
-          "description": "An agent's way past [merge].require_gates = refuse with `force`: 'request' asks the operator, then the approval id they answered (this merge only, single-use)."
+          "description": "An agent's way past unsettled gates with `force`: 'request' asks the operator, then the approval id they answered (this merge only, single-use)."
          },
          "branch": {
           "type": "string",
@@ -921,7 +937,7 @@
     'ddflow_session': '''
       {
        "name": "ddflow_session",
-       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask, asks, withdraw(id), message(to,text), inbox, work, assign(text).",
+       "description": "The session log. Set `action`; required arguments in brackets: note(text), end, prompt(text), start, ask, asks, withdraw(id), away, message(to,text), inbox, work, assign(text).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1006,6 +1022,10 @@
           "type": "string",
           "description": "The request id."
          },
+         "op": {
+          "type": "string",
+          "description": "away"
+         },
          "to": {
           "type": "string",
           "description": "Recipient address or agent ID."
@@ -1040,6 +1060,7 @@
            "ask",
            "asks",
            "withdraw",
+           "away",
            "message",
            "inbox",
            "work",
@@ -1234,7 +1255,7 @@
          },
          "apply": {
           "type": "boolean",
-          "description": "Perform the safe actions."
+          "description": "Do it."
          },
          "append_body": {
           "type": "string",

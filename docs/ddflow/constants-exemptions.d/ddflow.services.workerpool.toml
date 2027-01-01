@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/workerpool.py:POLL_S" = "the sweep and heartbeat period of a run that waits for test workers, the same constant as suitelock.QUEUE_POLL_S; the wait it bounds is [ci].suite_wait_s"

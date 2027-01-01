@@ -18,9 +18,12 @@ from test_tree_guards import BAD, BIN, SIZE, SIZE_GUARD, _write, log, project  #
 
 from ddflow import api
 from ddflow.api.lifecycle import merge_tree_guards as MTG
+from ddflow.api.lifecycle import merge_turn as MT
 from ddflow.config import Config
+from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services.ci import tree_guards as TG
+from ddflow.services.ci import tree_judge as TJ
 from ddflow.services.cmdrunner import TIMEOUT, CommandRun, CommandRunner
 
 
@@ -106,9 +109,41 @@ def test_a_clean_branch_lands_with_the_checks_recorded(project):  # noqa: F811
 
 def test_off_runs_nothing(project, monkeypatch):  # noqa: F811
     _claimed(project, "off", BAD["size"][0])
-    monkeypatch.setattr(MTG.RS, "run_tree_checks", lambda *a, **k: pytest.fail("it ran"))
+    monkeypatch.setattr(TJ.RS, "run_tree_checks", lambda *a, **k: pytest.fail("it ran"))
     out, _said, _before = _merge(project)
     assert out.exit == 0 and _record(project) == {}
+
+
+def _checked(repo: Path, tree: Path) -> None:
+    """The checks run and recorded as `merge` does it, with nothing landed after them."""
+    events = EventLog(repo)
+    it = fold(events.read_all(), strict=False).items["T1"]
+    head = _git(tree, "rev-parse", "HEAD")
+    assert MTG._tree_guards(repo, Config.load(repo), events, it, "main", head, print)[0] is None
+
+
+@pytest.mark.parametrize("fixed", [True, False], ids=["main fixed it", "main has it still"])
+def test_a_pass_that_excused_mains_failure_counts_while_main_has_it(project, monkeypatch, fixed):  # noqa: F811
+    """Main fixes the failure and the branch brings it back: the tree is the one judged before, the
+    failure is now the branch's own (B-tree-guards-pass-reused-by-tree-alone)."""
+    big = "pkg/main_big.py"
+    _write(project, {big: "# long\n" * 80})
+    tree = _claimed(project, "refuse", {"pkg/mod.py": "A = 2\n"})
+    _checked(project, tree)
+    seen = _record(project)
+    assert seen["kind"] == "gate.passed" and seen["already_failing"], seen
+    if not fixed:
+        monkeypatch.setattr(TJ, "run_checks", lambda *a: pytest.fail("it ran again"))
+        out, said, _before = _merge(project)
+        assert out.exit == 0 and "by a recorded run" in said, out.reason
+        return
+    (project / big).unlink()
+    _git(project, "add", "-A", "pkg")
+    _git(project, "commit", "-qm", "main fixes it")
+    _git(tree, "merge", "-q", "main", "-m", "sync")
+    _write(tree, {big: "# long\n" * 80})
+    out, said, _before = _merge(project)
+    assert out.exit == 3 and SIZE in out.reason, (out.reason, said)
 
 
 # ---- what main already fails ----------------------------------------------------------------
@@ -161,14 +196,14 @@ def test_checks_that_give_no_answer_are_said_under_warn(project, monkeypatch):  
 
 def test_a_main_that_moved_during_the_run_is_not_what_was_judged(project, monkeypatch):  # noqa: F811
     _claimed(project, "refuse", {"pkg/mod.py": "A = 2\n"})
-    real = MTG.RS.run_tree_checks
+    real = TJ.RS.run_tree_checks
 
     def run(*args, **kw):
         if "pkg/late.py" not in _git(project, "ls-files").splitlines():
             _write(project, {"pkg/late.py": "L = 1\n"})
         return real(*args, **kw)
 
-    monkeypatch.setattr(MTG.RS, "run_tree_checks", run)
+    monkeypatch.setattr(TJ.RS, "run_tree_checks", run)
     out, _said, _before = _merge(project)
     assert out.exit == 3 and "moved" in out.reason, out.reason
 
@@ -184,7 +219,7 @@ def _ci_passed(repo: Path) -> None:
 def test_a_ci_run_of_the_same_tree_is_not_repeated(project, monkeypatch):  # noqa: F811
     _claimed(project, "refuse", {"pkg/mod.py": "A = 2\n"})
     _ci_passed(project)
-    monkeypatch.setattr(MTG.RS, "run_tree_checks", lambda *a, **k: pytest.fail("it ran again"))
+    monkeypatch.setattr(TJ.RS, "run_tree_checks", lambda *a, **k: pytest.fail("it ran again"))
     out, said, _before = _merge(project)
     assert out.exit == 0, out.reason
     assert "same tree" in said, said
@@ -194,8 +229,8 @@ def test_a_ci_run_of_an_older_main_is_repeated(project, monkeypatch):  # noqa: F
     _claimed(project, "refuse", {"pkg/mod.py": "A = 2\n"})
     _ci_passed(project)
     _write(project, {"pkg/late.py": "L = 1\n"})
-    real, ran = MTG.RS.run_tree_checks, []
-    monkeypatch.setattr(MTG.RS, "run_tree_checks", lambda *a, **k: ran.append(1) or real(*a, **k))
+    real, ran = TJ.RS.run_tree_checks, []
+    monkeypatch.setattr(TJ.RS, "run_tree_checks", lambda *a, **k: ran.append(1) or real(*a, **k))
     out, said, _before = _merge(project)
     assert out.exit == 0, out.reason
     assert ran and "same tree" not in said
@@ -263,13 +298,73 @@ def test_the_merge_queues_landing_is_checked_when_main_moved_past_its_run(projec
     assert out.exit == 3 and SIZE in out.reason, out.reason
 
 
+def _another_lands_first(repo: Path, monkeypatch, files: dict[str, str]) -> None:
+    """While the merge waits for its turn, after its checks, another lane lands ``files``."""
+    real, done = MT._commit_shards_before_merge, []
+
+    def commit(*args):
+        if not done:
+            done.append(1)
+            _write(repo, files)
+        return real(*args)
+
+    monkeypatch.setattr(MT, "_commit_shards_before_merge", commit)
+
+
+TIGHTER = {SIZE: SIZE_GUARD.replace("> 400", "> 300")}
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids=["checked now", "covered by a ci run"])
+def test_a_main_that_moved_before_the_landing_refuses_and_the_rerun_judges_it(
+    project,  # noqa: F811
+    monkeypatch,
+    recorded,
+):
+    """The check ran on the main of before the wait; what lands is the branch on the newer one."""
+    _claimed(project, "refuse", {"pkg/grow.py": "# long\n" * 50})
+    if recorded:
+        _ci_passed(project)
+    _another_lands_first(project, monkeypatch, TIGHTER)
+    out, _said, _before = _merge(project)
+    assert out.exit == 3 and "main moved" in out.reason, out.reason
+    assert "ddflow merge T1" in out.reason and "nothing was merged" in out.reason
+    assert "pkg/grow.py" not in _git(project, "ls-tree", "-r", "--name-only", "main")
+    again, _said, _before = _merge(project)
+    assert again.exit == 3 and SIZE in again.reason, "the rerun judges the main there is now"
+
+
+def test_a_main_that_moved_before_the_landing_is_said_under_warn(project, monkeypatch):  # noqa: F811
+    _claimed(project, "warn", {"pkg/mod.py": "A = 2\n"})
+    _another_lands_first(project, monkeypatch, {"pkg/landed.py": "B = 1\n"})
+    out, said, _before = _merge(project)
+    assert out.exit == 0, out.reason
+    assert "main moved" in said and "[merge].tree_guards = warn" in said, said
+
+
+@pytest.mark.parametrize("mode", ["off", "refuse"])
+def test_a_main_that_moved_stops_nothing_where_nothing_was_checked(project, monkeypatch, mode):  # noqa: F811
+    _claimed(project, mode, {"pkg/mod.py": "A = 2\n"})
+    if mode == "refuse":  # a project that declares no such checks
+        monkeypatch.setattr(MTG, "_may_have_checks", lambda *a: False)
+    _another_lands_first(project, monkeypatch, {"pkg/landed.py": "B = 1\n"})
+    out, said, _before = _merge(project)
+    assert out.exit == 0 and "main moved" not in said, (out.reason, said)
+
+
+def test_a_main_that_moved_only_in_the_event_log_is_the_same(project, monkeypatch):  # noqa: F811
+    _claimed(project, "refuse", {"pkg/mod.py": "A = 2\n"})
+    _another_lands_first(project, monkeypatch, {".ddflow/events/peer.jsonl": "{}\n"})
+    out, _said, _before = _merge(project)
+    assert out.exit == 0, out.reason
+
+
 # ---- each answer weighs what it says --------------------------------------------------------
 
 
 def test_a_failure_the_base_could_not_be_asked_about_is_no_pass(project, monkeypatch):  # noqa: F811
     _claimed(project, "refuse", BAD["size"][0])
     blind = lambda *a, **k: {"still_failing": [], "unmeasured": a[3]}  # noqa: E731
-    monkeypatch.setattr(MTG.BR, "on_base", blind)
+    monkeypatch.setattr(TJ.BR, "on_base", blind)
     out, _said, _before = _merge(project)
     assert out.exit == 3 and "could not be run on the base" in out.reason, out.reason
     assert _record(project)["kind"] == "gate.unavailable"
@@ -297,10 +392,10 @@ def test_a_later_lint_hook_main_never_reached_is_not_waived_as_mains(project):  
     _write(project, {"pkg/main_drift.py": "M   =  1\n"})
     cfg = Config.load(project)
     first = TG.Check(TG.COMMAND, "c", f"{BIN}/ruff format --check pkg/main_drift.py && false")
-    found = MTG._Found()
-    run = MTG._Run(project, cfg, _git(project, "rev-parse", "main"), None)
-    _scope, _last, out = MTG.RS.run_tree_checks(cfg, project, [first], 60)
-    MTG._command_failed(run, first, out, found)
+    found = TJ.Found()
+    run = TJ.Run(project, cfg, _git(project, "rev-parse", "main"), None)
+    _scope, _last, out = TJ.RS.run_tree_checks(cfg, project, [first], 60)
+    TJ._command_failed(run, first, out, found)
     assert found.outcome == "failed" and not found.already
 
 
@@ -309,8 +404,8 @@ def test_merge_narrows_the_guards_from_the_same_command_ci_does(project, monkeyp
     checks differ from the ones ci recorded."""
     cfg = Config.load(project)
     cfg.ci.command = "pytest tests/ -q"
-    monkeypatch.setattr(MTG.CS, "tests_entry", lambda tree: "")
-    assert MTG._suite(project, cfg, project) == "pytest tests/ -q"
+    monkeypatch.setattr(TJ.CS, "tests_entry", lambda tree: "")
+    assert TJ.suite_command(project, cfg, project) == "pytest tests/ -q"
 
 
 def test_behind_a_fail_fast_suite_a_failure_main_has_too_still_lands(project):  # noqa: F811
@@ -327,6 +422,6 @@ def test_a_failure_whose_text_could_not_be_compared_is_no_pass(project, monkeypa
     """`still_failing` with `uncompared`: the base fails it too, but nothing shows it fails the same."""
     _claimed(project, "refuse", BAD["size"][0])
     same_id = lambda *a, **k: {"still_failing": a[3], "unmeasured": [], "uncompared": a[3]}  # noqa: E731
-    monkeypatch.setattr(MTG.BR, "on_base", same_id)
+    monkeypatch.setattr(TJ.BR, "on_base", same_id)
     out, _said, _before = _merge(project)
     assert out.exit == 3 and "compared" in out.reason, out.reason

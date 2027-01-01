@@ -36,6 +36,7 @@ from .. import lane_iolog_view as IV
 from .. import modelreg
 from ..lane_driver import LaneHandle, Result, driver_for
 from ..sessions import new_session_id
+from ..sessions._caller import LAUNCHER
 from ..swarm import conformance_io as CIO
 from ..swarm import dispatch as D
 from ..swarm import lanehooks as LH
@@ -151,7 +152,8 @@ class Request:
     binary: OC.Binary | None = None
     log: Any = None  #: an event log to write the audit note to; None writes none
     session: str = ""  #: re-invoke this agent session ([headless].resume_flag); "" = a fresh run
-    resume_prompt: str = ""  #: the prompt a resumed session gets instead of the item's seed
+    #: the caller's task text: a resumed session's whole prompt; a fresh run gets it after the seed
+    resume_prompt: str = ""
     gate_probes: Any = None  #: `gateroutes.Probes` for the gate preflight; None = the real ones
 
 
@@ -364,7 +366,8 @@ def _write_author(req: Request, t: T.Template, prep: Any) -> None:
         {
             "model": declared_model(t, prep),
             "family": t.family,
-            "tool": "launcher",
+            "tool": LAUNCHER,
+            "harness": t.harness,  # the lane's, not the one this launcher runs in
             "cwd": str(req.worktree),
         },
     )
@@ -445,15 +448,19 @@ def _gates_checked(req: Request, ext: PR.Extension, prep: Any) -> Any:
 
 
 def _prompt(req: Request, cfg: Config) -> tuple[Any, str]:
-    """(the item's seed, the prompt sent): a resumed session gets its resume prompt, not the seed."""
+    """(the item's seed, the prompt sent): a resumed session gets its resume prompt, not the seed;
+    a fresh run gets the seed, then the task its caller gave (unfenced: it is an instruction)."""
     seed = SP.build(
         SP.from_state(
             req.state, req.repo, req.item, handoff=req.handoff, handoff_by=req.handoff_by
         ),
         SP.Knobs.from_config(cfg),
     )
-    prompt = (req.resume_prompt or SP.render(seed)) if req.session else SP.render(seed)
-    return seed, prompt
+    if req.session and req.resume_prompt:
+        return seed, req.resume_prompt
+    task = req.resume_prompt
+    told = f"\n## task from your coordinator\n{task}" if task.strip() else ""
+    return seed, SP.render(seed) + told
 
 
 def _decision_note(req: Request, prep: Any, seed: Any, undeclared: str) -> str:

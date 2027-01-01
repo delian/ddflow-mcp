@@ -20,11 +20,14 @@ from .. import durations as DU
 from .. import suitelock as SL
 from ..cmdrunner import TIMEOUT
 from ..flakes import failure_evidence
+from ..gates.baseline import test_check
 from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
+from . import conditions as CD
 from . import guards as GD
+from . import static_preflight as SP
 from . import tree_guards as TG
 from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command, with_slow_tier
 from .runner_stages import (  # noqa: F401  (the names this module's callers and tests still read here)
@@ -36,6 +39,7 @@ from .runner_stages import (  # noqa: F401  (the names this module's callers and
     _run_stages,
     _run_test_stages,
     _say_what_ran,
+    _stage_checks,
     _with_workers,
     _worker_log,
     localize_hooks,
@@ -279,6 +283,9 @@ def _settled_result(
     """The settled `Result` of a run past its verdict: a timeout or a run that never started is its
     own Result, anything else is the command's Result, in both cases with the seconds it queued and
     the seconds the command itself ran."""
+    if isinstance(p, Result):  # refused before a command ran ([ci].suite_scope = required)
+        p.sha, p.waited_s = sha, waited
+        return p
     if (unfinished := _unfinished(p, cmd, sha, scope)) is not None:
         unfinished.waited_s = waited
         # A run that never started "ran for 0 s" would read as a finished run with no
@@ -336,30 +343,36 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             for_item=for_item,
         )
         facts["scope"] = _run_scope(override, planned[1])
+        CD.bind(planned[1], facts)
         return planned
 
+    left = SP.Left(budget)
+
     def merged(tree):
-        if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
-            return Result("failed", command=cmd, sha=sha, reason=stale)
-        return plan(tree)
+        cmd, scope = plan(tree)
+        ended, scope = _ends_early(repo, cfg, tree, sha, base, override, tick, left, cmd, scope)
+        return ended or (cmd, scope)
 
     def without_slot(tree, cmd, scope):
-        if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
-            return Result("failed", command=cmd, sha=sha, reason=stale)
+        ended, scope = _ends_early(repo, cfg, tree, sha, base, override, tick, left, cmd, scope)
+        if ended:
+            return ended
         p, out_prefix, waited, elapsed = _run_locked(
             cfg,
             holder,
             tree,
             cmd,
             scope,
-            budget,
+            left.seconds,
             tick,
             used,
             False,
             env_extra,
             klass=klass,
         )
-        return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used, cfg)
+        return _settled_result(
+            p, elapsed + left.taken, out_prefix, waited, cmd, scope, sha, base, used, cfg
+        )
 
     def scoped_run(tree):
         # A selected run plans the scope now: run without the slot if it fits, else return None so
@@ -397,7 +410,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             sha,
             base,
             cmd,
-            budget,
+            left,
             tick,
             used,
             plan=_noting(facts, merged),
@@ -410,7 +423,9 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     if p is None:  # the fresh merge refused the run: a conflict, or stale pins
         out_prefix.waited_s = waited
         return out_prefix
-    return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used, cfg)
+    return _settled_result(
+        p, elapsed + left.taken, out_prefix, waited, cmd, scope, sha, base, used, cfg
+    )
 
 
 def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter per facet
@@ -420,7 +435,7 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
     sha,
     base,
     cmd,
-    budget,
+    left,
     tick,
     used,
     *,
@@ -435,8 +450,8 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
     returns the tree's (scoped command, scope) or the Result that refuses it. Returns
     ``(run, out_prefix, waited, cmd, scope, elapsed)``: ``run`` is the process, or None with
     ``out_prefix`` the Result that refused the fresh merge and ``elapsed`` None (no command ran).
-    The queue wait (`[ci].suite_wait_s`) is separate from ``budget``: the run keeps its whole
-    budget however long it queued (B4f35548c0a)."""
+    The queue wait (`[ci].suite_wait_s`) is not ``left``'s: the run keeps its whole time however long
+    it queued (B4f35548c0a)."""
     waited = None
     queued_at = CLOCK.monotonic()
     with SL.hold(cfg, holder, scope=suite_scope, klass=klass):
@@ -457,7 +472,7 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
                 return None, planned, waited, cmd, None, None
             cmd, scope = planned
             p, out_prefix, elapsed = _execute(
-                cfg, tree, cmd, scope, budget, tick, holding_suite=True, used=used,
+                cfg, tree, cmd, scope, left.seconds, tick, holding_suite=True, used=used,
                 **_extra(env_extra),
             )  # fmt: skip
             return p, out_prefix, waited, cmd, scope, elapsed
@@ -468,8 +483,8 @@ def _run_locked(  # noqa: PLR0913, PLR0917 -- a suite slot already held: builder
     cfg, holder, tree, cmd, scope, budget, tick, used, full_suite, env_extra=None, klass=None
 ):
     """`_execute`, holding a host suite slot when it runs the whole suite. Returns the process,
-    its output prefix, the seconds spent queued for the slot (None without one), and the run's
-    own elapsed seconds (B28537b615d). ``holder``
+    its output prefix, the seconds spent queued for the slot or for test workers (None when it
+    queued for neither), and the run's own elapsed seconds (B28537b615d). ``holder``
     is the suite-slot holder label (`_holder`); ``full_suite`` is read once at the caller --
     an empty named command is the suite, never `not cmd.strip()` on the materialized command.
     The queue wait (`[ci].suite_wait_s`) never comes off ``budget``: the timeout budgets the run
@@ -483,6 +498,8 @@ def _run_locked(  # noqa: PLR0913, PLR0917 -- a suite slot already held: builder
             cfg, tree, cmd, scope, budget, tick, holding_suite=full_suite, used=used,
             **_extra(env_extra),
         )  # fmt: skip
+    if (queued := getattr(scope, "queued_s", None)) is not None:  # for test workers
+        waited = round((waited or 0.0) + queued, 6)
     return p, out_prefix, waited, elapsed
 
 
@@ -534,6 +551,19 @@ def _stale_pins(
         f"pins stale after merging {base or 'the base'}: re-record them ({names}) with "
         "`ddflow pins regenerate`, commit, and run ci again"
     )
+
+
+def _ends_early(repo, cfg, tree, sha, base, custom, tick, left, cmd, scope):
+    """``(what ends the run before a stage of it starts, the scope)``; a custom command runs as
+    written."""
+    if stale := _stale_pins(tree, cfg, base, custom=custom, repo=repo):
+        return Result("failed", command=cmd, sha=sha, reason=stale), scope
+    if custom:
+        return None, scope
+    ended, scope = SP.settle(repo, cfg, tree, sha, base, cmd, scope, tick, left)
+    if ended:
+        ended.output_tail = ended.output[-TAIL_CHARS:]
+    return ended, scope
 
 
 def _default_on_the_diff(
@@ -618,16 +648,6 @@ def _scope_evidence(scope, sha: str) -> dict:
     return ev
 
 
-def _stage_checks(scope) -> list[Check]:
-    """One check per stage after the hooks that gave an answer: the selected tests, the always-run
-    guards and each whole-tree check."""
-    unran = getattr(scope, "unran", set())
-    said = {k: ok for k, ok in scope.ok.items() if k not in unran}
-    counts = {"selected": len(scope.tests), "always": len(scope.always)}
-    tests = [Check(f"{k} tests ({n} files)", said[k]) for k, n in counts.items() if k in said]
-    return tests + [Check(c.name, said[c.id]) for c in scope.tree_checks if c.id in said]
-
-
 def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) -> Result:
     out = out_prefix + p.output  # a shell "not found" exit is the command's verdict: it ran
     # A negative exit is a signal: the process was killed from outside before it could report
@@ -637,7 +657,7 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) 
     # line is not a verdict).
     killed = _killed(p)
     checks = parse_checks(out) if not killed else []
-    if out_prefix and not killed:  # the hooks passed and the selected tests ran after them
+    if scope and out_prefix and not killed:  # the selected tests ran after the hooks passed
         checks += _stage_checks(scope)
     if p.code != 0 and not killed and not any(not c.ok for c in checks):
         checks.append(Check("command", False, f"exit {p.code}"))
@@ -656,6 +676,9 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) 
             output=out,
             scope=_scope_evidence(scope, sha),
         )
+    ev = _scope_evidence(scope, sha)
+    if p.code == 0 and suite_passed(cmd, scope, checks):
+        ev["suite"] = "passed"
     return Result(
         "unavailable" if killed else "passed" if p.code == 0 else "failed",
         checks=checks,
@@ -668,8 +691,16 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) 
         output_tail=out[-TAIL_CHARS:],
         output=out,
         failures=failure_evidence(out, cfg) if p.code != 0 and not killed else {},
-        scope=_scope_evidence(scope, sha),
+        scope=ev,
     )
+
+
+def suite_passed(cmd: str, scope, checks: list[Check]) -> bool:
+    """Whether this whole-suite run shows that its tests hook passed. pre-commit prints nothing of a
+    hook that passed, so the record says it instead of a summary (Ba630a3fd6c)."""
+    named = [c for c in checks if test_check(c)]
+    full = scope is not None and scope.scope == "full" and "pre-commit run" in cmd
+    return full and bool(named) and all(c.ok for c in named)
 
 
 def _full_run_ran_no_test(cmd: str, scope, checks: list[Check]) -> bool:
@@ -679,4 +710,4 @@ def _full_run_ran_no_test(cmd: str, scope, checks: list[Check]) -> bool:
     A selected scope and a non-pre-commit command are untouched."""
     if scope is None or scope.scope != "full" or "pre-commit run" not in cmd:
         return False
-    return not any("test" in c.id.lower() for c in checks)
+    return not any(test_check(c) for c in checks)

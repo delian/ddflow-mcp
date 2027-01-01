@@ -9,13 +9,19 @@ is measured cheap joins by itself, in the order of its cost, until the tier's bu
 from __future__ import annotations
 
 import json
+import os
+import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+from _cli_helpers import one_parser, run_cli, run_cli_here
+from _templates import installed_project
 
 from ddflow.config import Config
 from ddflow.services import ci_scope as CS
+from ddflow.services import identity as ID
 from ddflow.services.ci import guards as GD
 from ddflow.services.ci import tree_guards as TG
 from ddflow.services.testselect import Selection
@@ -238,20 +244,51 @@ def test_the_over_budget_failure_text_is_the_same_whatever_the_run_measured(tmp_
     assert "[ci].guard_budget_s = 500" in next(iter(texts))
 
 
+def _judge_budget(got: GD.Tier, declared: set[str]) -> None:
+    """Fail when the declared guards measured so far are over the budget; skip, naming them, while
+    any has no time yet: that is nothing measured, never a guard that costs nothing."""
+    spent = sum(g.seconds or 0.0 for g in got.guards if g.path in declared)
+    if spent > got.budget_s:
+        pytest.fail(GD.move_advice(got, timings=False), pytrace=False)
+    if untimed := sorted(declared.intersection(got.unmeasured)):
+        pytest.skip(f"no run has timed these declared guards yet: {', '.join(untimed)}")
+
+
+@pytest.mark.parametrize(
+    ("times", "outcome"),
+    [
+        ({"a": 40.0, "b": 50.0}, "passed"),
+        ({"a": 40.0}, "skipped"),
+        ({}, "skipped"),
+        ({"a": 90.0, "b": 50.0}, "failed"),
+        ({"a": 60.0, "c": 70.0}, "failed"),
+    ],
+    ids=["all timed", "one untimed", "none timed", "over", "over with one untimed"],
+)
+def test_a_declared_guard_nobody_timed_never_reads_as_within_the_budget(tmp_path, times, outcome):
+    """It counted as nothing while any other guard was measured (Bbfa0913ba4)."""
+    names = {n: _write(tmp_path, f"tests/test_{n}.py", "ALWAYS = True\n") for n in "abc"}
+    if outcome != "failed":
+        (tmp_path / names.pop("c")).unlink()
+    _times(tmp_path, {names[n]: s for n, s in times.items()})
+    got, said = GD.tier(_cfg(guard_budget_s=100), tmp_path), "passed"
+    try:
+        _judge_budget(got, set(names.values()))
+    except pytest.skip.Exception as exc:
+        said = "skipped"
+        assert all((path in str(exc)) is (n not in times) for n, path in names.items()), exc
+    except pytest.fail.Exception:
+        said = "failed"
+    assert said == outcome
+
+
 @pytest.mark.reads_shared_timings
 def test_the_declared_tier_is_under_its_budget_or_names_what_to_move():
     """Fails when the DECLARED tier outgrows `[ci].guard_budget_s` on this machine's measured
-    durations, and names the modules to move to the slow tier. Skipped where nothing was measured
-    (a fresh clone has no durations store): a missing time is not a pass."""
+    durations, and names the modules to move to the slow tier. Skipped while a declared guard was
+    never measured (a fresh clone has no durations store): a missing time is not a pass."""
     got = GD.tier(Config(), ROOT, repo=_durations_home())
-    declared = set(CS.always_tests(Config(), ROOT)) - set(TG.files(Config(), ROOT))
-    spent = sum(g.seconds or 0.0 for g in got.guards if g.path in declared)
-    if not got.measured:
-        pytest.skip("no durations measured in this checkout (.ddflow/local/durations.json)")
-    if spent > got.budget_s:
-        pytest.fail(GD.move_advice(got, timings=False), pytrace=False)
-    # a declared guard no run timed yet is named, never counted as free
-    assert set(got.unmeasured) <= declared
+    _judge_budget(got, set(CS.always_tests(Config(), ROOT)) - set(TG.files(Config(), ROOT)))
 
 
 # ---- the dearest guards stay cheap (Bae3366fc63) --------------------------------------------
@@ -291,3 +328,81 @@ def test_the_wire_guard_builds_its_repository_once_and_copies_it(tmp_path, monke
     assert sum(1 for argv in built if argv == ("init",)) == 1, "the second case seeded again"
     names = sorted(p.name for p in (second / ".ddflow").iterdir())
     assert names == sorted(p.name for p in (first / ".ddflow").iterdir()) and len(names) == steps
+
+
+# ---- the same answers without a process per command (Bc3fb3813e5) ----------------------------
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ("next",),
+        ("--json", "status"),
+        ("show", "nosuch"),
+        ("task", "add", "T1"),  # argparse's own refusal
+        ("nosuchcommand",),
+        ("--json", "bug", "found", "--summary", "s", "--no-task"),
+        ("session", "prompt"),  # reads stdin
+        ("help", "nosuchtopic"),
+    ],
+    ids=" ".join,
+)
+def test_a_command_run_here_answers_as_one_in_its_own_process(tmp_path, words):
+    """The dearest guards were cut by running their commands in process: only while it is the same."""
+
+    def answer(run, name):
+        proj = tmp_path / name / "proj"
+        installed_project(proj)
+        code, *said = run(proj, *words, agent="a1")
+        # only what differs between any two runs is masked: a new bug's id and the time of day
+        ids_and_times = r"\bB[0-9a-f]{10}\b|\d{4}-\d\d-\d\dT[\d:.]+Z?"
+        return code, *(re.sub(ids_and_times, "<n>", s.replace(str(proj), "<proj>")) for s in said)
+
+    assert answer(run_cli_here, "here") == answer(run_cli, "own")
+
+
+@pytest.mark.parametrize(
+    "words", [("next",), ("session", "prompt"), ("nosuchcommand",)], ids=" ".join
+)
+def test_a_command_run_here_leaves_nothing_of_itself_behind(repo, words):
+    def around():
+        streams = (sys.stdin, sys.stdout, sys.stderr)
+        return Path.cwd(), streams, dict(os.environ), ID._CLI_ASKED.get()
+
+    installed_project(repo)
+    before = around()
+    run_cli_here(repo, *words, agent="somebody")
+    assert before == around()
+    assert ID.agent_marker() == "", "the next test is a person's"
+
+
+@pytest.mark.parametrize(
+    "module", ["test_uc_surf_setup_ops_transcript", "test_uc_surf_loop_transcript"]
+)
+def test_a_transcript_builds_the_parser_once(module):
+    """Half of each transcript's time was the same parser, built for each of its 168 commands."""
+    text = (ROOT / "tests" / f"{module}.py").read_text("utf-8")
+    assert text.count("one_parser(monkeypatch)") == 1
+
+
+def test_one_parser_is_built_once_and_only_for_the_test(repo, monkeypatch):
+    from ddflow.surfaces import cli
+
+    built, real = [], cli.build_parser
+    monkeypatch.setattr(cli, "build_parser", lambda: built.append(1) or real())
+    with monkeypatch.context() as m:
+        one_parser(m)
+        for _ in range(3):
+            with pytest.raises(SystemExit):
+                cli.main(["--repo", str(repo), "nosuchcommand"])
+    assert len(built) == 1
+
+
+def test_help_does_not_read_the_log(repo, monkeypatch):
+    """`ddflow help` read a whole event log to name a caller it never asks about: 18 s on ours."""
+    from ddflow.infra.log import EventLog
+
+    installed_project(repo)
+    monkeypatch.setattr(EventLog, "read_all", lambda *a, **k: pytest.fail("help read the log"))
+    code, out, _err = run_cli_here(repo, "help", "verify")
+    assert code == 0 and "A `done` mark is a claim" in out

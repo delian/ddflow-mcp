@@ -8,24 +8,21 @@ from __future__ import annotations
 import argparse
 
 from .. import cliexec
-from ..commands.lifecycle import cmd_wait
+from ..commands import cmd_approve, cmd_wait
 from ..declared.lifecycle import COMMANDS
 from ..registry import add_commands
 
-#: The CLI function of each declared command (`approve`'s lives in `cli.py`: see `register`).
-HANDLERS = {("wait",): cmd_wait}
+#: The CLI function of each declared command.
+HANDLERS = {("wait",): cmd_wait, ("approve",): cmd_approve}
 
 
 def register(s: argparse._SubParsersAction) -> None:
     """Add the lifecycle subcommands to `s`, the root `ddflow` subparsers."""
-    # Handlers that live in `cli.py`; imported at call time, when `cli` is loaded.
-    from ..cli_commands import cmd_approve
-
     add_commands(
         s,
         # `brief` is registered with the session verbs (`parsers/jobs.py`), where `--help` lists it.
         [c for c in COMMANDS if c.path != ("brief",)],
         groups={"gate": "run / record / inspect a gate"},
-        handlers={**HANDLERS, ("approve",): cmd_approve},
+        handlers=HANDLERS,
         executor=cliexec.handler,
     )

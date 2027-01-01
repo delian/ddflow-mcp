@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -12,12 +16,15 @@ from ...infra import worktree as W
 from ...services import grants as GNT
 from ...services import identity as ID
 from ...services.approvals import consume as CN
+from ...services.approvals import review_delta as RDL
 from ...services.approvals.canon import Canon
+from ...services.gates import review_tier
 from ...services.gates import reviewed_paths as RP
 from ...services.gates.rounds import full_rounds as _full_rounds
 from ...services.gates.rounds import kept_copy as _kept_copy
 from ...services.gates.rounds import rounds_used as _rounds_used
 from ..gates import item_tree
+from ..lifecycle.author import _author_model
 from ..review_findings import _rows as _numbered_findings
 from ..review_supersede import superseded_digests
 from .delta import _NOTHING_CHANGED, _delta_diff, _head_of, _kind, _last_head, _pick_diff
@@ -66,7 +73,9 @@ def _budget_refusal(item: str, gate: str, done: int, cap: int) -> str:
         "  the triage that settles the last finding records the gate passed on refutation "
         "(flagged); one you cannot settle goes to the operator\n"
         f'  ddflow review {item} --gate {gate} --force --reason "..."    one more round, '
-        "recorded (an agent adds --approval request and the operator answers in chat)\n"
+        "recorded (an agent runs it as it is first, with --delta when only a fix is to be rechecked: "
+        "a standing rule the operator switched on may allow it; if that is refused it adds "
+        "--approval request, which always asks a person, and the operator answers in chat)\n"
         "To change the budget: ddflow config --set review.max_rounds N [--local] "
         '(0 = unlimited), or [review].on_exceed = "warn".'
     )
@@ -257,6 +266,22 @@ def _delta_preflight(repo, cfg, st, it, a, delta: bool) -> tuple[str, str, str, 
     return diff, how, why, _flagged_unchanged_delta(a, why)
 
 
+def _nothing_to_approve(a: dict[str, Any]) -> str:
+    """Why `--approval request` ends here, "" for any other call: a round that needs an approval has
+    filed its request by now, and whoever asks for one has not asked for a review (B3951094067)."""
+    if a.get("approval") != CN.REQUEST:
+        return ""
+    a["refusal_exit"] = O.NOTHING
+    kind = "".join(f" --{name}" for name in ("delta", "full") if a.get(name))
+    chunks = a.get("chunks") or []
+    for n in [chunks] if isinstance(chunks, str) else chunks:
+        kind += f" --chunk {n}"
+    return (
+        "no request was filed and nothing was reviewed: this round needs no approval. To run it: "
+        f"`ddflow review {a['item']} --gate {a['gate']}{kind}`"
+    )
+
+
 def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
     """(kind, rounds done, forced reason, diff, how, why refused): what this call reviews
     and whether the round budget lets it. `locals_` is review()'s own arguments."""
@@ -289,7 +314,9 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
         # Delta rounds count too (D-gate-economy 2): a delta after the cap was the way
         # around it, and each one was another reviewer request at the same item.
         used = _rounds_used(it, gate)
+        a["round_facts"] = _round_facts(repo, cfg, st, it, a, kind, revs) if a["force"] else None
         why, forced = _budget_on_grants(log, repo, cfg, st, it, a, used, say)
+    why = why or _nothing_to_approve(a)
     if why:
         return kind, done, forced, diff, how, why, None
     if not delta:
@@ -350,6 +377,8 @@ def _budget_on_grants(log, repo, cfg, st, it, a: dict[str, Any], used: int, say)
         log=log,
         agent=a.get("agent", ""),
         approval=a.get("approval", ""),
+        spent=a.get("spent"),
+        facts=a.get("round_facts"),
     )
     a["grant"] = grant.id if grant and forced else ""
     return why, forced
@@ -422,7 +451,19 @@ def _wants_delta(repo, cfg, it, a, say) -> bool:
 
 
 def _budget(  # noqa: PLR0913, PLR0917 -- the approval route threads the operator-gate args it needs past the cap
-    cfg, item, gate, done, force, reason, say, grant=None, log=None, agent="", approval=""
+    cfg,
+    item,
+    gate,
+    done,
+    force,
+    reason,
+    say,
+    grant=None,
+    log=None,
+    agent="",
+    approval="",
+    spent=None,
+    facts=None,
 ) -> tuple[str, str]:
     """(why this round is refused, "") or ("", the reason it was forced past the cap).
     ``done`` is every round used so far, full and delta (`_rounds_used`). ``grant`` is the
@@ -444,8 +485,90 @@ def _budget(  # noqa: PLR0913, PLR0917 -- the approval route threads the operato
         note = f"; agent: {reason.strip()}" if reason.strip() else ""
         return "", f"operator grant {grant.id}: {grant.reason}{note}"
     if force:
-        return _review_force(cfg, item, gate, done, cap, reason, say, log, agent, approval)
+        why, forced, use = _review_force(
+            cfg, item, gate, done, reason, say, log, agent, approval, facts
+        )
+        if use and spent is not None:
+            spent.append((approval, use))
+        return why, forced
     return _budget_refusal(item, gate, done, cap), ""
+
+
+def _force_canon(agent: str, item: str, gate: str, done: int) -> Canon:
+    return Canon(
+        verb="review.force",
+        agent=agent,
+        item=item,
+        target=gate,
+        args={"round": str(done + 1)},
+        state=content_digest(f"{item}.{gate}:rounds={done}"),
+    )
+
+
+@dataclass
+class ForcedGates:
+    """The gates of ONE call that are out of rounds and need an approval: one request names them
+    all, with the rounds each has had, and one use of it covers a round of each
+    (B-multi-gate-force-approval-lost-on-second-gate)."""
+
+    item: str
+    #: (gate, the rounds it had when the call began), by name
+    rounds: tuple[tuple[str, int], ...]
+    #: the use the call spent, "" before the first of the gates ran
+    use: str = ""
+    stamp: dict[str, Any] | None = None
+
+    def canon(self, agent: str) -> Canon:
+        return Canon(
+            verb="review.force",
+            agent=agent,
+            item=self.item,
+            target=",".join(g for g, _n in self.rounds),
+            args={"round": ",".join(str(n + 1) for _g, n in self.rounds)},
+            state=content_digest(" ".join(f"{self.item}.{g}:rounds={n}" for g, n in self.rounds)),
+        )
+
+    def spent(self, log, ask_id: str) -> bool:
+        """Does an earlier gate of the call hold the use? One that got no reply gave it back."""
+        row = CN._looked_up(log, ask_id) if self.use else None
+        return row is not None and any(c["use"] == self.use for c in row["consumed"])
+
+
+_TOGETHER: ContextVar[ForcedGates | None] = ContextVar("ddflow_forced_gates", default=None)
+
+
+@contextmanager
+def forced_together(gates: ForcedGates | None) -> Iterator[None]:
+    """`_review_force` asks one approval for ``gates`` until this ends (None: one for each)."""
+    token = _TOGETHER.set(gates)
+    try:
+        yield
+    finally:
+        _TOGETHER.reset(token)
+
+
+def _asked_for(agent: str, item: str, gate: str, done: int) -> tuple[ForcedGates | None, Canon]:
+    """The approval a round of ``gate`` past the budget needs: the call's one for several gates
+    (`forced_together`) when it names this gate and round, else the gate's own."""
+    group = _TOGETHER.get()
+    if group is not None and group.item == item and (gate, done) in group.rounds:
+        return group, group.canon(agent)
+    return None, _force_canon(agent, item, gate, done)
+
+
+def _round_facts(repo, cfg, st, it, a: dict[str, Any], kind: str, revs) -> dict[str, Any]:
+    """What the standing rule `review_delta_triaged` judges of the round about to run
+    (`review_delta.round_problem`), all of it computed here. A `--base`, `--commit`, `--branch` or
+    `--chunk` names what is reviewed itself, so none of them is the gate's own delta."""
+    author, _source = _author_model(st, a.get("agent", ""), "", cfg)
+    named = any(a[k] for k in ("chunks", "commit", "base", "branch", "full"))
+    return {
+        "state": st,
+        "delta": kind == "delta" and not named,
+        "since": _last_head(it, a["gate"]),
+        "tip": _head_of(repo, it, "", ""),
+        "tiers": {r.name: review_tier(cfg, author, r.model, r.family) for r in revs},
+    }
 
 
 def _review_force(
@@ -453,39 +576,45 @@ def _review_force(
     item: str,
     gate: str,
     done: int,
-    cap: int,
     reason: str,
     say,
     log,
     agent: str,
     approval: str,
-) -> tuple[str, str]:
-    """(why refused, forced reason) for `--force` past the review-round cap.
+    facts: dict[str, Any] | None = None,
+) -> tuple[str, str, str]:
+    """(why refused, forced reason, the use of the approval this call spent) for `--force` past the
+    review-round cap. The round gives that use back when no reviewer replies.
 
     A person's `--force --reason` lifts the budget alone and is recorded; an agent's is the
     operator's act, so an agent needs a `review.force` approval bound to exactly this item
     and gate, filed with `--approval request` and spent with the returned id (bug
     B6cbaeebc00) -- the same route `gate skip` and `merge` already have. The marker call is
-    inventoried as site `review.force` (`services/appance/sites`).
+    inventoried as site `review.force` (`services/approvals/sites`). ``facts`` of the round
+    (`_round_facts`) let the standing rule `review_delta_triaged` answer, when it is on.
     """
+    cap = cfg.review.max_rounds
     if not ID.agent_marker(agent):
         if reason.strip():
             say(f"--force: round {done + 1} of {item}.{gate} runs past max_rounds = {cap}.")
-            return "", reason.strip()
-        return '--force needs --reason "...": the exception is recorded.', ""
-    canon = Canon(
-        verb="review.force",
-        agent=log.agent_id,
-        item=item,
-        target=gate,
-        args={"round": str(done + 1)},
-        state=content_digest(f"{item}.{gate}:rounds={done}"),
-    )
-    d = CN.operator_gate(log, cfg, canon, approval_id=approval, reason=reason, auto=False)
+            return "", reason.strip(), ""
+        return '--force needs --reason "...": the exception is recorded.', "", ""
+    group, canon = _asked_for(log.agent_id, item, gate, done)
+    if group and group.stamp and group.spent(log, approval):
+        d = CN.Decision(True, stamp=group.stamp, ask_id=approval)  # its use is not this gate's
+    else:
+        d = CN.operator_gate(
+            log, cfg, canon, approval_id=approval, reason=reason, auto=False, facts=facts
+        )
+        if group and d.ok:
+            group.use, group.stamp = d.use, d.stamp
     if d.ok:
+        rule = d.stamp.get("policy")
+        on = f"standing rule {rule}, approval" if rule else "operator approval"
         say(
             f"--force: round {done + 1} of {item}.{gate} runs past max_rounds = {cap} on the "
-            "operator approval."
+            f"{on} {d.stamp['ask']}."
         )
-        return "", f"operator approval {d.stamp['ask']}"
-    return d.message, ""
+        return "", f"{on} {d.stamp['ask']}", d.use
+    note = RDL.note(canon, cfg, facts, approval) if approval in ("", CN.REQUEST) else ""
+    return d.message + note, "", ""

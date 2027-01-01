@@ -13,8 +13,8 @@ from typing import Any
 
 from ..core.records import State
 from ..infra import worktree as W
-from . import forbidden as FB
 from . import ledger as LG
+from . import report_closing as RC
 from . import report_gates as RG
 from .pipeline_diff import effective_pipeline
 
@@ -110,15 +110,10 @@ def _note(st: State, ev, item_id: str, cap: int) -> dict[str, Any] | None:
 def _filed(events, st: State, item_id: str, who: str, cap: int) -> dict[str, list[dict[str, Any]]]:
     """Bugs, tasks, lessons, research and decisions recorded while the item was worked: linked to
     it, or by ``who`` from its claim to the end of the run (see `_window`). Each with whether it is still open."""
-    start, end = _window(events, item_id, who)
+    run = run_of(events, item_id, who)
 
     def inside(ev) -> bool:
-        return (
-            bool(start)
-            and ev.ts >= start
-            and (not end or ev.ts <= end)
-            and (not who or ev.agent == who)
-        )
+        return run(ev.ts, ev.agent)
 
     bugs, tasks = {}, {}
     notes: dict[str, dict[str, Any]] = {}
@@ -161,20 +156,14 @@ def _filed(events, st: State, item_id: str, who: str, cap: int) -> dict[str, lis
     }
 
 
-def _refusals(events, item_id: str, who: str) -> list[str]:
-    """The commands the PreToolUse guard (`[hooks].forbidden_commands`) refused while the item
-    was worked: ``who``'s, from the claim to the end of the run (see `_window`)."""
+def run_of(events, item_id: str, who: str):
+    """Whether a time and an agent are of ``who``'s run on the item (see `_window`)."""
     start, end = _window(events, item_id, who)
-    return [
-        f"refused by the forbidden-commands hook: {ev.data.get('text', '')}"
-        for ev in events
-        if ev.kind == "session.note"
-        and str(ev.data.get("source", "")).startswith(FB.SOURCE)
-        and start
-        and ev.ts >= start
-        and (not end or ev.ts <= end)
-        and (not who or ev.agent == who)
-    ]
+
+    def inside(ts: str, agent: str) -> bool:
+        return bool(start) and ts >= start and (not end or ts <= end) and (not who or agent == who)
+
+    return inside
 
 
 def _landing(repo, cfg, it, led: dict[str, Any], gates: list[dict[str, Any]]) -> dict[str, Any]:
@@ -196,14 +185,26 @@ def _landing(repo, cfg, it, led: dict[str, Any], gates: list[dict[str, Any]]) ->
     }
 
 
-def collect(repo, events, st: State, cfg, item_id: str, agent: str = "") -> dict[str, Any] | None:
+def _holder(events, it) -> str:
+    """Who holds the item, else who held it last: its lease ends with the merge."""
+    if it.lease:
+        return it.lease.holder
+    held = (e for e in reversed(events) if e.kind == "lease.acquired" and e.subject == it.id)
+    return next((str(e.data.get("holder") or "") for e in held), "")
+
+
+def collect(
+    repo, events, st: State, cfg, item_id: str, agent: str = "", *, local: bool = True
+) -> dict[str, Any] | None:
     """The report of ``item_id``, or None when there is no such item. ``agent`` narrows what was
-    filed to that agent's records (default: the agent that completed the item)."""
+    filed to that agent's records (default: the agent that completed the item). ``local`` False
+    leaves out the commands ddflow refused, which are kept off the event log on purpose
+    (`services.refusals`): for a report that is written into it."""
     it = st.items.get(item_id)
     if it is None or it.removed:
         return None
     led = LG.build(events, item_id) or {}
-    who = agent or led.get("completed_by", "") or (it.lease.holder if it.lease else "")
+    who = agent or led.get("completed_by", "") or _holder(events, it)
     pipeline = effective_pipeline(repo, cfg, it)
     rows = RG.rows(st, cfg, it, events, pipeline)
     landed = it.merged_sha or led.get("sha", "")
@@ -215,8 +216,23 @@ def collect(repo, events, st: State, cfg, item_id: str, agent: str = "") -> dict
     sc = cfg.session
     filed = _filed(events, st, item_id, who, sc.report_title_chars)
     tests = _bug_tests(events, st, item_id, sc.report_summary_chars)
-    overrides = RG.overrides(it, led, tests, rows) + _refusals(events, item_id, who)
-    not_done = RG.not_done(it, led, rows, pipeline, tests)
+    inside = run_of(events, item_id, who)
+    past = RC.history(events, item_id, sc.report_note_chars)
+    for r in rows:
+        r["history"] = past.get(r["gate"], [])
+    refused, unknown = RC.refused(repo, events, _window(events, item_id, who)[0], inside)
+    early = RC.refused_before(repo, events, st, item_id, who, inside)
+    if not local:  # what goes into the log names their number, never the command lines
+        unknown = "; ".join(filter(None, [RC.number(refused, early), unknown]))
+        refused, early = ([r for r in rs if not r.kept_here] for rs in (refused, early))
+    count = RC.commands([*early, *refused])
+    filed["matched"] = RC.matched(events, st, inside, sc.report_title_chars)
+    filed["refused"], filed["refusals_unknown"] = count, unknown
+    overrides = RG.overrides(it, led, tests, rows)
+    overrides += RC.approvals(st, item_id, inside)
+    overrides += [f"{RC.BEFORE}: {said}" for said in RC.tell(early)] + RC.tell(refused)
+    not_done = RG.not_done(it, led, rows, pipeline, tests) + RC.silent(rows)
+    not_done += RC.helpers_out(events, item_id, inside) + RC.not_settled(refused)
     follow = [f"{b['id']} (bug, open)" for b in filed["bugs"] if b["open"]]
     follow += [f"{t['id']} (task, open)" for t in filed["tasks"] if t["open"]]
     return {
