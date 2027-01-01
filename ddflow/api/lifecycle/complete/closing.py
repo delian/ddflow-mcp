@@ -9,10 +9,10 @@ from typing import Any
 
 from ....adapters import digest, fsio
 from ....core import outcome as O
-from ....core.model import fold
 from ....services import completion as CM
 from ....services import leases as L
 from ....services.gates import skip_followup as SF
+from ....services.logview import view_state
 from ...knowledge import bug_fixed
 from ...knowledge.regression import regression_arg_refusal
 from ...knowledge.self_assessment import auto_file
@@ -64,7 +64,7 @@ def _already_completed(it, pending, closing) -> O.Outcome:
 def _finish_cut_off(repo: Path, log, cfg, item: str, agent: str) -> None:
     """Under `_record_lock`: what a completion cut off after its record left undone (its
     lease, its follow-ups, its report); each does nothing when already done."""
-    st = fold(log.read_all(), strict=False)
+    st = view_state(log)
     it = st.items[item]
     if it.lease is not None and it.lease.holder == log.agent_id:
         L.release(log, item, note="completed")
@@ -76,7 +76,7 @@ def _repeat_completion(repo: Path, log, cfg, item: str, agent: str, pending, clo
     """A repeat finds the item done: finish what was left undone and say so."""
     with _record_lock(repo, item):
         _finish_cut_off(repo, log, cfg, item, agent)
-        it = fold(log.read_all(), strict=False).items[item]
+        it = view_state(log).items[item]
     return _already_completed(it, pending, closing)
 
 
