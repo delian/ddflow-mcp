@@ -27,6 +27,7 @@ from ..gates import item_tree
 from ..lifecycle.author import _author_model
 from ..review_findings import _rows as _numbered_findings
 from ..review_supersede import superseded_digests
+from . import base_delta
 from .delta import _NOTHING_CHANGED, _delta_diff, _head_of, _kind, _last_head, _pick_diff
 from .findings import _SETTLED
 from .records import _item_intent, _last_review, _prior_evidence, _review_runs
@@ -194,7 +195,7 @@ def _rounds_report(cfg, it, a: dict[str, Any], why: str) -> str:
     """The one-line report of a round that will run: rounds used counting it (a free fix
     round or a free retry of a partial round counts none), against the cap, and why it is
     justified."""
-    free = a.get("fix") or a.get("partial_retry")
+    free = a.get("fix") or a.get("partial_retry") or a.get("uncounted")
     used = _rounds_used(it, a["gate"]) + (0 if free else 1)
     cap = cfg.review.max_rounds
     note = (
@@ -202,13 +203,18 @@ def _rounds_report(cfg, it, a: dict[str, Any], why: str) -> str:
         if a.get("fix")
         else " (free retry of a partial round: not counted)"
         if a.get("partial_retry")
+        else " (only what the base branch changed in the item's files: not counted)"
+        if a.get("uncounted")
         else ""
     )
     return f"rounds used {used}/{cap if cap > 0 else 'unlimited'}{note}, justified: {why}"
 
 
 def _mark_partial_retry(extra: dict | None, a: dict[str, Any]) -> dict | None:
-    """``extra`` plus `retry_of_partial` for a round `_is_partial_retry` found free."""
+    """``extra`` plus `retry_of_partial` for a round `_is_partial_retry` found free, and what says
+    that a round about the base's changes alone is none (`base_delta`)."""
+    if a.get("uncounted"):
+        extra = {**(extra or {}), **a["uncounted"]}
     return {**(extra or {}), "retry_of_partial": True} if a.get("partial_retry") else extra
 
 
@@ -263,7 +269,11 @@ def _delta_preflight(repo, cfg, st, it, a, delta: bool) -> tuple[str, str, str, 
     if not delta:
         return "", "", "", False
     diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
-    return diff, how, why, _flagged_unchanged_delta(a, why)
+    unchanged = _flagged_unchanged_delta(a, why)
+    if unchanged and (found := base_delta.pick(repo, cfg, st, it, a)):
+        a["unchanged_delta"] = unchanged = False
+        diff, how, why = *found, ""
+    return diff, how, why, unchanged
 
 
 def _nothing_to_approve(a: dict[str, Any]) -> str:
@@ -309,6 +319,7 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
         and item
         and not a["fix"]
         and not a["partial_retry"]
+        and not a.get("uncounted")
         and not why  # any preflight refusal wins; only unchanged reaches gate adjudication
     ):
         # Delta rounds count too (D-gate-economy 2): a delta after the cap was the way

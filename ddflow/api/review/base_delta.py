@@ -1,0 +1,51 @@
+"""A delta of an item that changed nothing itself since its review, while the base branch changed a file
+the item changes too (B8ca129cd14): that alone makes the review stale for `ddflow merge`
+(`services.completion.review_fresh`), so the delta shows exactly that. It is no round of
+`[review].max_rounds` (`BASE_ROUND` in the evidence): the author did not cause it, and the head it
+covers is recorded, so only another change of the base makes another.
+
+Ports and adapters: git through `infra.worktree`; which files moved is asked of triage's own
+comparison and of the merge's rule (`review_fresh.exempt_globs`), so the three agree."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ...infra import worktree as W
+from ...services.completion import review_fresh as RF
+from ...services.gates import reviewed_paths as RP
+from ...services.gates.rounds import BASE_ROUND, delta_rounds
+from ..gates import item_tree
+from .delta import _BASE_HOW, _base_diff
+from .records import _last_review
+from .triaging import _filtered_moved
+
+
+def _files(repo: Path, cfg, st, it, a: dict[str, Any]) -> list[str]:
+    """The files the last review saw, or the item changes, that hold other content now and count
+    against the review; [] when that cannot be told."""
+    last = _last_review(it, a["gate"])
+    wt, _held = item_tree(repo, cfg, st, it, a["called_from"])
+    moved = _filtered_moved(repo, it, wt, last, cfg) if last else []
+    if not moved or wt is None:
+        return []
+    base = it.base or cfg.worktree.base_ref or W.default_branch(repo)
+    exempt = RF.exempt_globs(wt, cfg, last, "HEAD", base)
+    gone = {p for p in moved if not (wt / p).exists()}
+    seen = last.get(RP.REVIEWED_PATHS_FIELD)
+    return [p for p in moved if not RP.ignorable(p, seen, (), exempt, gone)]
+
+
+def pick(repo: Path, cfg, st, it, a: dict[str, Any]) -> tuple[str, str] | None:
+    """(diff, how) of what the base changed in the item's files since its last review, for a delta
+    that found no change of the item's own; None when there is none. Marks the call uncounted."""
+    if it is None or a["chunks"] or not (files := _files(repo, cfg, st, it, a)):
+        return None
+    head = str(_last_review(it, a["gate"]).get("reviewed_head") or "")
+    diff = _base_diff(repo, it, head, a.get("source"), files)
+    if not diff.strip():
+        return None
+    a["uncounted"] = {BASE_ROUND: files, "delta_rounds": delta_rounds(it, a["gate"])}
+    n = f"{len(files)} file{'' if len(files) == 1 else 's'}"
+    return diff, f"{_BASE_HOW} in {n} of this item since {head[:10]}"
