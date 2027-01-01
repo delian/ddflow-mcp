@@ -371,29 +371,26 @@ def _scoped(cfg: Config, tree: Path, base: str, requested: str, tier, tree_check
     return _selection_plan(cfg, tree, entry, sel, tier, tree_checks)
 
 
-def _left_out(sel, always: list[str], tree_checks) -> tuple[list[str], list[str]]:
-    """The reached tests over the budget that NO stage of this run takes, and those a runnable
-    whole-tree check takes anyway (it keeps a file the always-run guards name too): one a guard
-    stage runs is not left out."""
+def _left_out(sel, paths: list[str], always: list[str], tree_checks) -> tuple[list[str], list[str]]:
+    """The reached tests beside the chosen ``paths`` that NO stage of this run takes, and those a
+    runnable whole-tree check takes anyway (it keeps a file the always-run guards name too): one a
+    guard stage runs is not left out."""
     checked = {f for c in tree_checks if c.command and not c.problem for f in c.files}
-    cut = [t.path for t in sel.cut if t.path not in checked and t.path not in always]
-    return cut, [t.path for t in sel.cut if t.path in checked]
+    over = [t.path for t in (*sel.cut, *sel.tests) if t.path not in paths]
+    return [t for t in over if t not in checked and t not in always], [
+        t for t in over if t in checked
+    ]
 
 
 def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks) -> Plan:
-    """The plan that runs what ``sel`` holds. One that cut reached tests is deferred (its pass is
-    partial), or the whole suite when no scheduled run would take the cut ones."""
+    """The plan that runs what ``sel`` holds, and beside it what failed most often before
+    (`failed_first.beside`). One that cut reached tests is deferred (its pass is partial), or the
+    whole suite when no scheduled run would take the cut ones."""
     paths = [t.path for t in sel.tests]
-    held = set(paths)
     guards = tier.paths if tier is not None else always_tests(cfg, tree)  # `ci.guards.tier`
-    always = [t for t in guards if t not in held]
     if not paths:
-        return _no_test_reaches(entry, tree, always, tier, tree_checks)
-    cmd = run_command(entry, paths, tree)
-    always_cmd = run_command(entry, always, tree) if always else ""
-    if not cmd:
-        return Plan("full", "the `tests` hook cannot narrow its tests safely")
-    cut, guarded = _left_out(sel, always, tree_checks)
+        return _no_test_reaches(entry, tree, list(guards), tier, tree_checks)
+    cut, _ = _left_out(sel, paths, guards, tree_checks)
     reached = len(paths) + len(sel.cut)
     blocked = no_later_run(cfg, tree) if cut else ""
     if blocked:
@@ -405,15 +402,28 @@ def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks)
             "([gates].unit_tests_max_files) and no scheduled run would take them "
             f"({blocked}): only the whole suite keeps recall",
         )
+    most = cfg.gates.unit_tests_max_files
+    checked = {f for c in tree_checks if c.command and not c.problem for f in c.files}
+    lately = FF.added_lately(tree, most or 1)
+    paths, often = FF.beside(sel, FF.failed_before(), lately, most, {*guards, *checked}, bool(cut))
+    tests = [*paths, *often]  # what it reaches first: the record lists only so many
+    always = [t for t in guards if t not in tests]
+    cmd = run_command(entry, tests, tree)
+    always_cmd = run_command(entry, always, tree) if always else ""
+    if not cmd:
+        return Plan("full", "the `tests` hook cannot narrow its tests safely")
+    cut, guarded = _left_out(sel, paths, always, tree_checks)
     why = f"{len(paths)} test file(s) its change reaches"
     if cut:
         why = DO.cut_counts(reached, reached - len(cut), len(cut)) + " at the budget"
     if sel.neutral:
         why += " (the change is whitespace/comment-only: behaviour-neutral)"
+    if often:
+        why += f", {len(often)} test file(s) that failed most often before"
     if always:
         why += f", {len(always)} always-run guard file(s)"
     return Plan(
-        "selected", why, cmd, TESTS_HOOKS, paths, cut, sel.cut_at, always, always_cmd,
+        "selected", why, cmd, TESTS_HOOKS, tests, cut, sel.cut_at, always, always_cmd,
         guard_tier=tier.evidence() if tier is not None else {},
         deferred=bool(cut),  # its pass is partial: the cut tests await the scheduled run
         reached=reached, guarded=guarded,

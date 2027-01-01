@@ -22,6 +22,12 @@ the files that failed most often before, whatever the change was, for 11; more f
 So: the tests the change touches and those that declare they govern it, then what failed before, with
 every fifth place for a test file added lately, which had no time to fail. What is left of the budget
 goes to the nearest.
+
+An ordinary change (`beside`, CI-failed-before-for-ordinary-changes) keeps the tests it reaches and
+takes the same order beside them, for a fifth of the budget. Over 36 red mains with one known culprit
+that runs a failing file for 27, the nearest alone for 20. A change that reaches more than the budget
+keeps the nearest half: that pays for the rest, and lost none of the 20. One that reaches less keeps
+them all, since a run that left a reached test out is no pass.
 """
 
 from __future__ import annotations
@@ -236,20 +242,58 @@ def _shared_out(first: Iterable[str], second: Iterable[str]) -> Iterator[str]:
             yield extra
 
 
+def _is_top(test: Any) -> bool:
+    """A test the change touches, or one that declares it governs the change: never left out."""
+    return test.reason == "changed" or test.reason.startswith("governs ")
+
+
+def _often(
+    free: Collection[str], failed: Iterable[str], added: Iterable[str], *, fill: bool = True
+) -> Iterator[str]:
+    """What failed before and what was added lately, of the files ``free`` to be chosen. The others
+    go before the places are given out: they would use them up. ``fill``: new files go on when no
+    failed one is left; without it there is one for every `SHARE` - 1 that failed."""
+    old = [t for t in failed if t in free]
+    new = [t for t in added if t in free and t not in old]
+    return _shared_out(old, new if fill else new[: len(old) // (SHARE - 1)])
+
+
+def beside(
+    sel: Any, failed: Collection[str], added: Collection[str], most: int,
+    runs_anyway: Collection[str], over: bool,
+) -> tuple[list[str], list[str]]:  # fmt: skip
+    """(the reached tests to run, the tests to run beside them) for an ordinary change of which
+    ``sel`` (a `Selection`) holds what it reaches, ``over`` the budget ``most`` or not: see the
+    module, "An ordinary change". Nothing is added without a budget to take a fifth of, or for a
+    change of layout and comments. No reached test is given up while the history is too short to
+    fill its places."""
+    paths = [t.path for t in sel.tests]
+    places = 0 if sel.neutral else most // SHARE
+
+    def taken(kept: list[str]) -> list[str]:
+        free = set(sel.known).difference(kept, runs_anyway)
+        return list(islice(_often(free, failed, added, fill=False), places))
+
+    if over and places:
+        half = {*sel.near[: most // 2], *(t.path for t in sel.tests if _is_top(t))}
+        kept = [t for t in paths if t in half]
+        often = taken(kept)
+        if len(often) == places:
+            return kept, often
+    return paths, taken(paths)
+
+
 def choose(
     sel: Any, failed: Iterable[str], added: Iterable[str], most: int, runs_anyway: Collection[str]
 ) -> list[str]:
     """At most ``most`` test files (0: no bound) for a change of which ``sel`` (a `Selection`) says
     what it reaches: see the module, "What to run". ``failed`` and ``added`` may name files that are no test of
     this tree; ``runs_anyway`` is what the guards take. A changed or declared one is never cut."""
-    top = [t.path for t in sel.tests if t.reason == "changed" or t.reason.startswith("governs ")]
+    top = [t.path for t in sel.tests if _is_top(t)]
     out = [t for t in dict.fromkeys(top) if t not in runs_anyway]
     free = set(sel.known).difference(out, runs_anyway)
-    # what may not be chosen goes before the places are given out: it would use them up
-    failed = [t for t in failed if t in free]
-    added = [t for t in added if t in free and t not in failed]
     near = sorted((*sel.tests, *sel.cut), key=lambda t: t.rank)
     rest = dict.fromkeys(
-        chain(_shared_out(failed, added), (t.path for t in near if t.path in free))
+        chain(_often(free, failed, added), (t.path for t in near if t.path in free))
     )
     return [*out, *islice(rest, max(0, most - len(out)) if most else None)]

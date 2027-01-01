@@ -84,6 +84,13 @@ A whole-suite ci on this very tree that is `partial` only because the base fails
 `partial`, never `passed`, and it is accepted or not on the measurement ci made. A test that failed
 in `unit_tests` after that ci is run again all the same.
 
+Beside the tests the change reaches, `ci` runs the test files that failed for the most items before,
+whatever those changed: a fifth of the budget on top of it (20 files by default), every fifth of them
+a test file added lately. They catch what breaks far from the change. A change that reaches more than
+the budget then runs the nearest half of it, and the tests it changes or that declare `GOVERNS`; one
+within the budget still runs all it reaches, so its pass is a whole one. The run's `why` counts them.
+With no failed test on record, or with no budget (0), nothing is added and nothing is given up.
+
 Raise the budget to test more before a merge (`ddflow config gates.unit_tests_max_files 300`),
 lower it to leave more to the scheduled run.
 
