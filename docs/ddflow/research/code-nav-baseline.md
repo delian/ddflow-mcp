@@ -82,7 +82,13 @@ hardly changed.
   as zero: the script cannot read them.
 * Which commands look at code is decided by rules that are tested on made-up commands. Real ones were not
   read for it, since the consent is for totals only. The rules do not know every form that a shell
-  allows, and need not: three rounds of corrections, some eighty forms, moved the low figure between
-  15.2 % and 15.9 %.
+  allows. Three rounds of corrections, some eighty forms, moved the low figure between 15.2 % and 15.9 %.
+  Known to be read wrongly, and left so: `>&-`, `<>`, `\2>`, a lone `2>file` after another command,
+  `(...)` before a `|`, `grep -nefoo` and `-fFILE`, a later filter that names a file of its own, some
+  scripts of `sed` (`1!w f`, `/x/e cmd`, `-n 'w f'`, a replacement that looks like `w f`), and a variable
+  that is exported, set for one command only, or set from itself. A search for these forms, which also
+  counts calls that are read well, found them in 2.8 % of the 133,957 shell calls, with 1.6 % of the bytes
+  that those calls returned. Nearly all are variables set from a file (1.4 %); the others together hold
+  less than 0.2 %. So they cannot bring the low figure near 10 %.
 * Reads that were repeated after an agent was resumed or replaced are not told apart from others.
 * It says what navigation costs, not what a tool would save. That is the question of NAV-bench.
