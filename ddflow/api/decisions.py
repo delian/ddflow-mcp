@@ -12,6 +12,7 @@ Every function here returns one. The human renderings live in
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,12 @@ from ..infra.store import Store
 from ..services import searchcore as SC
 from ..services.approvals import view as AV
 from ..services.export.query import ExportError, _cutoff
-from ..services.guidance.kinds import governing, overlapping_live, unreconciled_with
+from ..services.guidance.kinds import (
+    governing,
+    matched_glob,
+    overlapping_live,
+    unreconciled_with,
+)
 from ..services.logview import transaction_state, used_now
 from ._base import _load
 
@@ -270,6 +276,27 @@ def decision_show(repo: Path, item: str) -> O.Outcome:
     return O.ok("decision.show", id=item, decision=_plain(d) | fixed, **fixed)
 
 
+#: The most the listed rows of `decision applicable` take, and the most of a title in one: every
+#: lane keeps this answer in its context. `decision show ID` gives a decision in full.
+LIST_CHARS = 6000
+TITLE_CHARS = 120
+
+
+def _row(d, *, why: str = "") -> dict[str, Any]:
+    title = d.title if len(d.title) <= TITLE_CHARS else d.title[: TITLE_CHARS - 3] + "..."
+    return {"id": d.id, "title": title} | ({"why": why} if why else {})
+
+
+def _within(rows: list[dict[str, Any]], limit: int) -> int:
+    """How many of ``rows``, from the first, fit ``limit`` characters."""
+    used = 0
+    for n, row in enumerate(rows):
+        used += len(json.dumps(row))
+        if used > limit:
+            return n
+    return len(rows)
+
+
 def decision_applicable(repo: Path, item: str) -> O.Outcome:
     """Decisions governing an item's declared files.
 
@@ -289,16 +316,25 @@ def decision_applicable(repo: Path, item: str) -> O.Outcome:
         )
     hits, wide = governing(st, list(it.globs))
     rivals = unreconciled_with(st)
+    # Most specific match first: the longest path a matching glob spells out before a `*`.
+    matched = sorted(
+        ((d, matched_glob(d.globs, it.globs)) for d in hits),
+        key=lambda pair: -len(pair[1].split("*", 1)[0]),
+    )
+    rows = [
+        _row(d, why=glob) | ({"unreconciled": rivals[d.id]} if d.id in rivals else {})
+        for d, glob in matched
+    ]
+    shown = _within(rows + [_row(d) for d in wide], LIST_CHARS)
     no_globs = not it.globs
     data: dict[str, Any] = {
         "id": item,
         "globs": list(it.globs),
-        # Only when set, so a project with no such pair prints the JSON it always did.
-        "applicable": [
-            _plain(d) | ({"unreconciled": rivals[d.id]} if d.id in rivals else {}) for d in hits
-        ],
-        "project_wide": [_plain(d) for d in wide],
+        "applicable": rows[:shown],
+        "project_wide": [_row(d) for d in wide][: max(0, shown - len(rows))],
     }
+    if left_out := len(rows) + len(wide) - shown:
+        data["left_out"] = left_out
     if no_globs:
         # B5279acad6f: an item that declares no globs matches nothing by path, so the
         # glob-governed decisions (the ones that actually overlap the work) are never

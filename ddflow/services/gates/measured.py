@@ -218,6 +218,13 @@ def record_measured(  # noqa: PLR0913 -- the same keywords `outcomes.record` tak
     """
     taken = {} if outcome == "skipped" else measure_tree(repo, it, tree)
     outcome, reason, evidence = _keep_reviewed_round(it, gate, outcome, reason, evidence)
+    ran = evidence or {}
+    kept = LB.value(ran, "round_kept") and LB.value(ran, "tree_sha")
+    if began := LB.value(ran, "reviewed_tree") or kept:
+        taken["tree_sha"] = began  # what the round read; a kept round was not read again
+    scope = LB.value(ran, "ci_scope")
+    if LB.value(ran, "ci_run") and isinstance(scope, dict) and (head := scope.get("sha")):
+        taken["tree_sha"] = f"{head[:12]}+clean"  # `ci run` tested this commit, not the worktree
     record(
         log,
         cfg,

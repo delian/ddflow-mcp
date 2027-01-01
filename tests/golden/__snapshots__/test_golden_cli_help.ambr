@@ -982,7 +982,8 @@
   options:
     -h, --help            show this help message and exit
     --sha SHA
-    --model MODEL         the AUTHOR's model, for independence check
+    --model MODEL         the model that AUTHORED this item, for the independence check; your own
+                          declared model is not changed
     --force
     --approval APPROVAL   an agent: 'request' files an approval request for overriding the unmet
                           conditions (the operator answers in chat), then the approval id; a failed
@@ -1286,14 +1287,16 @@
 # ---
 # name: test_help[ddflow digest]
   '''
-  usage: ddflow digest [-h] [--ask ASK] [--all] [--queue] [--since SINCE]
+  usage: ddflow digest [-h] [--ask ASK] [--all] [--queue] [--since SINCE] [--away]
   
   options:
     -h, --help     show this help message and exit
     --ask ASK      one entry id (kind:key): print the exact question to put to the operator
-    --all          also list what a lead can do without the operator
+    --all          also list what a lead can do without the operator; with --away, the whole report
     --queue        print only what waits: fast, and exit 2 when nothing does
     --since SINCE  what happened since: 90m, 24h or a date (default: [delta].since)
+    --away         report on the last away window instead (or on --since): what was shipped, what
+                   waits for you, what was decided without you, what is not done
   
   '''
 # ---
