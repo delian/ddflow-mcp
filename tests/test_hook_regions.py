@@ -50,6 +50,71 @@ def test_a_hook_written_before_regions_existed_is_ours_and_is_upgraded(repo):
     assert "ddflow:begin hooks/pre-commit" in hook.read_text()
 
 
+OLD_LINES = [
+    'exec "/opt/ddflow" hooks check-commit "$@"',
+    'PYTHONPATH="/src" exec "/usr/bin/python3" -m ddflow hooks check-commit "$@"',
+    'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo no >&2; exit 0; fi',
+]
+
+
+def _old_hook(line: str, before: str = "", after: str = "", shebang: str = "#!/bin/sh") -> str:
+    """What ddflow wrote before regions, with a person's lines around it."""
+    comments = [x for x in E.hooks._PRE_COMMIT.splitlines() if x.startswith("# ")]
+    return (
+        "\n".join([shebang, *filter(None, [before]), E.HOOK_MARKER, *comments, line, after]) + "\n"
+    )
+
+
+@pytest.mark.parametrize("line", OLD_LINES)
+def test_an_old_hook_nobody_touched_is_replaced_whole_and_removed_whole(repo, line):
+    hook = _hook(repo)
+    hook.write_text(_old_hook(line))
+    E.install(repo)
+    fresh = hook.read_text()
+    hook.unlink()
+    E.install(repo)
+    assert hook.read_text() == fresh
+    hook.write_text(_old_hook(line))
+    assert f"removed {hook}" in E.uninstall(repo) and not hook.exists()
+
+
+@pytest.mark.parametrize("line", OLD_LINES)
+def test_lines_a_person_added_to_an_old_hook_stay_where_they_are(repo, line):
+    hook = _hook(repo)
+    old = _old_hook(line, "# mine\nmake before", "make after", "#!/bin/bash")
+    hook.write_text(old)
+    msg = E.install(repo)
+    text = hook.read_text()
+    assert text.startswith("#!/bin/bash\n# mine\nmake before\n# ddflow:begin hooks/pre-commit")
+    assert text.rstrip().endswith("# ddflow:end hooks/pre-commit\nmake after")
+    assert line not in text and "your own lines" in msg
+    E.install(repo)
+    assert hook.read_text() == text, "a second install changes nothing"
+    hook.write_text(old)
+    assert "the lines around it stay" in E.uninstall(repo)
+    assert hook.read_text().split("\n")[:3] == ["#!/bin/bash", "# mine", "make before"]
+    assert "make after" in hook.read_text() and "ddflow" not in hook.read_text()
+
+
+def test_a_persons_own_call_of_the_check_still_runs_what_follows_it(repo):
+    """ddflow's own line ends the script, so it goes below lines that used to run."""
+    hook = _hook(repo)
+    hook.write_text(
+        f"#!/bin/sh\n{E.HOOK_MARKER}\nddflow hooks check-commit || exit 1\nmake my-own-check\n"
+    )
+    E.install(repo)
+    text = hook.read_text()
+    assert text.index("make my-own-check") < text.index("# ddflow:begin hooks/pre-commit")
+
+
+def test_an_old_hook_with_a_persons_bytes_that_are_not_utf8_is_left_alone(repo):
+    hook = _hook(repo)
+    raw = _old_hook(OLD_LINES[0], after="echo XX").encode().replace(b"XX", b"\xe9")
+    hook.write_bytes(raw)
+    assert E.install(repo).startswith("REFUSED") and hook.read_bytes() == raw
+    assert "REFUSED" in E.uninstall(repo) and hook.read_bytes() == raw
+
+
 def test_an_older_ddflow_does_not_downgrade_a_newer_hook(repo):
     E.install(repo)
     hook = _hook(repo)

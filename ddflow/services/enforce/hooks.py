@@ -221,6 +221,33 @@ def _read_hook(hook: Path) -> tuple[str, bool]:
         return raw.decode("utf-8", errors="replace"), False
 
 
+#: The line of a hook that runs the check, in every form ddflow has written it.
+_GENERATED = re.compile(
+    r'(exec |PYTHON\w+=|if \[ -x ).*\bhooks check-(commit|msg)( "\$@")?(; .*\bfi)?\s*'
+)
+
+
+def _around_old(text: str) -> tuple[str, str, str]:
+    """(shebang, the lines before ddflow's, the lines after) of a hook written before the region:
+    only what ddflow generated is ddflow's, the rest is a person's. Without a generated line the
+    person runs the check, and all goes before: ddflow's line ends the script."""
+    first, _, rest = text.partition("\n")
+    shebang, rest = (first, rest) if first.startswith("#!") else ("#!/bin/sh", text)
+    ours = {HOOK_MARKER} | {
+        line.rstrip()
+        for t in (_PRE_COMMIT, _COMMIT_MSG)
+        for line in t.splitlines()
+        if line[:1] == "#"
+    }
+    before, after, met = [], [], False
+    for line in rest.splitlines(keepends=True):
+        if _GENERATED.fullmatch(line):
+            met = True
+        elif line.rstrip() not in ours:
+            (after if met else before).append(line)
+    return shebang, *("".join(part).strip("\n") for part in (before, after))
+
+
 def _install_one(
     repo: Path, d: Path, name: str, template: str, invocation: str, force: bool
 ) -> str:
@@ -242,10 +269,18 @@ def _install_one(
             )
         if state not in ("absent", "broken") and not trouble:
             return _refresh(repo, hook, name, region, existing, state, body)
-        if not trouble and HOOK_MARKER in existing:  # written before the region: wholly ours
-            replace_text(hook, text)
+        if not trouble and HOOK_MARKER in existing:  # written before the region
+            shebang, before, after = _around_old(existing)
+            if (before or after) and not exact:
+                return (
+                    f"REFUSED: {hook} has bytes that are not UTF-8 beside ddflow's lines; add "
+                    f"ddflow's region by hand, or move the file away and run this again"
+                )
+            parts = [shebang, before, region.render(body).rstrip("\n"), after]
+            replace_text(hook, "\n".join(filter(None, parts)) + "\n")
             _chmod_x(hook)
-            return f"updated the ddflow {name} hook at {hook}"
+            kept = "; your own lines around it stay" if before or after else ""
+            return f"updated the ddflow {name} hook at {hook}{kept}"
         if not trouble and PRECOMMIT_HEADER in existing and not force:
             return _over_framework(repo, hook, name)
         if not trouble and not force:
@@ -376,6 +411,9 @@ def uninstall(repo: Path) -> str:
         except RegionError:  # broken markers: nothing here says what is ours to cut
             out.append(f"REFUSED: {hook} has broken ddflow markers; leaving it alone")
             continue
+        if rest == text:  # written before the region
+            shebang, *own = _around_old(text)
+            rest = "\n".join([shebang, *filter(None, own)]) + "\n" if any(own) else ""
         if rest != text and not exact and "\ufffd" in rest:
             # A byte OUTSIDE the region that is not UTF-8: writing `rest` back would turn it
             # into U+FFFD. One inside the region goes with the region.
@@ -384,7 +422,7 @@ def uninstall(repo: Path) -> str:
                 f"remove ddflow's region by hand"
             )
             continue
-        if rest == text or rest.strip() in ("", "#!/bin/sh"):  # no region: wholly ddflow's
+        if rest.strip() in ("", "#!/bin/sh"):  # wholly ddflow's
             hook.unlink()
             out.append(f"removed {hook}")
         else:  # a person's own lines share the file: only the region goes
