@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
+from _templates import installed_project
 from conftest import run_cli
 from helpers import git
 
@@ -78,14 +79,13 @@ def _add(repo: Path, word: str, after: str, *, name: str = "in.txt", pin: str = 
 
 @pytest.fixture
 def proj(repo: Path) -> Path:
-    run_cli(repo, "init")
+    installed_project(repo, ["task", "add", "T1", "--title", "t", "--globs", "t.py"])
     (repo / "gen.py").write_text(GEN)
     (repo / ".ddflow" / "pins.toml").write_text(f"{DEMO}\n{OTHER}")
     for src, out in (("in.txt", "pin.txt"), ("in2.txt", "pin2.txt"), ("in3.txt", "other.txt")):
         (repo / src).write_text("".join(f"{w}\n" for w in WORDS))
         (repo / out).write_text("".join(f"- {w}\n" for w in WORDS))
     _commit(repo)
-    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "t.py")
     assert run_cli(repo, "claim", "T1", "--no-worktree", agent="bot")[0] == 0
     _add(repo, "mine", "k03")  # the lane's own change: the pin is stale by one line
     return repo
