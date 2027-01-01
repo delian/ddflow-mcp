@@ -15,6 +15,7 @@ from ....services import gates as G
 from ....services import phase_suite as PS
 from ....services import revalidate as RV
 from ....services.gates import failed_review as GO
+from ....services.logview import view_events
 from ....services.schedule import record_count_cadence
 
 
@@ -46,7 +47,7 @@ def _phase_suite(repo: Path, cfg, log, st: State, it, agent: str) -> str:
     phase = it.id
     if it.kind != "phase" or cfg.schedule.phase_full_suite == "off":
         return ""
-    why = PS.missing(log.read_all(), st, phase, stands=_stands(repo, cfg, log, st))
+    why = PS.missing(view_events(log), st, phase, stands=_stands(repo, cfg, log, st))
     if not why or cfg.schedule.phase_full_suite != "run":
         return why
     res = CI.run(repo, cfg, ref="HEAD", full=True, klass="phase")
