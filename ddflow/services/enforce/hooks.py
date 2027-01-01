@@ -284,14 +284,19 @@ def _around_old(text: str, name: str) -> tuple[str, str, str, bool]:
     return shebang + "\n", *("".join(part) for part in (before, after)), met
 
 
-#: The end of a line after which the shell wants a command: nothing there is a syntax error.
-_OPENS = re.compile(r"(?:(?:^|[\s;])(?:then|do|else|\{|\()|\(\)\s*\{|&&|\|)\s*(?:#.*)?$")
+#: The end of a line after which the shell wants a command: nothing there is a syntax error. A word
+#: counts only where a command begins: `grep then` opens nothing.
+_OPENS = re.compile(
+    r"(?:(?:^|;|&&|\||\(\)|(?:^|[;\s])(?:then|do|else)\s)\s*(?:then|do|else|\{|\()|&&|\|)\s*$"
+)
+_COMMENT = re.compile(r"(?:^|\s)#.*")
 
 
 def _without(before: str, after: str) -> str:
     """The hook once ddflow's lines between ``before`` and ``after`` are gone. A block of a person's
     that held nothing else gets a `:`, so the rest still parses and runs."""
-    last = next((x for x in reversed(before.splitlines()) if x.strip()), "")
+    code = (_COMMENT.sub("", x) for x in reversed(before.splitlines()))
+    last = next((x for x in code if x.strip()), "")
     return before + (":\n" if _OPENS.search(last) else "") + after
 
 

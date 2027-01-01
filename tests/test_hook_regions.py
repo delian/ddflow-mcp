@@ -242,6 +242,29 @@ def test_a_block_that_held_only_ddflows_line_still_parses(repo, opens, closes, i
     assert "ddflow" not in hook.read_text()
 
 
+@pytest.mark.parametrize("installs", [0, 1])
+@pytest.mark.parametrize(
+    "last",
+    [
+        "false\n# then",
+        "false\n\n  # a && b &&",
+        "false  # else; then",
+        "echo x | grep then",
+        "echo x | grep {",
+        "test a = do",
+    ],
+)
+def test_a_last_line_that_opens_no_block_keeps_its_answer(repo, last, installs):
+    hook = _hook(repo)
+    hook.write_text(f"#!/bin/sh\n{E.HOOK_MARKER}\n{last}\n")
+    for _ in range(installs):
+        E.install(repo)
+    E.uninstall(repo)
+    assert hook.read_text() == f"#!/bin/sh\n{last}\n"
+    hook.chmod(0o755)
+    assert proc.run([str(hook)], cwd=repo, capture_output=True).returncode == 1
+
+
 def test_a_persons_own_guard_line_is_not_taken_with_ddflows(repo):
     hook = _hook(repo)
     guard = E.hooks._STILL_DECIDES
