@@ -27,7 +27,7 @@ from ...schedule_tick import lazy as _schedule_tick
 from .._common import _chore_base, _chore_event, _require
 from ..author import (
     _author_event_identity,
-    _author_model,
+    _item_author,
     _recorded_identity,
     _remember_declared_model,
 )
@@ -198,7 +198,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     # The author is whoever completes; the model it declared at `session start` is its
     # model unless it says otherwise here (B7a5c63e3d2). Both surfaces arrive here, so
     # CLI and MCP default alike -- MCP's `clientInfo` names the harness, not a model.
-    model, model_source = _author_model(st, log.agent_id, model, cfg)
+    model, model_source = _item_author(st, it, log.agent_id, model, cfg)
     recorded, family_only = _recorded_identity(model, model_source, cfg)
     # ONE builder for both outlets -- the caller-facing `base` dict and the durable
     # event spread the SAME dict, so the two cannot drift apart (they once re-derived
@@ -250,10 +250,10 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
         log, cfg, item, v, hard, force, approval, agent, base, spend=not later
     )
     if denied is not None:
-        _remember_declared_model(st, log, cfg, model, model_source)
+        _remember_declared_model(it, log, model, model_source)
         return denied
     if hard and force:
-        _remember_declared_model(st, log, cfg, model, model_source)
+        _remember_declared_model(it, log, model, model_source)
         return O.refused(
             "item.completed",
             f"cannot complete {item}, and --force does not lift this:\n"
@@ -263,7 +263,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
         )
     force, stamp = _auto_complete_unavailable(log, cfg, it, v, hard, approval, agent, force, stamp)
     if not v.may_complete and not force:
-        _remember_declared_model(st, log, cfg, model, model_source)
+        _remember_declared_model(it, log, model, model_source)
         return O.refused(
             "item.completed",
             f"cannot complete {item} — {len(v.blockers)} unmet condition(s):\n"
@@ -282,7 +282,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
 
         failed = _close_bugs(repo, item, pending, closed, tests, mutation, lint_exempt, agent)
         if failed is not None:
-            _remember_declared_model(st, log, cfg, model, model_source)
+            _remember_declared_model(it, log, model, model_source)
             return failed
         base["bugs_closed"] = closed
         # validated above; the bugs closed, so the approval is spent now
@@ -292,7 +292,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
             else (stamp, None)
         )
         if denied is not None:
-            _remember_declared_model(st, log, cfg, model, model_source)
+            _remember_declared_model(it, log, model, model_source)
             return denied
     # BEFORE the completion event: a crash between the two leaves the reports with tasks
     # of their own and the item still completable, never stranded on a done task.

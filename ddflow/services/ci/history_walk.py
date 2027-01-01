@@ -128,7 +128,7 @@ def walk(
     except _Lost as lost:
         return Walk(False, str(lost), lost=tuple(main.lost))
     except Spent as spent:
-        why = f"{spent} ([ci].full_suite_probe_max) before every failing test was placed"
+        why = f"{spent} before every failing test was placed"
         return Walk(False, why, lost=tuple(main.lost))
     guilty = tuple(sorted({at for one, at in starts.items() if blamed[one]}))
     said = [
