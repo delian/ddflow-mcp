@@ -9,6 +9,8 @@ from typing import Any
 
 from ....core import outcome as O
 from ....services import completion as CM
+from ....services import leases as L
+from ....services.gates import skip_followup as SF
 from ...knowledge import bug_fixed
 from ...knowledge.regression import regression_arg_refusal
 from ...knowledge.self_assessment import auto_file
@@ -35,14 +37,18 @@ def _phase_end_self_assessment(repo: Path, text: str, agent: str, extra: dict[st
         }
 
 
-def _already_completed(it, pending, closing) -> O.Outcome:
+def _already_completed(log, cfg, st, it, pending, closing) -> O.Outcome:
     """The answer to `complete` on a done item: nothing is written, so history holds one
     completion of it. A wanted change has its own command, named here."""
+    # A completion cut off after its record left these undone; each does nothing otherwise.
+    if it.lease is not None and it.lease.holder == log.agent_id:
+        L.release(log, it.id, note="completed")
+    SF.settle_completed(log, st, cfg, it.id)
     why = f"{it.id} is already completed ({it.completed_at}): nothing was written."
     if closing and pending:
         why += " To close its bug: `ddflow bug fixed <id> --regression-test <test>`."
     else:
-        why += f" A wrong commit on record: `ddflow correct {it.id} --field sha`."
+        why += f" To change the recorded commit: `ddflow correct {it.id} --field sha`."
     return O.nothing("item.completed", why, id=it.id)
 
 

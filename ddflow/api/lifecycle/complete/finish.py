@@ -185,7 +185,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     closing = [t for t in tests if t.strip()] or [lint_exempt.strip()] * bool(lint_exempt.strip())
     pending = CM.open_bugs_of(st, item, cfg)
     if it.state == DONE and not check:
-        return _already_completed(it, pending, closing)
+        return _already_completed(log, cfg, st, it, pending, closing)
     bad = _close_arg_refusal(
         repo, item, closing, pending, tests, lint_exempt, regression_test, st=st, cfg=cfg
     )
@@ -306,7 +306,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     name = digest.hasher(item.encode()).hexdigest()[:16]
     with fsio.file_lock(repo / ".ddflow" / "local" / f"complete-{name}.lock", _RECORD_LOCK_WAIT_S):
         if fold(log.read_all(), strict=False).items[item].state == DONE:
-            return _already_completed(it, pending, closing)
+            return _already_completed(log, cfg, st, it, pending, closing)
         record_terminal(
             log,
             "item.completed",

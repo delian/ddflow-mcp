@@ -62,3 +62,18 @@ def test_two_calls_that_overlap_record_one_completion(repo):
         t.join()
     assert _completions(repo) == 1, codes
     assert sorted(codes) == [0, 2, 2, 2], codes
+
+
+def test_a_repeat_releases_the_lease_a_cut_off_completion_left(repo):
+    for step in (
+        ["init"],
+        ["task", "add", "T1", "--title", "work"],
+        ["claim", "T1", "--no-worktree"],
+    ):
+        code, out, err = run_cli(repo, *step)
+        assert code == 0, f"{step}: {out}{err}"
+    # the first completion was cut off after its record: the lease is still there
+    EventLog(repo, "tester").append("item.completed", "T1", {"sha": "", "kind": "task"})
+    code, out, err = run_cli(repo, "complete", "T1", "--model", "some-model")
+    assert code == 2, out + err
+    assert any(e.kind == "lease.released" and e.subject == "T1" for e in EventLog(repo).read_all())
