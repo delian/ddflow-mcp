@@ -1,0 +1,4 @@
+[exempt]
+"ddflow/services/gates/handover.py:RECORD_TIMEOUT_S" = 'how long the fresh ddflow process may take to record a result that is already finished: a bound against a hung child, after which the result stays in its kept file and the refusal names it; an internal bound, not a preference'
+"ddflow/services/gates/handover.py:RENEW_TIMEOUT_S" = 'how long one lease renewal through a fresh process may take: a bound against a hung child on a renewal that is tried again at the next heartbeat; an internal bound, not a preference'
+"ddflow/services/gates/handover.py:PAUSE_S" = 'the pause between tries of a fresh process that met a package half replaced on disk: long enough for a file replacement to finish, with a fixed number of tries; an internal bound, not a preference'
