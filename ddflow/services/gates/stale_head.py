@@ -103,12 +103,22 @@ def _review_blocker(item_id: str, gate: str, why: str) -> str:
     )
 
 
+def _moved_under_run(item_id: str, gate: str, outcome: str, moved: list) -> str:
+    return (
+        f"{gate} evidence is stale: files changed while it ran ({', '.join(moved[:5])}), so its "
+        f"{outcome} is about neither version. Re-run `ddflow gate run {item_id} {gate}` when they "
+        f"hold still, then merge (a file the command rewrites itself belongs in .gitignore)."
+    )
+
+
 def _commit_blocker(repo: Path, item_id: str, gate: str, rec, branch: str, head: str, base: str):
     """[why] when ``rec`` ran at a commit the item's own files have moved from, else []. A
     review names the commit it was about (`reviewed_head`, `reviewed_sha`; B0a3ea4b1a4): that
     one decides, and a tree measured when it was recorded later does not make it fresh. A
     named commit git cannot read says nothing: the measured head decides."""
     ev = LB.full(rec.evidence or {})
+    if moved := ev.get("changed_during_run"):
+        return [_moved_under_run(item_id, gate, rec.outcome, moved)]
     named = (ev.get(k) for k in ("reviewed_head", "reviewed_sha"))
     about = next((n for n in named if isinstance(n, str) and n and _rev(repo, n)), "")
     tested = about or tested_head(rec.evidence or {})
