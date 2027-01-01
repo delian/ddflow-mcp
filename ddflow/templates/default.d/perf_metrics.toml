@@ -1,0 +1,32 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[perf_metrics]
+ring_max_bytes = 2000000
+ring_max_age_s = 604800
+aggregate_min_samples = 3
+detect_min_samples = 8
+detect_relative_threshold = 0.2
+detect_absolute_floor_s = 5.0
+detect_persistence_windows = 2
+detect_creep_alpha = 0.1
+detect_creep_threshold = 0.1
+flaky_window_s = 604800
+flaky_quarantine_after = 3
+flaky_quarantine_expiry_s = 2592000
+flaky_retry_cost_s = 60.0
+budget_gate_p90_s = 180.0
+budget_test_file_s = 120.0
+budget_stage_lease_wait_s = 120.0
+budget_stage_merge_wait_s = 120.0
+budget_breach_min_samples = 3
+budget_severity = "warn"
+prop_min_observations = 3
+prop_marginal_gain = 0.25
+prop_batch_dominance = 2.0
+prop_retire_payback = 2.0
+prop_split_share = 0.5
+prop_shard_skew = 0.9
+prop_select_miss_min = 2
+prop_select_min_runs = 3
+report_default_window = "28d"
+report_max_rows = 20
+report_width = 76

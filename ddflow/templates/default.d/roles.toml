@@ -1,0 +1,7 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[roles]
+budget_tokens = 600
+phase_closer_rules = []
+fixer_rules = []
+researcher_rules = []
+reviewer_rules = []

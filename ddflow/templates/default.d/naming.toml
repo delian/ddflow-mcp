@@ -1,0 +1,10 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[naming]
+template = "{role}-{family}-{host}-{rand}"
+scope = "global"
+on_collision = "suffix"
+max_length = 48
+rand_length = 4
+max_tries = 32
+host_length = 12
+host_label = ""

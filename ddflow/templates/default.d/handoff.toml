@@ -1,0 +1,10 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[handoff]
+max_files = 3
+max_lines = 60
+max_bytes = 65536
+max_open_per_owner_file = 5
+min_interval_s = 30
+reject_breaker = 3
+ttl_s = 86400
+kinds = ["fix", "gate_fix", "refactor", "doc"]

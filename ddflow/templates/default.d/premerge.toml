@@ -1,0 +1,14 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[premerge]
+enabled = true
+stages = ["pre-commit"]
+budget_s = 120
+on_unavailable = "unavailable"
+fix = true
+commit_fixes = true
+max_fix_rounds = 1
+precommit_command = "pre-commit"
+skip_hooks = []
+generic_hooks = true
+large_file_kb = 500
+test_command = "python -m pytest -q -x"

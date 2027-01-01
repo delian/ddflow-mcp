@@ -1,0 +1,36 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[lease]
+claim_needs_author = true
+ttl_s = 1800
+heartbeat_s = 300
+renew_long_commands = true
+renew_log_min_s = 120
+renew_log_local_s = 600
+grace_s = 120
+acquire_timeout_s = 30
+fold_retries = 3
+record_lock_wait_s = 180
+waiter_reservation_s = 300
+wait_max_s = 600
+wait_queue = false
+idle_max_s = 900
+hold_max_s = 3600
+release_at_merge = true
+pause_commit_message = "wip {item}"
+pause_brief_items = 5
+pause_listed_files = 50
+break_on_timeout = false
+reconcile_tests = "affected"
+inbox_max_chars = 2000
+inbox_max_pending = 50
+inbox_max_receipts = 1000
+inbox_ttl_s = 86400
+inbox_retain_s = 86400
+wait_cap_s = 1800
+reclaim_policy = "report"
+resume_own = true
+shared_globs = []
+new_file_globs = ["ddflow/templates/upgrade/unreleased/*.toml", "tests/test_*.py"]
+append_only_globs = []
+scan_view_trees_max = 16
+scan_view_verdicts_max = 0

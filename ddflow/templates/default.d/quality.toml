@@ -1,0 +1,4 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[quality]
+max_file_bytes = 30000
+default_toml_max_bytes = 46500
