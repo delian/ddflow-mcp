@@ -1271,7 +1271,7 @@
          },
          "landed_paths": {
           "type": "string",
-          "description": "The item's own globs inside a MIXED landed commit."
+          "description": "The item's own globs inside a MIXED landed commit: with `landed`, or alone once a landing is recorded."
          },
          "set": {
           "type": "array",
