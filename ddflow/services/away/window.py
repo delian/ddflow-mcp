@@ -165,6 +165,11 @@ def when_text(plan: dict[str, Any], at: tuple[float, float] | None = None) -> st
     return f"from {TM.shown(start, zone)} to {TM.shown(end, zone)} ({plan['zone']} time)"
 
 
+def shown_at(plan: dict[str, Any], at: float) -> str:
+    """``at`` in the zone of ``plan``, with the zone's name."""
+    return f"{TM.shown(at, _zone(plan))} {plan['zone']}"
+
+
 def question_text(plan: dict[str, Any]) -> str:
     """What the operator is asked. Written from the plan alone, so an answer to any other words is no
     answer to this plan."""

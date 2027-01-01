@@ -17,6 +17,8 @@ on with three more parts, and exits 0:
 - **since**: what `ddflow delta` says happened since `--since` (default `[delta].since`): main, lanes
   (with those that stopped unfinished), jobs, completions and merges, new and fixed bugs.
 
+`ddflow digest --away` is the report after an away window instead ([away.md](away.md#when-you-are-back)).
+
 `[digest].watch` names phases to show always, `phases` how many, `next` how many items it
 names as next, and `sections` which `ddflow delta` parts.
 
