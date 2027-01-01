@@ -353,8 +353,9 @@ def test_of_two_guards_the_one_that_fits_goes(repo):
     hook = _unmarked(repo, "false\n")
     mine = oldhook.guard("other")
     hook.write_text(hook.read_text().replace("# ddflow:begin", f"{mine}# ddflow:begin", 1))
-    E.uninstall(repo)
+    said = E.uninstall(repo)
     assert hook.read_text() == f"#!/bin/sh\nfalse\n{mine}"
+    assert "ddflow:guard" in said, "the one that stays is named"
 
 
 @pytest.mark.parametrize("below", ["", "make more\n"])
@@ -600,3 +601,29 @@ def test_a_comment_that_ends_in_a_backslash_joins_nothing(repo):
     E.install(repo)
     E.uninstall(repo)
     assert hook.read_text() == "#!/bin/sh\n# C:\\\n: mine\n: # C:\\\n"
+
+
+@pytest.mark.parametrize("shell", ["ash", "mksh", "yash"])
+def test_a_hook_for_any_kind_of_sh_is_checked(repo, shell, monkeypatch):
+    real = oldhook.which
+    monkeypatch.setattr(
+        oldhook, "which", lambda c: real("sh") if Path(c).name == shell else real(c)
+    )
+    hook = _hook(repo)
+    hook.write_text(f"#!/bin/{shell}\nif true; then\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\nfi\n")
+    E.uninstall(repo)
+    assert hook.read_text() == f"#!/bin/{shell}\nif true; then\n:\nfi\n"
+
+
+@pytest.mark.parametrize("names", ["as a line", "in a command"])
+def test_a_legacy_hook_that_only_names_the_marker_does_not_count_as_the_check(repo, names):
+    hook = _hook(repo)
+    hook.write_text(f"#!/bin/sh\n{E.PRECOMMIT_HEADER}\nexec pre-commit\n")
+    hook.chmod(0o755)
+    legacy = hook.with_name("pre-commit.legacy")
+    line = (
+        E.HOOK_MARKER if names == "as a line" else f"grep -q '{E.HOOK_MARKER}' other && make mine"
+    )
+    legacy.write_text(f"#!/bin/sh\n{line}\n")
+    legacy.chmod(0o755)
+    assert bool(E.armed(repo).via) is (names == "as a line")

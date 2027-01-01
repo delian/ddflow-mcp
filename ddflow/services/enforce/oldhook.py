@@ -63,7 +63,7 @@ def unguarded(head: str) -> tuple[str, str]:
     if ours:
         del lines[ours[-1]]
     stays = "; a `# ddflow:guard` line stays, take it out if you did not write it"
-    return "".join(lines), stays if guards and not ours else ""
+    return "".join(lines), stays if len(guards) > bool(ours) else ""
 
 
 def around(text: str, marker: str, comments: list[str], check: str) -> tuple[str, str, str, bool]:
@@ -101,7 +101,7 @@ class CannotCheck(Exception):
     """No shell said that what is left of a hook parses, so it must not be written."""
 
 
-_SHELLS = ("sh", "bash", "dash", "ksh", "zsh")
+_SHELLS = ("sh", "ash", "bash", "dash", "ksh", "mksh", "pdksh", "posh", "rbash", "yash", "zsh")
 
 
 def _parses(script: str) -> bool:

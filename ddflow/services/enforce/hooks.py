@@ -548,7 +548,7 @@ def _armed_by_precommit(repo: Path, hook: Path, name: str, text: str) -> Armed:
     if (
         legacy.is_file()
         and os.access(legacy, os.X_OK)
-        and HOOK_MARKER in legacy.read_text("utf-8", errors="replace")
+        and _marked(legacy.read_text("utf-8", errors="replace"))
     ):
         return Armed(
             "pre-commit legacy",
