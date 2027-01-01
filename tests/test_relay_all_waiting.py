@@ -136,7 +136,12 @@ def test_an_agent_that_waits_for_its_answer_is_not_gone(repo):
 def test_a_request_that_a_process_waits_for_is_not_closed(repo, monkeypatch, given):
     """`ddflow wait --approval ID` is in no register."""
     asked, left = (_ask(repo, "paused", n, age=7 * HOUR) for n in ("p", "left"))
-    lines = [("python", "ddflow", "wait", *given), ("grep", "wait", left), ("sh",)]
+    lines = [
+        ("python", "/x/bin/ddflow", "--agent", "paused", "wait", *given),
+        ("python", "other.py", "wait", "--approval", left),
+        ("grep", "wait", left),
+        ("sh",),
+    ]
     monkeypatch.setattr(
         AR.procscan, "snapshot", lambda: [SimpleNamespace(argv=line) for line in lines]
     )

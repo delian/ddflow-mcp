@@ -63,9 +63,15 @@ def _live(repo: Path, cfg: Config, st: State) -> tuple[set[str], set[str] | None
 def _awaited(ids: Collection[str]) -> set[str]:
     """Those of ``ids`` that a process here waits for (`ddflow wait --approval ID`): it is in no
     register, and its lane often gave its lease back."""
-    waits = (p.argv for p in procscan.snapshot() if "wait" in p.argv)
-    named = {b if a == "--approval" else b.removeprefix("--approval=") for argv in waits
-             for a, b in pairwise(argv) if a == "--approval" or b.startswith("--approval=")}  # fmt: skip
+    named: set[str] = set()
+    for argv in (p.argv for p in procscan.snapshot() if "wait" in p.argv):
+        begin = argv.index("wait")
+        if "ddflow" not in {Path(word).name for word in argv[:begin]}:
+            continue  # another program with a word of that name
+        for option, value in pairwise((*argv[begin:], "")):
+            name, _, joined = option.partition("=")
+            if name == "--approval":
+                named.add(joined or value)
     return named.intersection(ids)
 
 
