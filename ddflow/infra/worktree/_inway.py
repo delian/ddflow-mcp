@@ -211,6 +211,16 @@ def lost_to(tree: Path, rev: str, *, rebase: bool = False) -> list[str]:
     )
 
 
+def _ignored(tree: Path, files: list[str]) -> list[str]:
+    """Those of ``files`` that git ignores; over any other untracked file git itself refuses to merge."""
+    asked = b"".join(f.encode("utf-8", "surrogateescape") + b"\0" for f in files)
+    r = G.run(tree, "check-ignore", "-z", "--stdin", z=True, input=asked)
+    if r.code not in (0, 1):  # 1 is "none of them"
+        raise G.GitError(f"git check-ignore failed: {r.err[-200:]}")
+    said = {_name(f) for f in (r.out_bytes or b"").split(b"\0")}
+    return [f for f in files if f in said]
+
+
 def named(files: list[str]) -> str:
     """``files`` as a refusal names them."""
     more = f" and {len(files) - NAMED} more" if len(files) > NAMED else ""
@@ -221,6 +231,7 @@ def refusal(tree: Path, source: str) -> G.GitResult | None:
     """Why ``source`` is not merged into ``tree``, before git is started; None when nothing is lost."""
     try:
         files = lost_to(tree, source)
+        files = _ignored(tree, files) if files else files
     except (G.GitError, OSError) as exc:
         why = f"could not tell which local files of {tree} the merge would replace: {exc}"
         return G.GitResult(GIT_REFUSED, "", why, attempted=False)

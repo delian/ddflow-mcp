@@ -363,3 +363,19 @@ def test_a_rebase_past_an_odd_name_is_not_refused(repo, monkeypatch):
     _land(repo, "src/a.py")
     out = _sync_by_rebase(repo, monkeypatch)
     assert out.data["status"] == "rebased", out.reason
+
+
+@pytest.mark.parametrize("ignored_too", [False, True])
+def test_a_file_git_does_not_ignore_is_left_to_gits_own_refusal(repo, ignored_too):
+    """git refuses over it and names it, and ddflow's hints read git's words."""
+    wt = _ignoring(repo)
+    for name in ("plain.txt", "local.txt"):
+        _base_adds(wt, name, "the branch's\n")
+    plain = _put(repo, "plain.txt")
+    local = _put(repo, "local.txt") if ignored_too else None
+    r = _merge(repo, wt)
+    assert not r.ok and plain.read_text() == MINE
+    if local:
+        assert local.read_text() == MINE and "local.txt" in r.err and "plain.txt" not in r.err
+    else:
+        assert "would be overwritten by merge" in r.err and "plain.txt" in r.err
