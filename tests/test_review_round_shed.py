@@ -181,7 +181,9 @@ OK = ("STATUS: NO FINDINGS", "")
 
 def test_a_reviewer_that_answered_too_few_chunks_is_not_retried(monkeypatch):
     calls = _fake_race(monkeypatch, [lambda users: [OK] + [TRUNC] * (len(users) - 1)])
-    rev = Reviewer(name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=300)
+    rev = Reviewer(
+        name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=300, halve_up_to=0
+    )  # above the limit of a few (Bcdd1c57842)
     res = R.review(rev, _files(4), "i", retry_min_answered=0.5)
     assert calls == [4], f"the first pass answered 1 of 4: no retry round, got {calls}"
     assert res.status == PARTIAL and res.chunks_reviewed == 1, res.reason
@@ -263,7 +265,9 @@ def test_a_review_body_that_talks_about_authentication_marks_nothing(monkeypatch
 def test_chunks_lost_to_quota_count_as_unanswered_for_the_retry_share(monkeypatch):
     quota = ("", "HTTP 429: rate limit exceeded")
     calls = _fake_race(monkeypatch, [lambda users: [OK] * 2 + [TRUNC] * 4 + [quota] * 4])
-    rev = Reviewer(name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=300)
+    rev = Reviewer(
+        name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=300, halve_up_to=0
+    )  # above the limit of a few (Bcdd1c57842)
     R.review(rev, _files(10), "i", retry_min_answered=0.5)
     assert calls == [10], f"2 of 10 answered is below 0.5: no retry, got {calls}"
 
