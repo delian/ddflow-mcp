@@ -144,9 +144,10 @@ def without(before: str, after: str) -> str:
     whole script by itself: then nothing is left empty, joined or run again. Inside a command or a block
     of a person's only they know what belongs there instead. Raises `CannotCheck`, for that too."""
     code = _code(before)
-    if not code or not (_code(after) or _WANTS.search(code[-1])):
+    joined = bool(code) and goes_on(before)
+    if not joined and not (code and (_code(after) or _WANTS.search(code[-1]))):
         return before + after
-    if goes_on(before) or not _parses(before):
+    if joined or not _parses(before):
         raise CannotCheck(
             "ddflow's lines stand inside a command or block of yours: take them out by hand"
         )

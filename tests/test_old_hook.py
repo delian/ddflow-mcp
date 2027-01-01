@@ -235,9 +235,10 @@ def test_ddflows_lines_inside_a_command_or_block_are_left_to_the_person(
 
 
 @pytest.mark.parametrize("line", OLD_LINES[2:])
-@pytest.mark.parametrize("opens", ["check()", "true &&"])
+@pytest.mark.parametrize("opens", ["check()", "true &&", "echo a \\"])
 def test_a_command_that_waits_for_ddflows_line_as_the_last_is_left_alone(repo, line, opens):
     _left_alone(repo, f"#!/bin/sh\n{opens}\n{E.HOOK_MARKER}\n{line}\n")
+    _left_alone(repo, f"#!/bin/sh\n{opens}\n{E.HOOK_MARKER}\n{line}\n\n# a comment\n")
 
 
 @pytest.mark.parametrize("installs", [0, 1])
