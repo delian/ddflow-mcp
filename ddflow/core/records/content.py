@@ -469,6 +469,9 @@ class Decision:
     #: The agent id on the event that first recorded it (`core/provenance.py`); distinct
     #: from `decided_by`, which is what the recorder CLAIMED about who decided.
     by: str = ""
+    #: What it said before it was recorded again in other words, oldest first: the words, whose
+    #: they were (``decided_by``), ``until`` when and ``reworded_by`` whom.
+    earlier: list[dict[str, Any]] = field(default_factory=list, metadata={"omit_empty": True})
     #: What the author SAW when recording it (B0dcccd8594): the ids of the live decisions
     #: whose globs overlapped this one's at write time. ``None`` when the event has no
     #: `saw` key (every log written before), which never forms an unreconciled pair; ``[]``
@@ -486,6 +489,27 @@ class Decision:
             x
             for x in (self.title, self.context, self.decision, self.consequences, self.alternatives)
             if x
+        )
+
+    def words(self) -> dict[str, str]:
+        """What it says: the texts somebody decided."""
+        names = ("title", "decision", "context", "consequences", "alternatives")
+        return {name: getattr(self, name) for name in names}
+
+    @classmethod
+    def said(cls, rid: str, data: dict[str, Any]) -> Decision:
+        """What ``data``, a record of decision ``rid``, says and reaches by itself."""
+        names = (*cls(rid).words(), "status", "globs", "supersedes")
+        return cls(rid, **{k: data[k] for k in names if k in data})
+
+    def goes_beyond(self, held: Decision) -> bool:
+        """Does it say or reach what ``held``, the same decision before, did not? Then who decided
+        that did not decide this. A status derived from the successor was said by nobody."""
+        return (
+            self.words() != held.words()
+            or (self.status != held.status and not held.superseded_by)
+            or not set(self.globs) <= set(held.globs)
+            or not set(self.supersedes) <= set(held.supersedes)
         )
 
 

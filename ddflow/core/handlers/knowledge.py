@@ -323,18 +323,38 @@ def _h_lesson(st: State, ev: Event) -> None:
         )
 
 
+def _keep_earlier(held: Decision | None, dec: Decision, ev: Event) -> None:
+    """Who decided belongs to what it was said of: what goes beyond ``held`` is whose ``ev`` says,
+    and other words keep the old ones in ``earlier`` with whose they were
+    (B-decision-rewrite-keeps-operators-word)."""
+    if held is None:
+        return
+    dec.earlier = held.earlier
+    if not (held.title or held.decision):
+        return  # no words yet: only an id that another decision named
+    if dec.goes_beyond(held):
+        dec.decided_by = ev.data.get("decided_by", "")
+    if held.words() != dec.words():
+        whose = {"decided_by": held.decided_by, "until": ev.ts, "reworded_by": ev.agent}
+        dec.earlier = [*held.earlier, held.words() | whose]
+
+
 def _h_decision(st: State, ev: Event) -> None:
     """Record an architectural decision.
 
     Merges rather than replaces, for the same reason every other handler here does: a
     shard merge can deliver a supersession before the decision it supersedes, and
     replacing would drop the marker that is already correct.
+    Who decided is not merged into other words: see `_keep_earlier`.
     """
     d = ev.data
+    if ask := d.get("attested_by"):  # also of a record that a contest keeps out
+        st.vouched.setdefault(str(ask), Decision.said(ev.subject, d))
     prev = st.decisions.get(ev.subject)
     mode = _contest(st, ev, "decision", prev)
     if mode == "contested":
         return
+    held = prev
     if mode == "resolved" and prev is not None:
         at, by = _kept_at_by(prev, ev)
         prev = Decision(id=ev.subject, superseded_by=prev.superseded_by, at=at, by=by)
@@ -357,6 +377,7 @@ def _h_decision(st: State, ev: Event) -> None:
         by=prev.by if prev and prev.by else ev.agent,
         saw=list(d["saw"]) if d.get("saw") is not None else (prev.saw if prev else None),
     )
+    _keep_earlier(held, dec, ev)
     # `superseded_by` and `status` are one fact, so derive the second from the first
     # instead of storing it twice and hoping they agree. A shard merge can deliver
     # `decision.superseded` BEFORE a re-record of the decision it retired; the

@@ -96,14 +96,11 @@ def test_one_answered_ask_vouches_for_one_decision(repo):
     assert _origin(repo, "D-first").trust == PV.OPERATOR
     assert _origin(repo, "D-second").trust == PV.AGENT
     assert out.data["forged_trust"] == "operator"
-    # re-recording the same decision id is not a second use of its own answer
-    log, cfg = EventLog(repo), Config()
-    again = DEC._trust_fields(_state(repo), cfg, log.read_all(), "D-first", DEC.Draft(
-        title="t", by="operator", ask=ask))  # fmt: skip
-    assert again == {"decided_by": "operator", "attested_by": ask}
-    other = DEC._trust_fields(_state(repo), cfg, log.read_all(), "D-third", DEC.Draft(
-        title="t", by="operator", ask=ask))  # fmt: skip
-    assert other["decided_by"] == "agent"
+    # recording the same words again is not a second use of their own answer; other words are
+    # (tests/test_decision_rewrite_trust.py)
+    assert _add(repo, "D-first", ask=ask).data["trust"] == "operator"
+    assert _origin(repo, "D-first").trust == PV.OPERATOR
+    assert _add(repo, "D-third", ask=ask).data["trust"] == "agent"
 
 
 def test_an_old_answer_is_not_borrowed_for_new_words(repo, monkeypatch):

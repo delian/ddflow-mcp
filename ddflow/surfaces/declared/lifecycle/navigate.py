@@ -499,7 +499,7 @@ COMMANDS: tuple[Command, ...] = (
             "--max-s": "a hard cap for a shell caller; over MCP the call is already bounded by "
             "`timeout` (at most MCP_WAIT_MAX_S) and the client re-asks",
         },
-        description="Sleep until an item can be claimed (no item: until anything is ready) and return at once when it can. Use it instead of polling when a claim was refused for a lease, overlapping files or an unfinished dependency. Exit 0: claim now. Exit 2: the deadline passed or waiting cannot help; it says what to do. With no item and no lease it returns the first ready item AT ONCE: to wait for a held file or an agent give `lease`.",
+        description="Sleep until an item can be claimed. Use it instead of polling when a claim was refused for a lease, overlapping files or an unfinished dependency. Exit 0: claim now. Exit 2: the deadline passed or waiting cannot help; it says what to do. With no item and no lease it returns the first ready item AT ONCE: to wait for a held file or an agent give `lease`.",
         call=lambda repo, a, agent: _api().wait_item(
             repo,
             item=a.get("item", "") or "",
@@ -540,14 +540,19 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "globs",
-                help="With item: the globs you will claim with (comma-separated or a JSON array).",
+                help="With item: the globs you will claim with (commas or a JSON array).",
                 cli_help="with --item: the globs you will claim with, so READY means that claim will succeed; "
                 + GLOBS_HELP,
                 action=_Globs,
             ),
             Param(
                 "lease",
-                help="Agent id (until it holds nothing), item id (until its holder releases) or path/glob (until no other live lease covers it). It does not claim; `item` waits for claimability.",
+                help="Agent id (until it holds nothing), item id (until its holder releases), or "
+                "path/glob (no other live lease covers it, as `claim` judges; shared globs are "
+                "free). Holder > live glob > item id on collision; waits name holders. Free "
+                "items/unknown literals are READY; no claim. Own agent id is refused; own item "
+                "is refused unless another live holder/glob wins. `lease=ITEM` watches its "
+                "holder; `item=ITEM` waits for claimability.",
                 cli_help="wait for a lease instead of an item: an agent id (until it holds nothing), "
                 "an item id (until its holder releases), or a path/glob (until no other agent's "
                 "live lease covers it, as claim judges cover: a shared glob overlaps nothing); "
@@ -578,7 +583,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "job",
-                help="A job id, or the run handle of a detached review: wait until it is over.",
+                help="A job id or a detached review's run handle: wait until it is over.",
                 cli_help="wait for a job instead of an item, lease or approval, until it is over: a detached "
                 "review's run handle (ready once its round is recorded) or any other job id",
                 default="",

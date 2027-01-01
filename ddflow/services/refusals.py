@@ -28,6 +28,8 @@ __all__ = [
 
 #: The most characters of a command and of a reason that are kept.
 CHARS = 400
+#: Set only after the runner's event-log write succeeds.
+RUNNER_RECORDED = "Guard recorded: "
 #: How a line begins that ddflow prints beside the reason of a refusal, never as one.
 _ASIDE = re.compile(r"\s*(?:(?:NOTE|RECALL|ddflow: warning):|ddflow: waiting for the events lock)")
 
