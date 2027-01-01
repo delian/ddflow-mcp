@@ -226,6 +226,10 @@ def test_ddflows_line_above_the_marker_is_a_persons_and_their_last_line_decides(
         ('if [ "x # y" = "x # y" ]; then', "fi"),
         ("if [ 'x # y' = x\\ \\#\\ y ]; then  # it's so", "fi"),
         ("if [ x#y = x#y ]; then", "fi"),
+        ("if", "then :; fi"),
+        ("if false; then :; elif", "then :; fi"),
+        ("until", "do :; done"),
+        ("#!/bin/bash\nfunction check {", "}"),
         ("check() {", "}"),
         ("(", ")"),
         ("true &&", "true"),
@@ -235,7 +239,8 @@ def test_ddflows_line_above_the_marker_is_a_persons_and_their_last_line_decides(
 def test_a_block_that_held_only_ddflows_line_still_parses(repo, opens, closes, installs):
     hook = _hook(repo)
     ours = f"{E.HOOK_MARKER}\n{OLD_LINES[0]}"
-    hook.write_text(f"#!/bin/sh\n{opens}\n{ours}\n{closes}\necho reached\n")
+    shebang = "" if opens.startswith("#!") else "#!/bin/sh\n"
+    hook.write_text(f"{shebang}{opens}\n{ours}\n{closes}\necho reached\n")
     for _ in range(installs):
         E.install(repo)
     E.uninstall(repo)
@@ -252,6 +257,7 @@ def test_a_block_that_held_only_ddflows_line_still_parses(repo, opens, closes, i
         "false\n# then",
         "false\n\n  # a && b &&",
         "false  # else; then",
+        "false;# &&",
         "false '#' # \"; then",
         "echo x | grep then",
         "echo x | grep {",
@@ -277,6 +283,16 @@ def _unmarked(repo: Path, mine: str) -> Path:
     E.install(repo)
     assert hook.read_text().count("# ddflow:guard ") == 1 + mine.count("# ddflow:guard ")
     return hook
+
+
+@pytest.mark.parametrize(
+    "shebang", ["#!/usr/bin/python3", "#!/no/such/sh", "#!/usr/bin/env -S bash -e"]
+)
+def test_a_script_no_shell_can_check_is_given_back_as_it_was(repo, shebang):
+    hook = _hook(repo)
+    hook.write_text(f"{shebang}\nmine\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\nmore\n")
+    E.uninstall(repo)
+    assert hook.read_text() == f"{shebang}\nmine\nmore\n"
 
 
 def test_ddflows_guard_goes_when_a_person_wrote_below_it(repo):

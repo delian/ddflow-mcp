@@ -10,6 +10,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from ...adapters import proc
 from ...adapters.digest import content_digest
 from ...core import clock
 from ...infra import git as G
@@ -314,21 +315,26 @@ def _around_old(text: str, name: str) -> tuple[str, str, str, bool]:
     return shebang + "\n", *("".join(part) for part in (before, after)), met
 
 
-#: The end of a line after which the shell wants a command: nothing there is a syntax error. A word
-#: counts only where a command begins: `grep then` opens nothing.
-_OPENS = re.compile(
-    r"(?:(?:^|;|&&|\||\(\)|(?:^|[;\s])(?:then|do|else)\s)\s*(?:then|do|else|\{|\()|&&|\|)\s*$"
-)
-#: A line up to its comment: a `#` in quotes, after a backslash or within a word begins none.
-_CODE = re.compile(r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|(?<=\S)#|[^#'"\\])*""")
+def _parses(script: str) -> bool:
+    """Whether the shell a hook names takes it, asked with `-n`: nothing of it is run. True as well
+    when there is no such shell to ask."""
+    words = script.partition("\n")[0].removeprefix("#!").split()
+    shell = next((w for w in words if Path(w).name in ("sh", "bash", "dash", "ksh", "zsh")), "")
+    found = shutil.which(shell) if shell else None
+    if not found:
+        return True
+    try:
+        ran = proc.run([found, "-n"], input=script.encode(), capture_output=True, timeout=10)
+    except (OSError, proc.SubprocessError):
+        return True
+    return ran.returncode == 0
 
 
 def _without(before: str, after: str) -> str:
     """The hook once ddflow's lines between ``before`` and ``after`` are gone. A block of a person's
     that held nothing else gets a `:`, so the rest still parses and runs."""
-    code = (_CODE.match(x)[0] for x in reversed(before.splitlines()))
-    last = next((x for x in code if x.strip()), "")
-    return before + (":\n" if _OPENS.search(last) else "") + after
+    filled = f"{before}:\n{after}"
+    return filled if not _parses(before + after) and _parses(filled) else before + after
 
 
 def _save_old(repo: Path, hook: Path) -> str:
