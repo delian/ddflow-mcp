@@ -198,14 +198,31 @@ def written(tree: Path, rev: str, *, rebase: bool = False) -> tuple[set[str], st
     return _followed(paths, _moved(_replayed(tree, rev, *renames)) + moved), result or rev
 
 
+def _settled(tree: Path, rev: str) -> dict[str, Blob]:
+    """What a rebase onto ``rev`` puts in the tree and no replayed commit touches again: neither its path
+    nor a folder that one of them, or ``rev``, renames, which would take the file along."""
+    renames = ("--name-status", "-M", "--diff-filter=R")
+    moved = _moved(_replayed(tree, rev, *renames))
+    moved += _moved(_words(_git(tree, "diff", *renames, f"HEAD...{rev}", z=True)))
+    touched = _followed(set(_replayed(tree, rev, "--name-only", "--no-renames")), moved)
+    left = tuple(old for old, _ in moved)
+    return {
+        p: blob
+        for p, blob in _commit(tree, rev).items()
+        if p not in touched and not p.startswith(left)
+    }
+
+
 def lost_to(tree: Path, rev: str, *, rebase: bool = False) -> list[str]:
     """The files of ``tree`` that git does not track and that merging ``rev`` in would replace. One that
-    says what the merge puts there loses nothing; in a ``rebase`` it does, when a later commit takes the
-    file back. Raises `GitError` or `OSError` when that cannot be told."""
+    says what is put there for good loses nothing. Raises `GitError` or `OSError` when that cannot be
+    told."""
     paths, result = written(tree, rev, rebase=rebase)
     found = _in_the_way(tree, paths)
     found = found - set(_index(tree)) if found else found
-    there = _commit(tree, result) if found and not rebase else {}
+    if not found:
+        return []
+    there = _settled(tree, rev) if rebase else _commit(tree, result)
     return sorted(
         p for p in found if p not in there or _on_disk(tree / p, tree, p, store=False) != there[p]
     )

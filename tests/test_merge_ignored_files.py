@@ -379,3 +379,36 @@ def test_a_file_git_does_not_ignore_is_left_to_gits_own_refusal(repo, ignored_to
         assert local.read_text() == MINE and "local.txt" in r.err and "plain.txt" not in r.err
     else:
         assert "would be overwritten by merge" in r.err and "plain.txt" in r.err
+
+
+@pytest.mark.parametrize("kind", ["untouched", "other commits"])
+def test_a_rebase_that_brings_the_very_text_of_an_ignored_file_goes_on(repo, kind, monkeypatch):
+    wt = _ignoring(repo)
+    _land(wt, "src/b.py")
+    if kind == "other commits":
+        _base_adds(wt, "local-other.txt", "for a moment\n")
+        _git(wt, "rm", "-q", "local-other.txt")
+        _git(wt, "commit", "-qm", "taken back")
+    _base_adds(repo, "local.txt", MINE)
+    at = _put(wt, "local.txt")
+    out = _sync_by_rebase(repo, monkeypatch)
+    assert out.data["status"] == "rebased", out.reason
+    assert at.read_text() == MINE and "local.txt" in _git(wt, "ls-files")
+
+
+def test_a_rebase_that_takes_such_a_file_along_with_its_folder_is_refused(repo, monkeypatch):
+    """The base adds old/x.txt with the local file's text; the replayed rename moves it away."""
+    for n in range(4):
+        _put(repo, f"old/f{n}.txt").write_text(f"file {n}\n" * 5)
+    _git(repo, "add", "old")
+    _git(repo, "commit", "-qm", "a folder")
+    wt = _ignoring(repo)
+    _git(wt, "mv", "old", "new")
+    (wt / ".gitignore").write_text("local*\nold\n")
+    _git(wt, "commit", "-qam", "renamed")
+    _base_adds(repo, "old/x.txt", MINE)
+    at = _put(wt, "old/x.txt")
+    _git(repo, "config", "merge.directoryRenames", "true")
+    out = _sync_by_rebase(repo, monkeypatch)
+    assert at.exists() and at.read_text() == MINE
+    assert out.data["status"] == "refused" and "old/x.txt" in out.reason
