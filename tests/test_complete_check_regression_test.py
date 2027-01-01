@@ -3,21 +3,19 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 
 from conftest import pass_pipeline, run_cli
 
 from ddflow.core.model import fold
+from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 
 
 def _commit(tree: Path, message: str) -> None:
-    subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True, capture_output=True)
-    subprocess.run(
-        ["git", "-C", str(tree), "commit", "-qm", message], check=True, capture_output=True
-    )
+    W.git(tree, "add", "-A", check=True)
+    W.git(tree, "commit", "-qm", message, check=True)
 
 
 def _merged_fix(repo: Path) -> str:
