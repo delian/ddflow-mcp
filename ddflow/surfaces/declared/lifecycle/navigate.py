@@ -547,7 +547,12 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "lease",
-                help="Agent id (until it holds nothing), item id (until its holder releases) or path/glob (until no other live lease covers it). It does not claim; `item` waits for claimability.",
+                help="Agent id (until it holds nothing), item id (until its holder releases), or "
+                "path/glob (no other live lease covers it, as `claim` judges; shared globs are "
+                "free). Holder > live glob > item id on collision; waits name holders. Free "
+                "items/unknown literals are READY; no claim. Own agent id is refused; own item "
+                "is refused unless another live holder/glob wins. `lease=ITEM` watches its "
+                "holder; `item=ITEM` waits for claimability.",
                 cli_help="wait for a lease instead of an item: an agent id (until it holds nothing), "
                 "an item id (until its holder releases), or a path/glob (until no other agent's "
                 "live lease covers it, as claim judges cover: a shared glob overlaps nothing); "

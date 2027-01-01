@@ -9,8 +9,9 @@ import pytest
 
 from ddflow.surfaces import mcp
 
-#: Bytes of the compact entry: what each was cut from, 3306 and 3225, with a little room.
-MOST = {"ddflow_update": 2650, "ddflow_wait": 2260}
+#: Bytes of the compact entry: what each was cut from, 3306 and 3225, with a little room. Of ddflow_wait
+#: 235 are the rules of `lease`, which tests/test_wait_lease_target.py protects (Bdfde8a5f7f).
+MOST = {"ddflow_update": 2650, "ddflow_wait": 2500}
 
 
 def _entry(name: str) -> dict:
