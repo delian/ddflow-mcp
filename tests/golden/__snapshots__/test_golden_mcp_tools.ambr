@@ -312,7 +312,7 @@
          },
          "model": {
           "type": "string",
-          "description": "The AUTHOR's model (this item's; yours is not changed)."
+          "description": "The AUTHOR's model."
          },
          "changelog": {
           "type": "string",
