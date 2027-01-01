@@ -9,12 +9,15 @@ leave a file behind if it were, and none may.
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from conftest import run_cli
 
+from ddflow.api.report import item_report
 from ddflow.config import Config
 from ddflow.services import forbidden as FB
+from ddflow.services import refusals as RF
 from ddflow.surfaces.mcp import Server
 
 
@@ -52,7 +55,8 @@ def proj(repo, monkeypatch):
     assert run_cli(repo, "init")[0] == 0
     path = repo / ".ddflow" / "config.toml"
     path.write_text(
-        path.read_text() + f'\n[hooks]\nforbidden_commands = ["{WORD}", "onlythere @primary"]\n'
+        path.read_text()
+        + f'\n[hooks]\nforbidden_commands = ["{WORD}", "onlythere @primary", "git stash"]\n'
     )
     assert run_cli(repo, "task", "add", "T1", "--title", "a", "--globs", "a/*")[0] == 0
     assert run_cli(repo, "claim", "T1", agent=AGENT)[0] == 0
@@ -136,3 +140,26 @@ def test_the_refusal_is_on_the_record(proj):
     assert run_cli(proj, *DOORS["job"], agent=AGENT)[0] == REFUSED
     events = "".join(p.read_text() for p in (proj / ".ddflow" / "events").glob("*.jsonl"))
     assert "Refused `" in events and "runner" in events
+
+
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
+def test_a_job_runners_refusal_is_kept_once_under_its_own_guard(proj, surface):
+    """B-refusal-inside-job-run-counted-twice: the outer command is not a second refusal."""
+    if surface == "cli":
+        assert run_cli(proj, "job", "run", "T1", "--", "git stash push", agent=AGENT)[0] == REFUSED
+    else:
+        call = {
+            "name": "ddflow_job_run",
+            "arguments": {"item": "T1", "command": "git stash push", "as_agent": AGENT},
+        }
+        reply = Server(proj).handle(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}
+        )
+        assert "ddflow refused" in json.dumps(reply)
+    text = item_report(proj, item="T1").data["text"]
+    lines = [line for line in text.splitlines() if "Refused `" in line]
+    assert len(lines) == 1, text
+    assert "refused by the test-runner guard: Refused `git stash push`" in lines[0]
+    assert len(set(re.findall(r"RF[0-9a-f]{8}", lines[0]))) == 1
+    kept = RF.store(proj).read()
+    assert kept is None or list(kept.rows) == []

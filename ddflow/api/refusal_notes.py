@@ -2,8 +2,8 @@
 
 The command line (`surfaces.cli_parser`), the MCP server (`surfaces.mcp._refusals`) and the edit
 guard (`api.setup.hooks`) call this after the answer is settled. It is best effort: it changes no
-answer and no exit code, and it writes only for an agent of an adopted project. A command that the
-forbidden-commands hook refused is not noted again: that hook records it itself."""
+answer and no exit code, and it writes only for an agent of an adopted project. A command that a
+forbidden-commands guard refused is not noted again: that hook or runner records it itself."""
 
 from __future__ import annotations
 
@@ -91,6 +91,8 @@ def note(
     try:
         if ran and _answered(command, reason, outcome):
             return
+        if reason_in(reason).startswith("ddflow refused `"):
+            return  # a runner already logged the guard's refusal of the inner command
         if not (Path(root) / ".ddflow").is_dir():
             return
         cfg = Config.load(root)
