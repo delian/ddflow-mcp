@@ -50,22 +50,25 @@ def name_risky(files: list[str]) -> str:
     return ", ".join(files[:RISKY_SHOWN]) + more
 
 
-def _pair(it: Any) -> tuple[list[list[str]], dict[str, Any], bool]:
-    """(the models of each gate, what the later review recorded of the rule, whether one model did
-    both). What the log redacts cannot be compared: then the later record says it, or nobody."""
+def _pair(it: Any) -> tuple[list[list[str]], dict[str, Any], bool | None]:
+    """(the models of each gate, what the latest review that judged the rule recorded of it, whether
+    one model did both). None: it cannot be told, since the log redacts a name and no record says it."""
     recs = [it.gates.get(g) for g in TWO_MODELS]
     models = [models_that_reviewed(r) for r in recs]
     if not all(models):
-        return models, {}, False
-    later = max(recs, key=lambda r: str(r.at or ""))
-    said = (later.evidence or {}).get("two_models") or {}
-    if "met" in said:
+        return models, {}, None
+    judged = [(str(r.at or ""), (r.evidence or {}).get("two_models") or {}) for r in recs]
+    judged = [row for row in judged if "met" in row[1]]
+    if judged:
+        said = max(judged, key=lambda row: row[0])[1]
         return models, said, not said["met"]
     every = {m for ms in models for m in ms}
+    if _combined(it):
+        return models, {}, True
     if any(map(is_redacted, every)):
-        return models, said, False
+        return models, {}, None
     first = models[0][0]
-    return models, said, all(same_model(first, m, AgentConfig().families) for m in every)
+    return models, {}, all(same_model(first, m, AgentConfig().families) for m in every)
 
 
 def _combined(it: Any) -> bool:
@@ -80,7 +83,8 @@ def two_model_notes(it: Any) -> list[str]:
         return []
     if not one:
         by = ", ".join(f"{g} by {' + '.join(m)}" for g, m in zip(TWO_MODELS, models, strict=True))
-        return [f"models: {by}"]
+        unsure = " (a name is redacted: whether they are two cannot be told)" if one is None else ""
+        return [f"models: {by}{unsure}"]
     line = f"one model did both {' and '.join(TWO_MODELS)}: {models[0][0]}"
     if _combined(it):
         return [f"{line} (one combined review of a small change)"]
@@ -94,12 +98,13 @@ def one_model_on_risk(it: Any, paths: list[str] | None, globs: list[str]) -> lis
     ``paths`` hold a high-risk one (``globs``: `[review].risk_globs`)."""
     models, said, one = _pair(it)
     risky = [p for p in paths or () if any(match(p, g, bare_any_depth=True) for g in globs)]
-    if not one or not risky:
+    if not all(models) or one is False or not risky:
         return []
+    files = f"{name_risky(sorted(risky))} is high-risk ([review].risk_globs)"
+    gates = " and ".join(TWO_MODELS)
+    if one is None:
+        return [f"whether two models did {gates} cannot be told, a name is redacted; {files}"]
     why = said.get("why") or (
         "one combined review" if _combined(it) else "the record does not say why"
     )
-    return [
-        f"no second model: {models[0][0]} did both {' and '.join(TWO_MODELS)}, and "
-        f"{name_risky(sorted(risky))} is high-risk ([review].risk_globs): {why}"
-    ]
+    return [f"no second model: {models[0][0]} did both {gates}, and {files}: {why}"]

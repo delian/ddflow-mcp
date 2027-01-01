@@ -489,7 +489,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "spent": [],
     }
     whole = {**sargs, "repo": repo, "base": ""}
-    two = second_for(cfg, it, gate, author_model, revs, lambda: _risky_files(cfg, st, whole))
+    two = second_for(cfg, it, gate, author_model, revs, every, lambda: _risky_files(cfg, st, whole))
     replied: list[bool] = []  # of each reviewer asked: did it say anything at all?
     what = f"{item}.{gate}"
     unreviewed = partial(_unreviewed, log, sargs["spent"], replied, what, transcript, say)

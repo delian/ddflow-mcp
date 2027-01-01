@@ -39,8 +39,8 @@ def _item(**gates):
     return NS(id="T1", gates=gates)
 
 
-def _second(it, gate: str = "critic", risky=(), pool=POOL):
-    return S.second_for(Config(), it, gate, AUTHOR, pool, lambda: list(risky))
+def _second(it, gate: str = "critic", risky=(), pool=POOL, every=None):
+    return S.second_for(Config(), it, gate, AUTHOR, pool, every or pool, lambda: list(risky))
 
 
 def _names(revs):
@@ -81,6 +81,40 @@ def test_a_redacted_model_is_found_through_its_reviewer():
     rec = _rec("[REDACTED:name]")
     rec.evidence["reviewer"] = "flash"
     assert _names(_second(_item(rubber_duck=rec)).prefer(POOL)) == ["kimi", "grok", "flash"]
+
+
+def test_a_redacted_model_is_found_though_its_reviewer_does_not_serve_this_gate():
+    rec = _rec("[REDACTED:name]")
+    rec.evidence["reviewer"] = "duck-only"
+    duck = RV.Reviewer(name="duck-only", model=KIMI, gates=["rubber_duck"])
+    got = _second(_item(rubber_duck=rec), every=[duck, *POOL])
+    assert _names(got.prefer(POOL)) == ["flash", "grok", "kimi"]
+
+
+def test_independence_of_the_author_comes_before_a_second_model():
+    """A model no map knows shows no independence: it is asked after the same, independent one."""
+    pool = [_rev("unknown", "zzz-1"), _rev("kimi", KIMI)]
+    assert _names(_second(_item(rubber_duck=_rec(KIMI)), pool=pool).prefer(pool)) == [
+        "kimi",
+        "unknown",
+    ]
+
+
+def test_the_record_that_judged_the_rule_is_read_also_at_the_same_second():
+    why = {"two_models": {"met": False, "why": "flash: HTTP 503", "risky": []}}
+    assert "flash: HTTP 503" in _status(_item(rubber_duck=_rec(KIMI), critic=_rec(KIMI, **why)))
+    assert "flash: HTTP 503" in _status(_item(rubber_duck=_rec(KIMI, **why), critic=_rec(KIMI)))
+
+
+def test_a_reviewer_that_cools_down_is_not_asked_and_is_named(tmp_path):
+    second = _second(_item(rubber_duck=_rec(KIMI)))
+    down = {"flash": RV.UNAVAILABLE}
+    assert _run(second, down, ["kimi", "flash"], tmp_path)[0] == ["flash", "kimi"], (
+        "how it is found out"
+    )
+    asked, results, ev = _run(second, down, ["kimi", "flash"], tmp_path)
+    assert asked == ["kimi"]
+    assert "flash: cooling down" in second.evidence(results, ev)["two_models"]["why"]
 
 
 def _run(second, answers: dict[str, str], order: list[str], tmp_path):
@@ -164,7 +198,9 @@ def test_a_combined_review_is_said_to_be_one():
 def test_what_cannot_be_told_is_not_said():
     assert _status(_item(rubber_duck=_rec(KIMI))) == ""
     hidden = _item(rubber_duck=_rec("[REDACTED:name]"), critic=_rec("[REDACTED:name]"))
-    assert "one model" not in _status(hidden)
+    assert "one model" not in _status(hidden) and "cannot be told" in _status(hidden)
+    (said,) = TM.one_model_on_risk(hidden, ["a_guard.py"], Config().review.risk_globs)
+    assert "cannot be told" in said
 
 
 def test_the_closing_report_judges_the_final_files():
@@ -220,3 +256,27 @@ def test_gate_status_shows_the_line(repo, log):
         log.append("gate.passed", "T1", {"gate": gate, "by": model, "evidence": ev})
     out = run_cli(repo, "gate", "status", "T1")[1]
     assert f"models: rubber_duck by {FLASH}, critic by {KIMI}" in out, out
+
+
+def test_the_closing_report_of_an_item_says_it(repo, log):
+    """Through `ddflow report`, with a high-risk file that came after both reviews."""
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "late_guard.py")
+    assert run_cli(repo, "--agent", "a", "claim", "T1")[0] == 0
+    for gate in ("rubber_duck", "critic"):
+        ev = {"reviewer": "kimi", "model": KIMI}
+        log.append("gate.passed", "T1", {"gate": gate, "by": KIMI, "evidence": ev})
+    assert "no second model" not in run_cli(repo, "report", "T1")[1]
+    tree = repo / ".ddflow" / "worktrees" / "T1"
+    (tree / "late_guard.py").write_text("x = 1\n", encoding="utf-8")
+    out = run_cli(repo, "report", "T1")[1]
+    assert f"no second model: {KIMI} did both rubber_duck and critic" in out, out
+    assert "late_guard.py" in out
+
+
+def test_a_gate_that_nobody_reviewed_says_nothing_of_the_rule():
+    """It is unavailable, which is no pass: there is no second review whose model could be judged."""
+    second = _second(_item(rubber_duck=_rec(KIMI)), risky=["a_guard.py"])
+    down = RV.ReviewResult("flash", FLASH, "", status=RV.UNAVAILABLE, reason="HTTP 503")
+    assert second.evidence([down], {}) == {} and not second.warning([down], {})
+    unavailable = _item(rubber_duck=_rec(KIMI), critic=_rec(KIMI, "unavailable"))
+    assert _status(unavailable) == ""

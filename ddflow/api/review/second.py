@@ -17,6 +17,7 @@ from ...services import review as RV
 from ...services import two_models as TM
 from ...services.gates import reviewers as GR
 from .failover import reviewer_order
+from .tier import _served
 
 
 @dataclass
@@ -64,7 +65,7 @@ class Second:
     def evidence(self, results, evidence: dict[str, Any]) -> dict[str, Any]:
         """``two_models`` for the gate record; {} when there is no other review, or this one failed to
         review."""
-        mine = [r.model for r in results if r.status == RV.REVIEWED]
+        mine = [m for r in results if r.status == RV.REVIEWED for m, _family in _served(r)]
         if not self.models or not mine:
             return {}
         met = any(not self._same(m) for m in mine)
@@ -97,21 +98,27 @@ class Second:
 
 
 def second_for(
-    cfg, it, gate: str, author: str, pool: list[Any], risky: Callable[[], list[str]]
+    cfg,
+    it,
+    gate: str,
+    author: str,
+    pool: list[Any],
+    every: list[Any],
+    risky: Callable[[], list[str]],
 ) -> Second:
-    """What ``gate`` of ``it`` is to differ from. ``pool``: the gate's reviewers; ``risky``: reads the
-    high-risk files of the item's whole diff, asked only when there is a review to differ from."""
+    """What ``gate`` of ``it`` is to differ from. ``pool``: the gate's reviewers; ``every`` configured
+    one, since who did the other gate may not serve this one; ``risky``: reads the high-risk files of the item's whole diff, asked only when there is a review to differ from."""
     other = TM.other_gate(gate)
     rec = it.gates.get(other) if it is not None and other else None
-    models = [_named(m, rec, pool) for m in TM.models_that_reviewed(rec)]
+    models = [_named(m, rec, every) for m in TM.models_that_reviewed(rec)]
     if not models:
         return Second(cfg, gate)
     return Second(cfg, gate, author, other, models, risky(), list(pool))
 
 
-def _named(model: str, rec, pool: list[Any]) -> str:
+def _named(model: str, rec, every: list[Any]) -> str:
     """``model``, or, when the log redacts it, that of the configured reviewer the record names."""
     if not TM.is_redacted(model):
         return model
     name = str((rec.evidence or {}).get("reviewer") or "")
-    return next((r.model for r in pool if r.name == name), model)
+    return next((r.model for r in every if r.name == name), model)
