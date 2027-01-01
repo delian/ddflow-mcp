@@ -171,17 +171,19 @@ def _bare(command: str) -> str:
 
 class Command:
     """One command of a pipeline: its words; whether its output goes elsewhere, so that the agent does
-    not see it; whether it writes something beside that."""
+    not see it; whether it writes something beside that; whether it `opens` a file by `<>`, which makes
+    one that is not there."""
 
     def __init__(self):
         self.words: list[str] = []
-        self.hidden = self.writes = False
+        self.hidden = self.writes = self.opens = False
 
     def send(self, arrow: str, target: str) -> None:
         """A redirection of it, such as `2>`."""
         descriptor = arrow.rstrip("<>&|") if arrow[0].isdigit() else ""
         twin = arrow.endswith("&") and target.isdigit()  # `2>&1`
-        if ">" not in arrow or twin or arrow.lstrip("0") == "<>":  # which reads
+        self.opens |= arrow.lstrip("0") == "<>"
+        if ">" not in arrow or twin or arrow.lstrip("0") == "<>":
             return
         if descriptor in ("", "1"):
             self.hidden = True
@@ -249,12 +251,17 @@ CHANGES = {
     "sort": re.compile(r"-\w*o.*|--output.*"),
     "git": re.compile(r"--output.*"),
 }
-SED_WRITES = re.compile(
-    r"(?:^|[/\d;}$])\s*[wW]\s+\S|(?:^|;)\s*(?:\d+|/(?:[^/\\]|\\.)*/)?\s*e\b|s(.).*\1.*\1\w*[ew]"
+# A script of sed: the addresses before a command, and the two parts of `s/a/b/` with its flags.
+SED_ADDRESS = re.compile(
+    r"(?:[\s;{}!,+~$\d]|/(?:\\.|[^/\\])*/[IM]*|\\(.)(?:\\.|(?!\1)[^\\])*\1[IM]*)*", re.S
 )
+SED_PARTS = re.compile(r"(.)(?:\\.|(?!\1)[^\\])*\1(?:\\.|(?!\1)[^\\])*\1(\w*)", re.S)
+SED_TEXT = {**dict.fromkeys("aic", r"(?:\\.|[^\\\n])*"), **dict.fromkeys("#rR", r"[^\n]*")}
+SED_TEXT |= dict.fromkeys("bTt:", r"[^\n;}]*")
 # Options with a word of their own, by command; the first group names a pattern or a script.
 SCRIPTS = ("-e", "-f", "--regexp", "--expression", "--file")
-CLUSTERED = re.compile(r"-[b-dh-ln-su-zD-Z]+e(.+)", re.S)  # `-nefoo`: flags, then -e and its word
+# `-nefoo`: flags that take no word, then -e with its word
+CLUSTERED = re.compile(r"-[EFGHILPRTUZabchilnoqrsuvwxyz]+e(.+)", re.S)
 WITH_WORD = {
     **dict.fromkeys(("head", "tail"), ("-n", "-c", "--lines", "--bytes")),
     **dict.fromkeys(
@@ -277,11 +284,13 @@ def _split(name: str, rest: list[str]) -> tuple[list[str], list[str], list[str]]
         else:
             options.append(word)
             if name in PATTERN_FIRST and word in SCRIPTS:
-                scripts.append(next(words, ""))
+                given = next(words, "")  # of a file with a script only the name is known
+                scripts.append("" if word in ("-f", "--file") else given)
             elif name in (*GREPS, "sed") and (clustered := CLUSTERED.fullmatch(word)):
                 scripts.append(clustered[1])
             elif name in PATTERN_FIRST and re.match(r"-e.|--(?:regexp|expression|file)=", word):
-                scripts.append(word.split("=", 1)[-1] if word.startswith("--") else word[2:])
+                long, _, given = word.partition("=") if word[1] == "-" else ("", "", word[2:])
+                scripts.append("" if long == "--file" else given)
             elif word in WITH_WORD.get(name, ()):
                 next(words, None)
     if name in PATTERN_FIRST and not scripts and files:
@@ -294,12 +303,45 @@ def _changes(name: str, options: list[str]) -> bool:
     return rule is not None and any(map(rule.fullmatch, options))
 
 
+def _sed_acts(script: str) -> bool:
+    """Whether a script of sed writes a file or runs a command, by its `w`, `W` and `e`."""
+    script = re.sub(r"\$\{\w+\}|\$\w{2,}", "1", script)  # a variable of the shell: a line number
+    n = 0
+    while (n := SED_ADDRESS.match(script, n).end()) < len(script):
+        c, n = script[n], n + 1
+        if c in "wWe":
+            return True
+        if c in "sy":
+            parts = SED_PARTS.match(script, n)
+            if parts is None or (c == "s" and set(parts[2]) & set("we")):
+                return parts is not None
+            n = parts.end()
+        elif c in SED_TEXT:
+            n = re.compile(SED_TEXT[c], re.S).match(script, n).end()
+    return False
+
+
 def _filters(words: list[str]) -> bool:
     """Whether a later command of a pipe only passes on what it is given."""
     name = words[0].rsplit("/", 1)[-1] if words else ""
     options, scripts, _files = _split(name, words[1:])
-    writes = name == "sed" and any(map(SED_WRITES.search, scripts))
+    writes = name == "sed" and any(map(_sed_acts, scripts))
     return name in FILTERS and not _changes(name, options) and not writes
+
+
+def _beside(pipe: list[Command]) -> bool:
+    """Whether a pipeline does something beside showing what its first command reads."""
+    later = pipe[1:]
+    acts = any(c.writes for c in pipe) or any(c.opens for c in later)
+    return acts or not all(_filters(_plain(c.words)) for c in later)
+
+
+def _quiet(name: str, rest: list[str], held: set[str], hidden: bool, also: bool) -> Look | None:
+    """What a command looks at that reads no file itself, such as `echo`."""
+    names = {n for w in rest for n in re.findall(r"\$\{?(\w+)", w)}
+    if name in ("echo", "printf") and not hidden and names & (held | {SHOWN[1:]}):
+        return Look("mixed", part=0.5)  # it may show a file: who knows
+    return Look() if also else None
 
 
 def _one(pipe: list[Command], held: set[str]) -> Look | None:
@@ -307,13 +349,10 @@ def _one(pipe: list[Command], held: set[str]) -> Look | None:
     hold what a `$(...)` printed."""
     words = _plain(pipe[0].words)
     hidden = any(c.hidden for c in pipe)
-    also = any(c.writes for c in pipe) or not all(_filters(_plain(c.words)) for c in pipe[1:])
+    also = _beside(pipe)
     name, rest = (words[0].rsplit("/", 1)[-1], words[1:]) if words else ("", [])
     if not words or name in QUIET:
-        names = {n for w in rest for n in re.findall(r"\$\{?(\w+)", w)}
-        if name in ("echo", "printf") and not hidden and names & (held | {SHOWN[1:]}):
-            return Look("mixed", part=0.5)  # it may show a file: who knows
-        return Look() if also else None
+        return _quiet(name, rest, held, hidden, also or pipe[0].opens)
     searched = name == "git"  # without a file it looks at the whole repository
     if searched:
         while rest and rest[0].startswith("-"):
@@ -329,7 +368,8 @@ def _one(pipe: list[Command], held: set[str]) -> Look | None:
     recursive = any(re.match(r"-\w*[rR]|--recursive", o) for o in options)
     if not files and name in STDIN and not (searched or recursive):
         return Look()  # it shows what it is given, and no file
-    if also or (name == "sed" and any(map(SED_WRITES.search, scripts))):
+    also |= pipe[0].opens and (len(files) > 1 or name not in STDIN)  # it shows others
+    if also or (name == "sed" and any(map(_sed_acts, scripts))):
         return Look("mixed", part=0.5)
     whole = name in ("cat", "bat") and len(pipe) == 1 and all(map(CODE_PATH.search, files))
     return Look(_kind_of(files), whole)
