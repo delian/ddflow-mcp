@@ -212,7 +212,12 @@ def sync(
     aside = None
     if keep_local:
         try:
-            aside = SA.away(tree, rep.base, home(repo, cfg.worktree.salvage_dir))
+            aside = SA.away(
+                tree,
+                rep.base,
+                home(repo, cfg.worktree.salvage_dir),
+                rebase=strategy == "rebase",
+            )
         except SA.SetAsideError as e:
             return _stop(out, "refused", detail=f"could not set the uncommitted work aside: {e}")
     out = _restore(_bring_base(out, tree, rep.base, strategy == "rebase"), tree, aside)

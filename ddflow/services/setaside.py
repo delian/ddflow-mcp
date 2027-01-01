@@ -106,13 +106,13 @@ def _flagged(tree: Path) -> set[str]:
     return {x[2:] for x in tagged if x[0].islower() or x[0] == "S"}
 
 
-def _found(tree: Path, base: str) -> list[File]:
+def _found(tree: Path, base: str, rebase: bool) -> list[File]:
     """The files to set aside before ``base`` is merged in."""
     head, staged = _commit(tree, "HEAD"), _index(tree)
     seen = _diff(tree, "--cached", "--ita-invisible-in-index", "HEAD")
     announced = _diff(tree, "--cached", "--ita-visible-in-index", "HEAD") - seen
     changed = _diff(tree, "HEAD") | _diff(tree, "--cached", "HEAD")
-    coming = _diff(tree, "HEAD", base) | written(tree, base)[0]
+    coming = _diff(tree, "HEAD", base) | written(tree, base, rebase=rebase)[0]
     changed |= _in_the_way(tree, changed & set(head) | coming) - set(staged)
     flagged = _flagged(tree)
     unseen = {p for p in coming & flagged if _holds(tree, p)}
@@ -205,11 +205,11 @@ def _clear(tree: Path, path: str) -> None:
         _drop_empty(at, at.parent)
 
 
-def away(tree: Path, base: str, home: Path) -> Aside | None:
+def away(tree: Path, base: str, home: Path, *, rebase: bool = False) -> Aside | None:
     """Move the uncommitted work of ``tree`` into a new folder under ``home`` and leave the tree as
     its commit has it; None when there is none. Raises `SetAsideError`, with the work put back."""
     try:
-        files = _found(tree, base)
+        files = _found(tree, base, rebase)
     except (G.GitError, OSError) as exc:
         raise SetAsideError(str(exc)) from exc
     if not files:

@@ -214,10 +214,10 @@ def test_a_file_at_a_name_this_side_gave_up_does_not_stop_a_merge(repo):
     assert at.read_text() == MINE and "two" in (repo / "new/a.txt").read_text()
 
 
-def _sync_by_rebase(repo, monkeypatch):
+def _sync_by_rebase(repo, monkeypatch, **how):
     real = BS.sync
     monkeypatch.setattr(BS, "sync", lambda *a, **kw: real(*a, **{**kw, "strategy": "rebase"}))
-    return sync(repo, item="T1", agent=ME)
+    return sync(repo, item="T1", agent=ME, **how)
 
 
 def test_a_rebase_does_bring_an_old_file_back_so_it_is_refused(repo, monkeypatch):
@@ -264,7 +264,8 @@ def test_a_link_to_a_folder_is_one_entry_and_not_followed(repo, tmp_path):
     assert WAY.lost_to(repo, "ddflow/T1") == ["local/link", "local/round"]
 
 
-def test_a_rebase_replays_a_file_that_a_later_commit_takes_back(repo, monkeypatch):
+@pytest.mark.parametrize("keep_local", [False, True])
+def test_a_rebase_replays_a_file_that_a_later_commit_takes_back(repo, keep_local, monkeypatch):
     """Neither end has local.txt, a commit on the way does."""
     wt = _ignoring(repo)
     _base_adds(wt, "local.txt", "for a moment\n")
@@ -272,9 +273,12 @@ def test_a_rebase_replays_a_file_that_a_later_commit_takes_back(repo, monkeypatc
     _git(wt, "commit", "-qm", "taken back")
     at = _put(wt, "local.txt")
     _land(repo, "src/a.py")
-    out = _sync_by_rebase(repo, monkeypatch)
+    out = _sync_by_rebase(repo, monkeypatch, keep_local=keep_local)
+    if keep_local and out.data["status"] == "rebased":
+        at = at if at.exists() else Path(out.data["kept_copy"]) / "files/local.txt"
+    else:
+        assert out.data["status"] == "refused" and "local.txt" in out.reason
     assert at.exists() and at.read_text() == MINE
-    assert out.data["status"] == "refused" and "local.txt" in out.reason
 
 
 @pytest.mark.parametrize("how", ["merge", "sync"])
