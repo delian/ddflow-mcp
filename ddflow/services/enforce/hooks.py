@@ -226,22 +226,28 @@ def _generated(name: str) -> re.Pattern[str]:
     marked a region, and no later one, which always stands in a region. Each ends the script. All of it
     is fixed but the paths: a line with anything else in it is a person's."""
     check = rf'hooks {_CHECK_FOR[name]} "\$@"'
-    script = rf'exec "[^"$`]*/ddflow" {check}'
-    source = (
-        r'PYTHONPATH="[^"$`]+\$\{PYTHONPATH:\+:\$PYTHONPATH\}" '
-        rf'exec "[^"$`]+" -m ddflow {check}'
-    )
+    path = r'(?:[^"$`]|\$(?![\w({@*#?!$-]))+'  # as it was written in: a `$` that opens nothing is a letter
+
+    def script(at: str) -> str:
+        return rf'exec "{at}" {check}'
+
+    def source(root: str, python: str) -> str:
+        kept = r"\$\{PYTHONPATH:\+:\$PYTHONPATH\}"
+        return rf'PYTHONPATH="{root}{kept}" exec "{python}" -m ddflow {check}'
+
     notice = re.escape(
         "'ddflow: not found (the launcher recorded in this hook no longer exists and none is on PATH), "
         "so this check was skipped. Install ddflow, then run: ddflow hooks install'"
     )
-    found = (
-        rf'(\[ -x "[^"$`]+" \]; then {script}'
-        rf'|\[ -x "[^"$`]+" \] && \[ -f "[^"$`]+/ddflow/__init__\.py" \]; then {source})'
+    probed = (  # what is run is what was looked for
+        rf'(?:\[ -x "(?P<at>{path}/ddflow)" \]; then {script("(?P=at)")}'
+        rf'|\[ -x "(?P<py>{path})" \] && \[ -f "(?P<root>{path})/ddflow/__init__\.py" \]; '
+        rf"then {source('(?P=root)', '(?P=py)')})"
     )
     on_path = f"elif command -v ddflow >/dev/null 2>&1; then exec ddflow {check}"
     return re.compile(
-        rf"({script}|{source}|if {found}; {on_path}; else echo {notice} >&2; exit 0; fi)\s*"
+        rf"(?:{script(f'{path}/ddflow')}|{source(path, path)}"
+        rf"|if {probed}; {on_path}; else echo {notice} >&2; exit 0; fi)\s*"
     )
 
 
@@ -251,7 +257,7 @@ _STILL_DECIDES = "[ $? -eq 0 ] || exit 1  # the lines above ended this hook: the
 
 
 def _around_old(text: str, name: str) -> tuple[str, str, str]:
-    """(shebang, the lines before ddflow's, the lines after) of a hook written before the region:
+    """(shebang, the lines before ddflow's, the lines after, each with its line ends) of a hook written before the region:
     only what ddflow generated is ddflow's, the rest is a person's. Without a generated line the
     person runs the check, and all goes before: ddflow's line ends the script."""
     first, _, rest = text.partition("\n")
@@ -274,8 +280,7 @@ def _around_old(text: str, name: str) -> tuple[str, str, str]:
             met = True
         else:
             (after if met else before).append(line)
-    first_part, last_part = ("".join(part).strip("\n") for part in (before, after))
-    return shebang, first_part, last_part
+    return shebang + "\n", *("".join(part) for part in (before, after))
 
 
 def _save_old(repo: Path, hook: Path) -> str:
@@ -297,16 +302,18 @@ def _replace_old(repo: Path, hook: Path, name: str, region: str, existing: str, 
             f"kept byte for byte; add ddflow's region by hand, or move the file away and run this again"
         )
     shebang, before, after = _around_old(existing, name)
-    ended = before and not any(_generated(name).fullmatch(x) for x in existing.splitlines())
-    decides = _STILL_DECIDES if ended else ""
+    if before and not before.endswith("\n"):
+        before += "\n"
+    ended = before.strip() and not any(_generated(name).fullmatch(x) for x in existing.splitlines())
+    decides = f"{_STILL_DECIDES}\n" if ended else ""
     try:
         saved = _save_old(repo, hook)
     except OSError as exc:
         return _unsaved(hook, exc)
-    parts = [shebang, before, decides, region.rstrip("\n"), after]
-    replace_text(hook, "\n".join(filter(None, parts)) + "\n")
+    region = region.rstrip("\n") + "\n"
+    replace_text(hook, shebang + before + decides + region + after)
     _chmod_x(hook)
-    kept = "; your own lines around it stay" if before or after else ""
+    kept = "; your own lines around it stay" if (before + after).strip() else ""
     return f"updated the ddflow {name} hook at {hook}{kept}{saved}"
 
 
@@ -475,8 +482,7 @@ def uninstall(repo: Path) -> str:
             except OSError as exc:
                 out.append(_unsaved(hook, exc))
                 continue
-            shebang, *own = _around_old(text, name)
-            rest = "\n".join([shebang, *filter(None, own)]) + "\n" if any(own) else f"{shebang}\n"
+            rest = "".join(_around_old(text, name))
         if rest != text and not exact and "\ufffd" in rest:
             # A byte OUTSIDE the region that is not UTF-8: writing `rest` back would turn it
             # into U+FFFD. One inside the region goes with the region.

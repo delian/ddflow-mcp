@@ -51,7 +51,7 @@ def test_a_hook_written_before_regions_existed_is_ours_and_is_upgraded(repo):
     assert "ddflow:begin hooks/pre-commit" in hook.read_text()
 
 
-_SCRIPT = 'exec "/opt/o\'connor @1/ddflow" hooks check-commit "$@"'
+_SCRIPT = 'exec "/opt/$/o\'connor @1/ddflow" hooks check-commit "$@"'
 _SOURCE = (
     'PYTHONPATH="/my src${PYTHONPATH:+:$PYTHONPATH}" '
     'exec "/usr/bin/python3" -m ddflow hooks check-commit "$@"'
@@ -65,7 +65,7 @@ _ELSE = (
 OLD_LINES = [
     _SCRIPT,
     _SOURCE,
-    f'if [ -x "/opt/o\'connor @1/ddflow" ]; then {_SCRIPT}; {_ELSE}',
+    f'if [ -x "/opt/$/o\'connor @1/ddflow" ]; then {_SCRIPT}; {_ELSE}',
     f'if [ -x "/usr/bin/python3" ] && [ -f "/my src/ddflow/__init__.py" ]; then {_SOURCE}; {_ELSE}',
 ]
 
@@ -74,7 +74,17 @@ def _old_hook(line: str, before: str = "", after: str = "", shebang: str = "#!/b
     """What ddflow wrote before regions, with a person's lines around it."""
     comments = [x for x in E.hooks._PRE_COMMIT.splitlines() if x.startswith("# ")]
     return (
-        "\n".join([shebang, *filter(None, [before]), E.HOOK_MARKER, *comments, line, after]) + "\n"
+        "\n".join(
+            [
+                shebang,
+                *filter(None, [before]),
+                E.HOOK_MARKER,
+                *comments,
+                line,
+                *filter(None, [after]),
+            ]
+        )
+        + "\n"
     )
 
 
@@ -130,6 +140,10 @@ def test_a_persons_own_call_of_the_check_still_runs_what_follows_it(repo):
         'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo $(make mine) >&2; exit 0; fi',
         'PYTHONSAFEPATH=1 PYTHONPATH= PYTHONPATH=/custom exec "/opt/ddflow" hooks check-commit "$@"',
         """if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo 'ddflow: not found (call Ann), so this check was skipped. Install ddflow, then run: my setup' >&2; exit 0; fi""",
+        OLD_LINES[2].replace('exec "/opt/$', 'exec "/opt/custom'),
+        OLD_LINES[3].replace('exec "/usr/bin/python3"', 'exec "/usr/bin/mine"'),
+        OLD_LINES[3].replace('PYTHONPATH="/my src', 'PYTHONPATH="/custom'),
+        OLD_LINES[0].replace("/$/", "/$HOME/"),
         OLD_LINES[0] + ' || { echo "ddflow check failed" >&2; exit 1; }',
         'PYTHONWARNINGS=error exec "/opt/ddflow" hooks check-commit "$@"',
         'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo gone >&2; exit 0; fi',
@@ -175,6 +189,19 @@ def test_uninstall_gives_back_what_a_person_had(repo, installs):
         E.install(repo)
     E.uninstall(repo)
     assert hook.read_text() == "#!/bin/sh\nmake mine\n"
+
+
+@pytest.mark.parametrize("line", ["", *OLD_LINES])
+@pytest.mark.parametrize("installs", [0, 1])
+def test_blank_lines_of_a_person_come_back_too(repo, line, installs):
+    before, after = "\n\nmake a\n\n\nmake b\n\n", "\n\nmake c\n\n"
+    hook = _hook(repo)
+    ours = f"{E.HOOK_MARKER}\n" + (f"{line}\n" if line else "")
+    hook.write_text(f"#!/bin/sh\n{before}{ours}{after}")
+    for _ in range(installs):
+        E.install(repo)
+    E.uninstall(repo)
+    assert hook.read_text() == f"#!/bin/sh\n{before}{after}"
 
 
 def test_a_persons_own_guard_line_is_not_taken_with_ddflows(repo):
