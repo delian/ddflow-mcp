@@ -462,7 +462,10 @@ ddflow job end J3f2 --note "loss 0.12, ckpt in out/"         # refused while it 
 A launched job runs in the item's worktree, in a session of its own and, where systemd
 can run one, in a transient systemd user scope of its own (`[lanes].job_unit`; see "What a
 detached job survives" below), and appends its exit code to its log so a run nobody watched
-still says how it ended. Liveness is computed, not
+still says how it ended. The same command for the same item, run again while the first job
+still runs (or within a minute of its start, once it exited 0), starts nothing and answers with
+the first job: a caller told that its call failed cannot start the work twice. Ask for a second
+copy with `--again` (MCP `again: true`). Liveness is computed, not
 stored: a zombie is not alive, and a reused pid is caught by the process start time.
 `ddflow job add --pid` registers a process started some other way. Every `brief` lists
 jobs not yet recorded as ended — "WAIT, do not start it again" for a running one. Running
