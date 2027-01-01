@@ -129,8 +129,9 @@ def complete(  # noqa: PLR0911, PLR0912, PLR0913, C901 -- one keyword per comple
     ``check`` (B7372065218): a read-only preview of the same verdict a completion would
     judge. It writes nothing and never completes: it prints the unmet conditions, the
     approvals a person would have to give, and which standing policy would grant the
-    override. Exit 0 = nothing unmet, 1 = unmet conditions, 2 = could not run. The lone
-    `--regression-test` blocker is left in place (a check closes no bug).
+    override. Exit 0 = nothing unmet, 1 = unmet conditions, 2 = could not run. A named
+    `--regression-test` lifts only the open-bug blocker in the preview too; the proof and
+    closure still happen only at a real completion.
 
     ``approval`` (RA-consume-sites-3): an agent may not use `--force`, but it may spend an
     operator's approval of exactly these unmet conditions (`--approval request` files the
@@ -225,6 +226,7 @@ def complete(  # noqa: PLR0911, PLR0912, PLR0913, C901 -- one keyword per comple
     hard = _failed_review(repo, cfg, st, item, v, umbrella)
     hard += CM._own_branch_unmerged(st, cfg, it, repo)
     if check:
+        CM.preview_regression_closure(v, tests)
         return _check_report(
             item, v, hard + [_held_refusal(item, held)] * bool(held), it, agent, cfg
         )
