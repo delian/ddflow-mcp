@@ -27,12 +27,16 @@ from ..core import provenance as PV
 from ..core.corrections import corrected as _corrected
 from ..core.plain import plain as _plain
 from ..core.redact import strip_private_fields
-from ..core.schedule import conflicts
 from ..infra.store import Store
 from ..services import searchcore as SC
 from ..services.approvals import view as AV
 from ..services.export.query import ExportError, _cutoff
-from ..services.guidance.kinds import governing, overlapping_live, unreconciled_with
+from ..services.guidance.kinds import (
+    governing,
+    matched_glob,
+    overlapping_live,
+    unreconciled_with,
+)
 from ..services.logview import transaction_state, used_now
 from ._base import _load
 
@@ -283,12 +287,6 @@ def _row(d, *, why: str = "") -> dict[str, Any]:
     return {"id": d.id, "title": title} | ({"why": why} if why else {})
 
 
-def _matched_glob(theirs: list[str], mine: list[str]) -> str:
-    """The most specific of a decision's globs that overlaps the item's files."""
-    found = [g for g in theirs if conflicts(mine, [g])]
-    return max(found, key=lambda g: len(g.split("*", 1)[0]), default="")
-
-
 def _within(rows: list[dict[str, Any]], limit: int) -> int:
     """How many of ``rows``, from the first, fit ``limit`` characters."""
     used = 0
@@ -320,7 +318,7 @@ def decision_applicable(repo: Path, item: str) -> O.Outcome:
     rivals = unreconciled_with(st)
     # Most specific match first: the longest path a matching glob spells out before a `*`.
     matched = sorted(
-        ((d, _matched_glob(d.globs, it.globs)) for d in hits),
+        ((d, matched_glob(d.globs, it.globs)) for d in hits),
         key=lambda pair: -len(pair[1].split("*", 1)[0]),
     )
     rows = [

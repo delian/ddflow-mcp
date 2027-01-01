@@ -104,6 +104,12 @@ def governing(state: State, globs: list[str]) -> tuple[list[Decision], list[Deci
     )
 
 
+def matched_glob(theirs: list[str], mine: list[str]) -> str:
+    """The most specific of a record's globs that overlaps the files ``mine``."""
+    found = [g for g in theirs if conflicts(mine, [g])]
+    return max(found, key=lambda g: len(g.split("*", 1)[0]), default="")
+
+
 def overlapping_live(state: State, globs: list[str], *, exclude: str = "") -> list[Decision]:
     """The live decisions with their own globs that overlap ``globs`` -- the matcher
     `governing` uses -- in log order. What `decision add` records as `saw`."""
