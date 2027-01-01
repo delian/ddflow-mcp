@@ -9,6 +9,7 @@ from ...core import clock
 from ...infra import paths
 from ...infra.fsio import Managed, RegionError, atomic_write, replace_text
 from ..backups import make_backup
+from ._claude_md import AS_IS, CONVERT, CREATE, DROP, plan_claude_md, write_claude_md
 from ._native import _write_native_rule
 from ._refused import Refused
 from ._rules import (
@@ -156,6 +157,15 @@ def _plan_driver(mine: Path, tmpl: Path, rel: str) -> str:
     return f"would rewrite {rel}{note}"
 
 
+#: The plan's words for what `write_claude_md` does; the rest is planned like any managed block.
+_PLANNED = {
+    AS_IS: "CLAUDE.md is current",
+    DROP: "would remove the managed block from CLAUDE.md: it imports AGENTS.md, which holds it",
+    CREATE: "would create CLAUDE.md: it imports AGENTS.md",
+    CONVERT: "would rewrite CLAUDE.md: it imports AGENTS.md",
+}
+
+
 def _wants_claude_pointer(path, agents) -> bool:
     """Whether the CLAUDE.md pointer is written: it already exists, or claude is adopted."""
     return path.exists() or "claude" in agents
@@ -185,7 +195,8 @@ def _plan_actions(
             path, adopted_agents(repo, docs_dir=docs_dir)
         ):
             continue
-        out.append(_plan_block(path, section, name))
+        said = _PLANNED.get(plan_claude_md(path)) if name == "CLAUDE.md" else None
+        out.append(said or _plan_block(path, section, name))
     for key in adopted_agents(repo, docs_dir=docs_dir):
         if key in skip:
             continue
@@ -361,7 +372,8 @@ def refresh_docs(
         path = repo / name
         if name == "CLAUDE.md" and not _wants_claude_pointer(path, agents):
             continue
-        actions.append(_upsert_block(path, section, name))
+        write = write_claude_md if name == "CLAUDE.md" else _upsert_block
+        actions.append(write(path, section))
     for key in agents:
         if key in skip_agents:
             continue

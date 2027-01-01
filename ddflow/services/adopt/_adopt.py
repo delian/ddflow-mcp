@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...infra import paths
+from ._claude_md import write_claude_md
 from ._commands import _install_prompt_hooks, _write_harness_files
 from ._docs import _backup_docs, _write_driver
 from ._launch import _launch_entry, _register_mcp
@@ -79,7 +80,8 @@ def adopt(
         path = repo / name
         if name == "CLAUDE.md" and not path.exists() and "claude" not in agents:
             continue
-        actions.append(_upsert_block(path, section, name))
+        write = write_claude_md if name == "CLAUDE.md" else _upsert_block
+        actions.append(write(path, section))
 
     if install_hooks:
         actions.append(E.install(repo))
