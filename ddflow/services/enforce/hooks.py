@@ -223,15 +223,15 @@ def _read_hook(hook: Path) -> tuple[str, bool]:
 
 def _generated(name: str) -> re.Pattern[str]:
     """The line of hook ``name`` that runs its check, in each form ddflow has written it; each ends the
-    script. A launcher of another name or another check is a person's."""
+    script. Every word of it is fixed but the paths: one with anything else in it is a person's."""
     check = rf'hooks {_CHECK_FOR[name]} "\$@"'
-    call = rf'exec ("[^"]*/ddflow"|"[^"]+"( -P)? -m ddflow) {check}'
-    path = r"PYTHONPATH=[^;]*? "
-    fallback = rf"elif command -v ddflow >/dev/null 2>&1; then [^;]*exec ddflow {check}; "
-    return re.compile(
-        rf"({path})?{call}\s*"
-        rf'|if \[ -x "[^"]+" \][^;]*; then [^;]*{call}; ({fallback})?else echo [^;]*; exit 0; fi\s*'
-    )
+    quoted = r'"(?:[^"$`\\]|\\.)*"'
+    env = rf"(PYTHON\w+=({quoted}|'[^']*'|[\w/.:+-]*) )*"
+    call = rf'{env}exec ("[^"$`]*/ddflow"|{quoted}( -P)? -m ddflow) {check}'
+    found = rf"\[ -x {quoted} \]( && \[ -f {quoted} \])?"
+    on_path = rf"elif command -v ddflow >/dev/null 2>&1; then {env}exec ddflow {check}; "
+    missing = r"else echo ('[^']*'|\w+) >&2; exit 0; fi"
+    return re.compile(rf"({call}|if {found}; then {call}; ({on_path})?{missing})\s*")
 
 
 #: Put below a person's last line where that line was the end of the script: ddflow's line comes after
@@ -442,7 +442,7 @@ def uninstall(repo: Path) -> str:
                 out.append(f"REFUSED: {hook} has bytes that are not UTF-8; remove it by hand")
                 continue
             shebang, *own = _around_old(text, name)
-            rest = "\n".join([shebang, *filter(None, own)]) + "\n" if any(own) else ""
+            rest = "\n".join([shebang, *filter(None, own)]) + "\n" if any(own) else f"{shebang}\n"
         if rest != text and not exact and "\ufffd" in rest:
             # A byte OUTSIDE the region that is not UTF-8: writing `rest` back would turn it
             # into U+FFFD. One inside the region goes with the region.
@@ -451,6 +451,7 @@ def uninstall(repo: Path) -> str:
                 f"remove ddflow's region by hand"
             )
             continue
+        rest = rest.replace(f"{_STILL_DECIDES}\n", "")
         if rest.strip() in ("", "#!/bin/sh"):  # wholly ddflow's
             hook.unlink()
             out.append(f"removed {hook}")

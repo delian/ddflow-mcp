@@ -114,6 +114,10 @@ def test_a_persons_own_call_of_the_check_still_runs_what_follows_it(repo):
     [
         'exec "/opt/ddflow-wrapper" hooks check-commit "$@"',
         'exec "/opt/ddflow" hooks check-msg "$@"',
+        'if [ -x "/opt/ddflow" ] && make mine; then exec "/opt/ddflow" hooks check-commit "$@"; else echo no >&2; exit 0; fi',
+        'if [ -x "/opt/ddflow" ]; then A=$(make mine) exec "/opt/ddflow" hooks check-commit "$@"; else echo no >&2; exit 0; fi',
+        'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo $(make mine) >&2; exit 0; fi',
+        'PYTHONPATH="$(make mine)" exec "/opt/ddflow" hooks check-commit "$@"',
     ],
 )
 def test_a_persons_own_launcher_in_place_of_ddflows_stays(repo, mine):
@@ -143,6 +147,23 @@ def test_a_persons_last_line_still_decides_when_it_fails(repo, last, code):
     head, _, _ = hook.read_text().partition("# ddflow:begin")
     hook.write_text(head + "exit 0\n")  # stands for ddflow's line, content with the commit
     assert proc.run([str(hook)], cwd=repo).returncode == code
+
+
+@pytest.mark.parametrize("installs", [0, 1, 2])
+def test_uninstall_gives_back_what_a_person_had(repo, installs):
+    hook = _hook(repo)
+    hook.write_text(f"#!/bin/sh\n{E.HOOK_MARKER}\nmake mine\n")
+    for _ in range(installs):
+        E.install(repo)
+    E.uninstall(repo)
+    assert hook.read_text() == "#!/bin/sh\nmake mine\n"
+
+
+def test_a_persons_shebang_stays_as_it_does_beside_a_region(repo):
+    hook = _hook(repo)
+    hook.write_text(_old_hook(OLD_LINES[0], shebang="#!/bin/bash"))
+    E.uninstall(repo)
+    assert hook.read_text() == "#!/bin/bash\n"
 
 
 def test_without_a_generated_line_only_the_marker_is_ddflows(repo):
