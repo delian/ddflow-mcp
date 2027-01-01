@@ -381,8 +381,9 @@ def cmd_config(a, c: Ctx) -> int:
     if key:
         where = f"   (in {out.data['path']}{', not committed' if out.data.get('local') else ''})"
         note = out.data.get("shadow_note", "")
+        landed = out.data.get("commit_note", "")  # an approved setting is committed at once
         c.out(
-            f"{out.data['key']} = {out.data['literal']}{where}{note}{added}",
+            f"{out.data['key']} = {out.data['literal']}{where}{note}{added}{landed}",
             out.body(
                 (
                     "key",
@@ -394,6 +395,7 @@ def cmd_config(a, c: Ctx) -> int:
                     "effective_source",
                     "shadowed",
                     "approval",
+                    "committed",
                 )
             ),
         )

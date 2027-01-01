@@ -56,16 +56,11 @@ class Plan:
             f"  effect  : committed to {self.branch} at once, as a commit of its own: "
             + "no item, no review, no test run",
             f"  now     : {_cut(self.old)} -> {_cut(self.literal)}",
-            *(
-                f"  also in that commit: .gitattributes gets `{line}`"
-                for line in self.attributes
-            ),
+            *(f"  also in that commit: .gitattributes gets `{line}`" for line in self.attributes),
         ]
 
     def message(self, approval: str) -> str:
-        return (
-            f"config: {self.key} = {_cut(self.literal)} (operator approval {approval})"
-        )
+        return f"config: {self.key} = {_cut(self.literal)} (operator approval {approval})"
 
 
 def _said(settings: str, key: str) -> str:
@@ -123,9 +118,7 @@ def _undo(repo: Path, was: dict[str, bytes | None]) -> str:
     old, new = was[CC.SETTINGS], wrote[CC.SETTINGS]
     if not left and old is not None and new is not None and old != new:
         path = Path(repo) / CC.SETTINGS
-        then, now, _own = CR.states(
-            repo, path, new.decode("utf-8"), old.decode("utf-8")
-        )
+        then, now, _own = CR.states(repo, path, new.decode("utf-8"), old.decode("utf-8"))
         CR.wrote(repo, then, now, ())
     return left
 
@@ -175,9 +168,7 @@ def land(
         if isinstance(fresh, str):
             return no(fresh)
         if fresh.args() != asked.args():
-            return no(
-                "what goes into the commit changed since it was worked out: ask again"
-            )
+            return no("what goes into the commit changed since it was worked out: ask again")
         since, was = W.rev(repo, "HEAD"), CC.before(repo)
         spent = spend()
         if spent.refused is not None:
@@ -192,9 +183,7 @@ def land(
                 if sorted(added) != sorted(asked.attributes):
                     why = ".gitattributes would get other lines than the request showed"
                 else:
-                    made, why, note = CC.commit(
-                        repo, asked.message(approval), since, was
-                    )
+                    made, why, note = CC.commit(repo, asked.message(approval), since, was)
         except BaseException:
             _undo(repo, was)
             give_back(spent.use, "the change could not be written or committed")

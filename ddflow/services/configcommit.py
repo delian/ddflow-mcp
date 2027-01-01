@@ -45,7 +45,7 @@ def _at_head(repo: Path, rel: str) -> tuple[str, str] | None:
     """(mode, blob) of ``rel`` in HEAD; None when HEAD has no such file."""
     r = W.git(repo, "ls-tree", "HEAD", "--", rel)
     meta = r.out.partition("\t")[0].split() if r.ok else []
-    return (meta[0], meta[2]) if len(meta) == 3 else None
+    return (meta[0], meta[2]) if meta else None
 
 
 def _in_index(repo: Path, rel: str) -> tuple[str, str] | None:
@@ -65,9 +65,7 @@ def _not_as_committed(repo: Path, rel: str) -> str:
     if at.is_symlink() or not at.is_file():
         return f"{rel} is not the plain file that git has"
     if head[0] != _PLAIN:
-        return (
-            f"{rel} has the mode {head[0]} in git; only a plain file is committed here"
-        )
+        return f"{rel} has the mode {head[0]} in git; only a plain file is committed here"
     # as it is on disk: that is what is committed, so a file git converts is not one for here
     raw = W.git(repo, "hash-object", "--no-filters", "--", str(at.absolute()))
     if not raw.ok:
@@ -83,9 +81,7 @@ def _not_as_committed(repo: Path, rel: str) -> str:
 def problem(repo: Path) -> str:
     """Why nothing can be put onto main from ``repo`` now, or ""."""
     why = EC._off_default(repo) or EC._busy(repo)
-    return "; ".join(
-        filter(None, [why, *(_not_as_committed(repo, rel) for rel in FILES)])
-    )
+    return "; ".join(filter(None, [why, *(_not_as_committed(repo, rel) for rel in FILES)]))
 
 
 def attribute_lines(repo: Path, settings: str) -> list[str]:
@@ -131,9 +127,7 @@ def before(repo: Path) -> dict[str, bytes | None]:
     }
 
 
-def put_back(
-    repo: Path, was: dict[str, bytes | None], wrote: dict[str, bytes | None]
-) -> str:
+def put_back(repo: Path, was: dict[str, bytes | None], wrote: dict[str, bytes | None]) -> str:
     """Undo a change that is not on main: each file gets its content back, "" or what could not be
     done. A file that no longer holds what was ``wrote`` was changed by another hand and stays."""
     left = []
@@ -178,11 +172,7 @@ def commit(
     if not git_dir.ok:
         return "", "not a git repository", ""
     now = before(repo)
-    taken = {
-        rel: data
-        for rel, data in now.items()
-        if data is not None and data != was.get(rel)
-    }
+    taken = {rel: data for rel, data in now.items() if data is not None and data != was.get(rel)}
     if not taken:
         return "", "nothing was changed: the setting says this already", ""
     index = Path(git_dir.out.strip()) / "ddflow-settings.index"

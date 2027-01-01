@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 from _templates import installed_project
+from conftest import run_cli
 from helpers import git
 from test_approvals_mcp import person_approves
 
-from conftest import run_cli
 from ddflow.api.setup import config as A
 from ddflow.api.setup import config_landing as CL
 from ddflow.core import outcome as O
@@ -40,14 +40,11 @@ def _a_person(monkeypatch):
 def proj(repo: Path) -> Path:
     """A project whose settings are on main."""
     installed_project(repo)
-    git(repo, "add", "-A")
-    git(repo, "commit", "-qm", "base")
+    assert _out(repo, "ls-files", CC.SETTINGS) == CC.SETTINGS
     return repo
 
 
-def _set(
-    repo: Path, approval: str = "", *, key=KEY, value=VALUE, agent=LANE, **kw
-) -> O.Outcome:
+def _set(repo: Path, approval: str = "", *, key=KEY, value=VALUE, agent=LANE, **kw) -> O.Outcome:
     edit = A.ConfigEdit(set=key, value=value, value_set=True, **kw)
     return A.configure(repo, edit, agent=agent, approval=approval, where=repo)
 
@@ -89,9 +86,7 @@ def _unused(repo: Path, ask: str) -> bool:
 
 
 def _settings_commits(repo: Path) -> list[str]:
-    return _out(
-        repo, "log", "--format=%H", "--", CC.SETTINGS, CC.ATTRIBUTES
-    ).splitlines()
+    return _out(repo, "log", "--format=%H", "--", CC.SETTINGS, CC.ATTRIBUTES).splitlines()
 
 
 # -- one approval, one landed change --------------------------------------------
@@ -110,21 +105,16 @@ def test_an_approved_setting_is_one_commit_on_main(proj):
     assert _out(proj, "show", "--name-only", "--format=", made[0]) == CC.SETTINGS
     assert ask in _out(proj, "log", "-1", "--format=%s", made[0])
     assert f"{KEY} = {VALUE}" in _out(proj, "log", "-1", "--format=%s", made[0])
-    added = [
-        x for x in _out(proj, "show", "--format=", made[0]).splitlines() if x[:1] == "+"
-    ]
-    assert [x for x in added if not x.startswith("+++")][-1].replace(
-        " ", ""
-    ) == "+max_rounds=7"
-    status = _out(
-        proj, "status", "--porcelain", "--", CC.SETTINGS, "mine.txt", "README.md"
-    )
+    added = [x for x in _out(proj, "show", "--format=", made[0]).splitlines() if x[:1] == "+"]
+    assert [x for x in added if not x.startswith("+++")][-1].replace(" ", "") == "+max_rounds=7"
+    status = _out(proj, "status", "--porcelain", "--", CC.SETTINGS, "mine.txt", "README.md")
     assert "mine.txt" in status and "README.md" in status and CC.SETTINGS not in status
     assert _value(proj) == 7 and not _unused(proj, ask)
 
 
 def test_the_request_says_where_it_goes_and_what_it_changes(proj):
-    text = _rows(proj)[_request(proj)]["text"]
+    ask = _request(proj)
+    text = _rows(proj)[ask]["text"]
     assert "committed to main at once, as a commit of its own" in text
     assert "no item, no review, no test run" in text and "committed_to=main" in text
     assert "-> 7" in text and "not set (the default holds)" in text
@@ -134,9 +124,7 @@ def test_the_request_says_where_it_goes_and_what_it_changes(proj):
 def test_it_is_used_once(proj):
     ask = _asked(proj)
     assert _set(proj, ask).exit == O.OK
-    assert A.configure(
-        proj, A.ConfigEdit(set=KEY, value="4", value_set=True), where=proj
-    )
+    assert A.configure(proj, A.ConfigEdit(set=KEY, value="4", value_set=True), where=proj)
     git(proj, "commit", "-qam", "the operator took it back")
     assert _set(proj, ask).exit == O.REFUSED and _value(proj) == 4
 
@@ -148,7 +136,7 @@ def test_it_is_used_once(proj):
     "other",
     [
         {"value": "0"},
-        {"key": "review.chunk_chars"},
+        {"key": "review.degraded_cooldown_s"},
         {"agent": "lane-b"},
         {"local": True},
     ],
@@ -165,10 +153,7 @@ def test_without_the_operators_yes_nothing_is_written(proj, state):
     ask = _request(proj)
     if state == "denied":
         row = _rows(proj)[ask]
-        assert (
-            run_cli(proj, "approvals", "deny", ask, "--digest", row["digest"][:12])[0]
-            == 0
-        )
+        assert run_cli(proj, "approvals", "deny", ask, "--digest", row["digest"][:12])[0] == 0
     head = _head(proj)
     assert _set(proj, ask).exit == O.REFUSED
     assert _head(proj) == head and _value(proj) is None
@@ -239,11 +224,7 @@ def test_another_uncommitted_change_in_either_file_stops_it(proj, when, rel, how
     out = _set(proj, ask or "request")
     assert out.exit == O.REFUSED and rel in out.reason, out.reason
     assert len(_rows(proj)) == asked, "the operator is not asked for what cannot land"
-    assert (
-        _head(proj) == head
-        and (proj / rel).read_bytes() == text
-        and _value(proj) is None
-    )
+    assert _head(proj) == head and (proj / rel).read_bytes() == text and _value(proj) is None
     assert not ask or _unused(proj, ask)
 
 
@@ -278,18 +259,14 @@ def test_the_request_names_the_attribute_lines_and_they_land_with_it(proj):
     assert person_approves(proj, ask)[0] == 0
     out = _set(proj, ask, key="lease.append_only_globs", value=GLOB)
     assert out.exit == O.OK, out.reason
-    names = _out(
-        proj, "show", "--name-only", "--format=", out.data["committed"]
-    ).split()
+    names = _out(proj, "show", "--name-only", "--format=", out.data["committed"]).split()
     assert sorted(names) == sorted([CC.SETTINGS, CC.ATTRIBUTES])
     assert "docs/log/** merge=union" in _out(proj, "show", f"HEAD:{CC.ATTRIBUTES}")
 
 
 def test_other_attribute_lines_than_the_request_showed_need_a_new_answer(proj):
     ask = _asked(proj, key="lease.append_only_globs", value=GLOB)
-    (proj / CC.ATTRIBUTES).write_text(
-        "docs/log/** merge=union\n"
-    )  # main has the line by now
+    (proj / CC.ATTRIBUTES).write_text("docs/log/** merge=union\n")  # main has the line by now
     git(proj, "add", CC.ATTRIBUTES)
     git(proj, "commit", "-qm", "the line")
     head = _head(proj)
@@ -315,9 +292,7 @@ def test_lines_that_differ_in_the_write_itself_are_taken_back(proj, monkeypatch)
 
 
 def _git_refuses(mp) -> None:
-    mp.setattr(
-        CC.EC, "_commit_on_head", lambda *_a: ("", "git could not write the tree")
-    )
+    mp.setattr(CC.EC, "_commit_on_head", lambda *_a: ("", "git could not write the tree"))
 
 
 def _git_dies(mp) -> None:
@@ -328,9 +303,7 @@ def _git_dies(mp) -> None:
 
 
 @pytest.mark.parametrize("fails", [_git_refuses, _git_dies])
-def test_a_commit_that_fails_leaves_no_trace_and_the_approval_unused(
-    proj, monkeypatch, fails
-):
+def test_a_commit_that_fails_leaves_no_trace_and_the_approval_unused(proj, monkeypatch, fails):
     ask, head, was = _asked(proj), _head(proj), CC.before(proj)
     with monkeypatch.context() as broken:
         fails(broken)
@@ -356,11 +329,7 @@ def test_a_commit_git_made_without_saying_so_counts(proj, monkeypatch):
     monkeypatch.setattr(CC.EC, "_commit_on_head", silent)
     ask = _asked(proj)
     out = _set(proj, ask)
-    assert (
-        out.exit == O.OK
-        and out.data["committed"] == _head(proj)
-        and not _unused(proj, ask)
-    )
+    assert out.exit == O.OK and out.data["committed"] == _head(proj) and not _unused(proj, ask)
 
 
 def test_a_commit_that_lands_in_between_is_kept(proj, monkeypatch):
@@ -401,9 +370,7 @@ def test_a_settings_change_that_lands_in_between_is_not_laid_over(proj, monkeypa
     assert "# theirs" in _out(proj, "show", f"HEAD:{CC.SETTINGS}")
 
 
-def test_a_change_by_another_hand_in_the_same_moment_is_neither_lost_nor_landed(
-    proj, monkeypatch
-):
+def test_a_change_by_another_hand_in_the_same_moment_is_neither_lost_nor_landed(proj, monkeypatch):
     ask, head = _asked(proj), _head(proj)
     real = A.CW.apply_edit
 
@@ -459,9 +426,7 @@ def test_a_setting_that_says_it_already_is_not_asked_for(proj):
     assert _set(proj, _asked(proj)).exit == O.OK
     asked = len(_rows(proj))
     out = _set(proj, "request")
-    assert (
-        out.exit == O.REFUSED and "already" in out.reason and len(_rows(proj)) == asked
-    )
+    assert out.exit == O.REFUSED and "already" in out.reason and len(_rows(proj)) == asked
 
 
 def test_the_command_line_says_it_was_committed(proj):
