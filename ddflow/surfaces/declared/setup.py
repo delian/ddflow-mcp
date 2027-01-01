@@ -205,10 +205,10 @@ COMMANDS: tuple[Command, ...] = (
         path=(),
         tool="ddflow_setup",
         prose_reason="a checklist of what it wrote and what to do next",
-        description="Install ddflow into this repository: creates .ddflow/, writes the driver "
-        "and the AGENTS.md section, and registers nothing else. Run this ONCE per "
-        "project, then set your test command with ddflow_configure. Safe to re-run "
-        "— it updates a managed block and leaves your own prose alone.",
+        description="Install ddflow into this repository, once per project: .ddflow/, driver docs, "
+        "a block in AGENTS.md, git hooks and, for each of `agents` (default: ALL), its MCP entry, "
+        "hooks, commands, skills and rules. Ask the operator which agents first. Re-running keeps "
+        "text outside the block. Then set the test command with ddflow_configure.",
         kind="setup",
         prose=True,
         call=lambda repo, a, agent, called_from=None: _api().adopt_project(
@@ -230,8 +230,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "agents",  # GENERATED from the registry. Hand-kept copies of this list have drifted twice; an agent
                 # reads this spec to decide what it may pass.
-                help="Comma-separated agents to write driver deltas for: "
-                f"{_AGENT_LIST()}. Default: all.",
+                help=f"Comma-separated agents to set up: {_AGENT_LIST()}. Default: all.",
                 mcp_only=True,
             ),
             Param(

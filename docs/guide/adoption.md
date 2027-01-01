@@ -24,7 +24,7 @@ Then, from the agent, with no shell at all:
 
 | Call | What it does |
 |---|---|
-| `ddflow_setup` | creates `.ddflow/`, writes the driver and the `AGENTS.md` section |
+| `ddflow_setup` | creates `.ddflow/`, the driver docs, a block in `AGENTS.md` and git hooks, and for each agent named (every agent when you name none) its MCP entry, hooks, commands, skills and rules files |
 | `ddflow_configure` with `toml: '[gate.unit_tests]\ncommand = "pytest -q"'` | sets your test command |
 | `ddflow_reviewers_detect` with `write: true` | finds a local model server and registers it as a cross-family reviewer |
 | `ddflow_phase_add`, `ddflow_task_add` | fill the queue |
