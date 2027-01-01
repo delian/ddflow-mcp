@@ -93,6 +93,15 @@ def test_nothing_is_added_when_switched_off_or_for_a_change_of_layout(places, ne
     assert FF.beside(sel, OFTEN, [], 10, FF.Mix(places), (), True) == (near[:10], [])
 
 
+def test_without_a_bound_all_that_is_reached_runs_and_these_files_too(branch):  # noqa: F811
+    _tests(branch, "often")
+    git(branch, "branch", "-f", "main")
+    _write(branch, {"pkg/mod.py": "A = 3\n"})
+    plan = _planned(branch, "tests/test_often.py", most=0)
+    assert plan.tests == ["tests/test_mod.py", "tests/test_often.py"] and not plan.cut
+    assert plan.evidence()["failed_before"] == {"files": 1, "over_budget": 0}
+
+
 def test_a_small_bound_still_holds_for_the_reached_tests():
     """The selection comes cut to the bound; what is past it is in ``cut`` and never comes back."""
     sel = _sel([f"n{n}" for n in range(10)], budget=4)

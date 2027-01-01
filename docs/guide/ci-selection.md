@@ -92,7 +92,8 @@ then runs the nearest `[ci].failed_before_keep` percent of it (default 50), and 
 or that declare `GOVERNS`; one within the budget still runs all it reaches, so its pass is a whole
 one. The run's `why`, its evidence (`failed_before`) and `ddflow tests` say how many files there are
 and how many are above the budget. With too few failures on record to fill the places, what there is
-is added and no reached test is given up.
+is added and no reached test is given up. With no budget (0) the run takes all it reaches and these
+files.
 
 Raise the budget to test more before a merge (`ddflow config gates.unit_tests_max_files 300`),
 lower it to leave more to the scheduled run.
