@@ -52,6 +52,7 @@ def test_a_hook_written_before_regions_existed_is_ours_and_is_upgraded(repo):
 
 
 OLD_LINES = [
+    'PYTHONSAFEPATH=1 PYTHONPATH=/tmp/a@b%c=d,e exec "/opt/ddflow" hooks check-commit "$@"',
     """PYTHONSAFEPATH=1 PYTHONPATH='/tmp/o'"'"'connor/lib' exec "/opt/ddflow" hooks check-commit "$@\"""",
     'exec "/usr/bin/python3" -m ddflow hooks check-commit "$@"',
     'exec "/opt/ddflow" hooks check-commit "$@"',
@@ -118,6 +119,8 @@ def test_a_persons_own_call_of_the_check_still_runs_what_follows_it(repo):
         'if [ -x "/opt/ddflow" ] && make mine; then exec "/opt/ddflow" hooks check-commit "$@"; else echo no >&2; exit 0; fi',
         'if [ -x "/opt/ddflow" ]; then A=$(make mine) exec "/opt/ddflow" hooks check-commit "$@"; else echo no >&2; exit 0; fi',
         'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo $(make mine) >&2; exit 0; fi',
+        'PYTHONSAFEPATH=1 PYTHONPATH= PYTHONPATH=/custom exec "/opt/ddflow" hooks check-commit "$@"',
+        """if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo 'ddflow: not found (call Ann), so this check was skipped. Install ddflow, then run: my setup' >&2; exit 0; fi""",
         'PYTHONWARNINGS=error exec "/opt/ddflow" hooks check-commit "$@"',
         'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo gone >&2; exit 0; fi',
         'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo \'call Ann\' >&2; exit 0; fi',
@@ -168,6 +171,36 @@ def test_a_persons_shebang_stays_as_it_does_beside_a_region(repo):
     hook.write_text(_old_hook(OLD_LINES[0], shebang="#!/bin/bash"))
     E.uninstall(repo)
     assert hook.read_text() == "#!/bin/bash\n"
+
+
+def _copies(repo: Path) -> list[str]:
+    return [p.read_text() for p in (repo / ".ddflow/backups").rglob("pre-commit") if p.is_file()]
+
+
+@pytest.mark.parametrize("act", ["install", "uninstall"])
+def test_an_old_hook_is_saved_before_anything_is_taken_from_it(repo, act):
+    """Whatever the match takes for ddflow's, the original is still there."""
+    hook = _hook(repo)
+    old = _old_hook(OLD_LINES[0], after="make mine")
+    hook.write_text(old)
+    assert ".ddflow/backups/" in getattr(E, act)(repo)
+    assert _copies(repo) == [old]
+    E.install(repo)
+    E.install(repo)
+    assert _copies(repo) == [old], "a hook with a region needs no copy"
+
+
+@pytest.mark.parametrize("act", ["install", "uninstall"])
+def test_an_old_hook_that_cannot_be_saved_is_left_alone(repo, act, monkeypatch):
+    def full(*_a, **_kw):
+        raise OSError("no room")
+
+    hook = _hook(repo)
+    old = _old_hook(OLD_LINES[0])
+    hook.write_text(old)
+    monkeypatch.setattr(E.hooks, "make_backup", full)
+    said = getattr(E, act)(repo)
+    assert "REFUSED" in said and "no room" in said and hook.read_text() == old
 
 
 def test_without_a_generated_line_only_the_marker_is_ddflows(repo):

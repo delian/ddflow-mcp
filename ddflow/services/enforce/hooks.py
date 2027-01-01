@@ -227,11 +227,14 @@ def _generated(name: str) -> re.Pattern[str]:
     check = rf'hooks {_CHECK_FOR[name]} "\$@"'
     quoted = r'"(?:[^"$`\\]|\\.)*"'
     shell = """(?:'[^']*'|"'")+"""  # what shlex.quote makes, an apostrophe in it included
-    env = rf"((?:PYTHONSAFEPATH=1|PYTHONPATH=({quoted}|{shell}|[\w/.:+-]*)) )*"
+    env = rf"(PYTHONSAFEPATH=1 )?(PYTHONPATH=({quoted}|{shell}|[\w@%+=:,./-]*) )?"
     call = rf'{env}exec ("[^"$`]*/ddflow"|{quoted}( -P)? -m ddflow) {check}'
     found = rf"\[ -x {quoted} \]( && \[ -f {quoted} \])?"
     on_path = rf"elif command -v ddflow >/dev/null 2>&1; then {env}exec ddflow {check}; "
-    notice = r"'ddflow: not found \([^']*\), so this check was skipped\. Install ddflow, then run: [^']*'"
+    notice = re.escape(
+        "'ddflow: not found (the launcher recorded in this hook no longer exists and none is on PATH), "
+        "so this check was skipped. Install ddflow, then run: ddflow hooks install'"
+    )
     missing = rf"else echo {notice} >&2; exit 0; fi"
     return re.compile(rf"({call}|if {found}; then {call}; ({on_path})?{missing})\s*")
 
@@ -269,7 +272,18 @@ def _around_old(text: str, name: str) -> tuple[str, str, str]:
     return shebang, first_part, last_part
 
 
-def _replace_old(hook: Path, name: str, region: str, existing: str, exact: bool) -> str:
+def _save_old(repo: Path, hook: Path) -> str:
+    """Copy a hook written before the region aside, before any line of it is taken for ddflow's;
+    the clause that says where. Raises `OSError` when it cannot be saved: then nothing is taken."""
+    where = make_backup(repo, [hook], "", "", name=f"{clock.compact_at()}-{hook.name}-old")
+    return f"; the original is in {where}"
+
+
+def _unsaved(hook: Path, exc: OSError) -> str:
+    return f"REFUSED: {hook} could not be copied to .ddflow/backups/ first ({exc}); it is as it was"
+
+
+def _replace_old(repo: Path, hook: Path, name: str, region: str, existing: str, exact: bool) -> str:
     """Put the region where a hook written before it has ddflow's lines."""
     if not exact:
         return (
@@ -279,11 +293,15 @@ def _replace_old(hook: Path, name: str, region: str, existing: str, exact: bool)
     shebang, before, after = _around_old(existing, name)
     ended = before and not any(_generated(name).fullmatch(x) for x in existing.splitlines())
     decides = _STILL_DECIDES if ended else ""
+    try:
+        saved = _save_old(repo, hook)
+    except OSError as exc:
+        return _unsaved(hook, exc)
     parts = [shebang, before, decides, region.rstrip("\n"), after]
     replace_text(hook, "\n".join(filter(None, parts)) + "\n")
     _chmod_x(hook)
     kept = "; your own lines around it stay" if before or after else ""
-    return f"updated the ddflow {name} hook at {hook}{kept}"
+    return f"updated the ddflow {name} hook at {hook}{kept}{saved}"
 
 
 def _install_one(
@@ -308,7 +326,7 @@ def _install_one(
         if state not in ("absent", "broken") and not trouble:
             return _refresh(repo, hook, name, region, existing, state, body)
         if not trouble and HOOK_MARKER in existing:  # written before the region
-            return _replace_old(hook, name, region.render(body), existing, exact)
+            return _replace_old(repo, hook, name, region.render(body), existing, exact)
         if not trouble and PRECOMMIT_HEADER in existing and not force:
             return _over_framework(repo, hook, name)
         if not trouble and not force:
@@ -431,6 +449,7 @@ def uninstall(repo: Path) -> str:
         if not hook.exists():
             continue
         text, exact = _read_hook(hook)
+        saved = ""
         if HOOK_MARKER not in text:
             out.append(f"REFUSED: {hook} is not managed by ddflow; leaving it alone")
             continue
@@ -442,6 +461,11 @@ def uninstall(repo: Path) -> str:
         if rest == text:  # written before the region
             if not exact:
                 out.append(f"REFUSED: {hook} has bytes that are not UTF-8; remove it by hand")
+                continue
+            try:
+                saved = _save_old(repo, hook)
+            except OSError as exc:
+                out.append(_unsaved(hook, exc))
                 continue
             shebang, *own = _around_old(text, name)
             rest = "\n".join([shebang, *filter(None, own)]) + "\n" if any(own) else f"{shebang}\n"
@@ -456,10 +480,12 @@ def uninstall(repo: Path) -> str:
         rest = rest.replace(f"{_STILL_DECIDES}\n", "")
         if rest.strip() in ("", "#!/bin/sh"):  # wholly ddflow's
             hook.unlink()
-            out.append(f"removed {hook}")
+            out.append(f"removed {hook}{saved}")
         else:  # a person's own lines share the file: only the region goes
             replace_text(hook, rest)
-            out.append(f"removed the ddflow {name} hook from {hook}; the lines around it stay")
+            out.append(
+                f"removed the ddflow {name} hook from {hook}; the lines around it stay{saved}"
+            )
     return "\n".join(out) or "no ddflow hook installed"
 
 

@@ -1528,9 +1528,12 @@ part that matters.
   refuses (`upgrade ddflow to >= X`) to rewrite one a newer format level wrote, and a region
   you edited by hand is copied to `.ddflow/backups/` first. A git hook written before the stamp
   (it carries only the `# DDFLOW-HOOK v1` line, which the region keeps for older ddflow
-  versions) is still ddflow's and, as it always was, is replaced whole (lines you added to
-  one are not kept; add them after upgrading). `hooks uninstall` removes the
-  region and leaves your own lines.
+  versions) is copied to `.ddflow/backups/` first; then only the lines ddflow generated in it
+  are replaced by the region, and lines you added stay. Where such a hook has no line of
+  ddflow's that runs the check, the region goes below yours, and a failing last line of yours
+  still refuses the commit. One that cannot be copied, or has bytes that are not UTF-8, is
+  refused and left as it is. `hooks uninstall` removes the region, or from such an older hook
+  ddflow's lines in the same way, and leaves your own lines.
 * **Hooks find ddflow when they run, and fail open.** The git hooks and the Claude
   hook commands record the launcher that installed them, but try it only first: if that
   script or interpreter no longer exists or is no longer executable (a deleted venv, an uninstalled tool, a removed
