@@ -20,6 +20,7 @@ from helpers import git_quiet as _git
 from ddflow.api import operations as OPS
 from ddflow.services import companions as C
 from ddflow.services import precommit as PC
+from ddflow.services.enforce.precommit import UnreadableYaml, read_precommit_yaml
 
 REFUSED = 3
 
@@ -545,3 +546,25 @@ def test_a_temp_file_that_cannot_be_removed_does_not_undo_the_answer(mixed, monk
     monkeypatch.setattr(Path, "unlink", stuck)
     out = OPS.precommit(mixed, where=mixed, write=True)
     assert out.exit == 0 and (mixed / ".pre-commit-config.yaml").is_file()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("---\n---\nrepos: []\n", UnreadableYaml, id="second-document-marker"),
+        pytest.param("x: {a:}\n", {"x": {"a": None}}, id="empty-flow-mapping-value"),
+        pytest.param("x: [a: b]\n", {"x": [{"a": "b"}]}, id="mapping-in-flow-sequence"),
+        pytest.param(
+            "x: >\n  a\n\n    b\n\n  c\n",
+            {"x": "a\n\n  b\n\nc\n"},
+            id="folded-blanks-beside-indentation",
+        ),
+    ],
+)
+def test_yaml_reader_matches_pyyaml_on_four_edge_forms(text, expected):
+    """Bug B-precommit-config-reader-four-forms: values verified against PyYAML 6."""
+    if expected is UnreadableYaml:
+        with pytest.raises(UnreadableYaml):
+            read_precommit_yaml(text)
+        return
+    assert read_precommit_yaml(text) == expected

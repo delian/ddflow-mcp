@@ -193,9 +193,11 @@ class _YamlReader:
         while self.i < len(self.lines):
             raw = self.lines[self.i]
             s = _strip_comment(raw.strip())
-            if self.started and s in ("---", "..."):
-                raise UnreadableYaml(f"line {self.i + 1}: more than one YAML document")
-            if s and s not in ("---", "...") and not s.startswith("%"):
+            if s in ("---", "..."):
+                if self.started:
+                    raise UnreadableYaml(f"line {self.i + 1}: more than one YAML document")
+                self.started = True
+            elif s and not s.startswith("%"):
                 self.started = True
                 lead = raw[: len(raw) - len(raw.lstrip())]
                 if "\t" in lead:
@@ -305,9 +307,11 @@ def _fold(lines: list[str]) -> str:
     out = lines[0] if lines else ""
     for prev, line in itertools.pairwise(lines):
         if not line:
-            out += "\n"
-        elif not prev or line[0] == " " or prev[0] == " ":
-            out += ("\n" if prev else "") + line
+            out += "\n\n" if prev[:1] == " " else "\n"
+        elif line[:1] == " " or prev[:1] == " ":
+            out += "\n" + line
+        elif not prev:
+            out += line
         else:
             out += " " + line
     return out
@@ -442,6 +446,15 @@ def _skip_spaces(s: str, k: int) -> int:
     return k
 
 
+def _flow_plain(s: str, k: int) -> tuple[object, int]:
+    end = k
+    while end < len(s) and s[end] not in ",]}":
+        if s[end] == ":" and s[end + 1 : end + 2] in ("", " ", ",", "]", "}"):
+            break
+        end += 1
+    return _plain(s[k:end]), end
+
+
 def _flow(s: str, k: int) -> tuple[object, int]:
     """A flow collection or scalar starting at s[k]; (value, index after it)."""
     k = _skip_spaces(s, k)
@@ -452,10 +465,7 @@ def _flow(s: str, k: int) -> tuple[object, int]:
     if s[k] in "&*!":
         raise UnreadableYaml("anchors, aliases and tags are not supported")
     if s[k] not in "[{":
-        end = k
-        while end < len(s) and s[end] not in ",]}" and s[end : end + 2] not in (": ", ":"):
-            end += 1
-        return _plain(s[k:end]), end
+        return _flow_plain(s, k)
     close, k = ("]" if s[k] == "[" else "}"), k + 1
     items: list = []
     pairs: dict = {}
@@ -473,7 +483,12 @@ def _flow(s: str, k: int) -> tuple[object, int]:
             pairs[v], k = _flow(s, k + 1)
             k = _skip_spaces(s, k)
         else:
-            items.append(v)
+            if isinstance(v, str) and s[k : k + 1] == ":":
+                mapped, k = _flow(s, k + 1)
+                items.append({v: mapped})
+                k = _skip_spaces(s, k)
+            else:
+                items.append(v)
         if s[k : k + 1] == ",":
             k += 1
         elif s[k : k + 1] != close:
