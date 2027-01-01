@@ -280,6 +280,24 @@ def test_a_folder_or_ref_that_cannot_be_removed_is_told_and_the_work_is_back(
     assert left in out.data["text"] and left in out.data["left_over"]
 
 
+def test_a_folder_removed_in_part_is_still_known_to_cleanup(repo, monkeypatch):
+    """It is known by its manifest, which is therefore the last to go."""
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "README.md").write_text("mine\n")
+
+    def rmtree(path, *, ignore_errors=True):
+        (Path(path) / SV.MANIFEST).unlink(missing_ok=True)  # the order is the system's
+        raise OSError("busy")
+
+    monkeypatch.setattr(SA.fsio, "rmtree", rmtree)
+    out = _keep(repo)
+    [folder] = _folders(repo)
+    home = SV.home(repo, Config().worktree.salvage_dir)
+    assert out.ok and str(folder) in out.data["left_over"]
+    assert [e.path for e in SV.entries(home, 30)] == [str(folder)]
+
+
 def test_a_left_over_folder_is_told_after_a_conflict_too(repo, monkeypatch):
     wt = _claimed(repo)
     _land(repo, "src/c.py", "main\n")

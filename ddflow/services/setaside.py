@@ -338,8 +338,15 @@ def _close(aside: Aside, tree: Path) -> list[str]:
         return aside.kept
     ref = REF_PREFIX + aside.folder.name
     try:
+        for p in sorted(aside.folder.iterdir()):
+            if p.is_dir() and not p.is_symlink():
+                fsio.rmtree(p, ignore_errors=False)
+            elif p.name != MANIFEST:
+                fsio.unlink(p)
         fsio.rmtree(aside.folder, ignore_errors=False)
-    except OSError as exc:  # with its ref, so that `cleanup` still knows it
+    except (
+        OSError
+    ) as exc:  # with its manifest, the last to go, and its ref: `cleanup` still knows it
         aside.left = (
             f"the folder {aside.folder} is not needed any more but could not be removed ({exc}): "
             "remove it, or let `ddflow cleanup --apply` do it when it is old enough"
