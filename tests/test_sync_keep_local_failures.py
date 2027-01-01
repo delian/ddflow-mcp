@@ -83,6 +83,50 @@ def test_a_file_that_cannot_be_put_back_leaves_mains_version_in_the_tree(repo, m
     assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
 
 
+def _elsewhere(real):
+    """A rename as it is when the salvage folder is on another filesystem than the tree."""
+
+    def replace(src, dst):
+        if Path(src).parent != Path(dst).parent:
+            raise OSError(errno.EXDEV, "another filesystem")
+        return real(src, dst)
+
+    return replace
+
+
+@pytest.mark.parametrize("how", ["a new file", "an open handle", "both"])
+def test_what_an_editor_writes_during_a_move_to_another_filesystem_is_not_lost(
+    repo, monkeypatch, how
+):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    target, real = wt / "README.md", SA._copy
+    target.write_text("mine\n")
+    with target.open("a") as handle:
+
+        def copy(source, at):
+            real(source, at)
+            if "files" in at.parts and how != "an open handle":
+                target.write_text("newer\n")
+            if "files" in at.parts and how != "a new file":
+                handle.write("more\n")
+                handle.flush()
+
+        monkeypatch.setattr(SA, "_copy", copy)
+        monkeypatch.setattr(SA.fsio, "replace_path", _elsewhere(SA.fsio.replace_path))
+        out = _keep(repo)
+    assert out.data["status"] == "refused"
+    if how == "a new file":  # both versions are there, and the answer says where the first is
+        assert target.read_text() == "newer\n" and str(_folders(repo)[0]) in out.reason
+        assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
+    elif how == "an open handle":
+        assert target.read_text() == "mine\nmore\n" and _folders(repo) == []
+    held = wt / ".ddflow-moving-0"
+    assert held.exists() is (how == "both") and (str(held) in out.reason) is held.exists()
+    if how == "both":  # the path is taken, so the first version stays beside it and is named
+        assert target.read_text() == "newer\n" and held.read_text() == "mine\nmore\n"
+
+
 @pytest.mark.parametrize("full", [False, True], ids=["enough room", "disk full"])
 def test_a_folder_on_another_filesystem_works_and_never_leaves_half_a_file(repo, monkeypatch, full):
     wt = _claimed(repo)
@@ -105,8 +149,7 @@ def test_a_folder_on_another_filesystem_works_and_never_leaves_half_a_file(repo,
     monkeypatch.setattr(Path, "hardlink_to", no_link)
     monkeypatch.setattr(Path, "chmod", chmod)
 
-    def replace(src, dst):
-        raise OSError(errno.EXDEV, "another filesystem")
+    replace = _elsewhere(SA.fsio.replace_path)
 
     monkeypatch.setattr(SA.fsio, "replace_path", replace)
     out = _keep(repo)
@@ -131,8 +174,7 @@ def test_a_move_to_another_filesystem_that_breaks_off_leaves_the_file_whole(
         (wt / "README.md").write_text(was)
     here, real = (wt / "README.md").read_text(), Path.open
 
-    def replace(src, dst):
-        raise OSError(errno.EXDEV, "another filesystem")
+    replace = _elsewhere(SA.fsio.replace_path)
 
     class Full:
         def __init__(self, fh):
@@ -171,14 +213,14 @@ def test_a_file_that_cannot_leave_the_tree_for_another_filesystem_leaves_no_copy
     wt = _claimed(repo)
     _land(repo, "src/a.py")
     (wt / "README.md").write_text("mine\n")
-    real, copies = SA.fsio.unlink, []
+    real, copies, elsewhere = SA.fsio.unlink, [], _elsewhere(SA.fsio.replace_path)
 
     def replace(src, dst):
         copies.append(Path(dst))
-        raise OSError(errno.EXDEV, "another filesystem")
+        return elsewhere(src, dst)
 
     def unlink(path, **kw):
-        if Path(path) == wt / "README.md":
+        if Path(path).parent == wt:
             raise OSError("read-only")
         return real(path, **kw)
 

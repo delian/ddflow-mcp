@@ -237,12 +237,35 @@ def _move(src: Path, dst: Path) -> None:
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
-        _copy(src, dst)
+        _carry(src, dst)
+
+
+def _carry(src: Path, dst: Path) -> None:
+    """`_move` to another filesystem. ``src`` is renamed in its own folder first, so what is written
+    to its path from then on is a file of its own, which nothing here removes."""
+    names = (src.with_name(f".ddflow-moving-{n}") for n in range(_NAMES))
+    held = next((at for at in names if not _is_there(at)), None)
+    if held is None:
+        raise OSError(f"{src.parent} holds {_NAMES} files named .ddflow-moving-N already")
+    fsio.replace_path(src, held)
+    try:
+        was = held.lstat()
+        _copy(held, dst)
+        now = held.lstat()  # a program that has the file open writes to it whatever its name is
+        if (was.st_size, was.st_mtime_ns) != (now.st_size, now.st_mtime_ns):
+            fsio.unlink(dst)
+            raise OSError(f"{src} was written to while it was copied: run this again")
         try:
-            fsio.unlink(src)
+            fsio.unlink(held)
         except OSError:
             fsio.unlink(dst)
             raise
+    except OSError as exc:
+        try:
+            _place(held, src)
+        except OSError:
+            raise OSError(f"{exc}; {src} as it was is in {held}") from exc
+        raise
 
 
 def _drop_empty(folder: Path, top: Path) -> None:
