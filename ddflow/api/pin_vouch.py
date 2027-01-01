@@ -110,14 +110,11 @@ def owed_preview(primary: Path, repo: Path, agent: str, names: Iterable[str] | N
     """The change the tree already holds with no record behind it, as the request shows it."""
     try:
         found = owed(primary, repo, agent, names)
-        diffs = [
-            PE.diff_text(PC.named(o.path), _content(repo, o.base), _content(repo, o.now))
-            for o in found
-        ]
+        sides = {PC.named(o.path): (_content(repo, o.base), _content(repo, o.now)) for o in found}
     except PC.CannotTell as exc:
         return PE.Preview(unavailable=str(exc))
     after = PW.snapshot(repo, [o.path for o in found])
-    return PE.Preview(tuple(d for d in diffs if d is not None), after=after)
+    return PE.Preview(PE.diffs_of(sides), after=after, sides=sides)
 
 
 def record_event(
@@ -137,12 +134,15 @@ def record_event(
     log.append(PC.EVENT, held[0] if len(held) == 1 else "pins", data)
 
 
-def record_shown(log, ask: str, shown: dict[str, str | None] | None) -> None:
-    """Keep what the request ``ask`` showed the person, for the re-record it is spent on."""
+def record_shown(
+    log, ask: str, shown: dict[str, str | None] | None, change: dict | None = None, **facts
+) -> None:
+    """Keep what the request ``ask`` showed the person, for the re-record it is spent on, and the
+    ``change`` it is an approval of (`services.pins_same`)."""
     if ask and shown is not None:
         files = {PC.named(f): d or "" for f, d in shown.items()}
-        data = {"approval": ask, "proved": "shown", "shown": files, "agent": log.agent_id}
-        log.append(PC.EVENT, "pins", data)
+        data = {"approval": ask, "proved": "shown", "shown": files, "agent": log.agent_id, **facts}
+        log.append(PC.EVENT, "pins", data | ({"change": change} if change else {}))
 
 
 def _as_shown(log, repo: Path, approval: str, found: list[PC.Owed]) -> list[PC.Owed]:
