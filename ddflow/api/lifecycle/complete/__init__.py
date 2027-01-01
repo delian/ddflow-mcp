@@ -49,7 +49,7 @@ _SUBMODULE_OF = {
     "_repeat_completion": "closing",
     "_dispose": "dispose",
     "complete": "finish",
-    "fold": "finish",
+    "fold": "abandoning",
     "_complete_umbrellas_above": "finish",
     "_closing_tail": "finish",
     "_check_report": "finish",

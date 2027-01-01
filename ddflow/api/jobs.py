@@ -16,12 +16,11 @@ from ..adapters.clock import Clock
 from ..core import clock
 from ..core import ids as IDS
 from ..core import outcome as O
-from ..core.model import fold
 from ..infra import worktree as W
 from ..services import forbidden_runners as FR
 from ..services import jobs as J
 from ..services.lanes import unit as UNIT
-from ..services.logview import transaction_state, used_now
+from ..services.logview import transaction_state, used_now, view_state
 from ._base import _load
 
 #: Where launched jobs write their output: under `.ddflow/local/`, which `init` ignores.
@@ -489,7 +488,7 @@ def collect_for_item(log, item: str) -> tuple[list[str], str]:
     Never raises, because a job that cannot be checked must not make a finished item look
     unfinished; but a collection that could not run says so, it is not "no finished jobs"."""
     try:
-        return collect_finished(log, fold(log.read_all(), strict=False), item), ""
+        return collect_finished(log, view_state(log), item), ""
     except Exception as e:
         return [], f"finished jobs of {item} were not collected: {type(e).__name__}: {e}"
 

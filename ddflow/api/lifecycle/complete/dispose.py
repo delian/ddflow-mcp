@@ -7,8 +7,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ....core.model import fold
 from ....services import cleanup as CL
+from ....services.logview import view_state
 from ... import jobs as JB
 
 
@@ -18,7 +18,7 @@ def _dispose(repo: Path, cfg, log, item: str, callers) -> dict[str, Any]:
     there is nothing to say), the same two fields `merge` reports; and ``jobs_ended``, the item's
     jobs whose process is over, recorded as ended (absent when there were none), and ``jobs_note``
     when collecting them could not run."""
-    it = fold(log.read_all(), strict=False).items.get(item)
+    it = view_state(log).items.get(item)
     disposed = CL.dispose_finished(repo, cfg, log, it, callers=callers) if it is not None else None
     ended, problem = JB.collect_for_item(log, item)  # its finished jobs end with it (B5127aa5436)
     return {
