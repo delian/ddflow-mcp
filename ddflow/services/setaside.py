@@ -187,6 +187,18 @@ def _in_the_way(tree: Path, wanted: set[str]) -> set[str]:
     return {p for p in places if _holds(tree, p)}.union(*(_below(tree, p) for p in wanted))
 
 
+def lost_to(tree: Path, base: str) -> list[str]:
+    """The files of ``tree`` that bringing ``base`` in would remove without a word: git merges over
+    one it ignores. One that says what ``base`` has there loses nothing. Raises `SetAsideError` when
+    that cannot be told."""
+    try:
+        staged, there = _index(tree), _commit(tree, base)
+        found = _in_the_way(tree, _diff(tree, "HEAD", base)) - set(staged)
+        return sorted(p for p in found if _on_disk(tree / p, tree, p) != there.get(p))
+    except (G.GitError, OSError) as exc:
+        raise SetAsideError(str(exc)) from exc
+
+
 def _found(tree: Path, base: str) -> list[File]:
     """The files to set aside before ``base`` is merged in."""
     head, staged = _commit(tree, "HEAD"), _index(tree)

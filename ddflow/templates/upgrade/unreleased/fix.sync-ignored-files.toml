@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "sync-ignored-files"
+why = "git merges over a file it ignores and says nothing, so `ddflow sync` could replace the only copy of a local file with one the base adds at its path (bug B-sync-overwrites-ignored-files)."
+effect = "`ddflow sync`, and the sync ddflow runs by itself (`[worktree].auto_sync`), refuse (exit 3) when the base puts something at, above or below a file of the worktree that git ignores, and name the files; before, such a file was replaced. Move it away, or `ddflow sync --keep-local` sets it aside, merges, and says where it is. A file that already says what the base has there stops nothing."
+impact = "breaking"
