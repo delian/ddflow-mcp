@@ -349,3 +349,39 @@ def test_dockerfile_base_images_carry_a_digest() -> None:
         if m.group(2):  # a stage name counts only AFTER its own FROM line is judged
             stages.add(m.group(2).lower())
     assert not bad, "\n".join(bad)
+
+
+def _verify() -> str:
+    text = (ROOT / ".github" / "workflows" / "publish.yml").read_text("utf-8")
+    return text.split("\n  verify:\n", 1)[1].split("\n  pypi:\n", 1)[0]
+
+
+def test_the_release_job_ends_within_githubs_limit():
+    """The whole suite takes far longer on the runner than the 6 hours GitHub gives a job
+    (B-github-runs-whole-suite-beyond-job-limit)."""
+    job = _verify()
+    limit = re.search(r"^    timeout-minutes: (\d+)$", job, re.M)
+    assert limit and int(limit[1]) < 360, "a hang must fail by name, before GitHub's own limit"
+    runs = re.findall(r"^\s*(?:run: )?(uv run pytest .*)$", job, re.M)
+    assert runs and not [r for r in runs if re.search(r" tests/?(?:\s|$)", r)], runs
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        "uv run ddflow version lint",
+        "tests/test_registry_ownership.py tests/test_registry_manifest_rules.py",
+        "uv run pytest tests/test_scenarios.py -m slow",
+        "uv run pytest tests/compat -m slow",
+        "scripts/ci/upgrade-dry-run --previous-release --build-old",
+    ],
+)
+def test_every_other_release_check_stays(check):
+    assert check in _verify()
+
+
+def test_the_suite_that_left_the_release_job_runs_before_a_push():
+    hooks = (ROOT / ".pre-commit-config.yaml").read_text("utf-8")
+    tests = hooks.split("- id: tests\n", 1)[1].split("- id: ", 1)[0]
+    assert "pytest tests/" in tests and "stages:" not in tests
+    assert "default_stages: [pre-push]" in hooks
