@@ -515,7 +515,7 @@ def test_a_bare_id_does_not_share_the_next_lines_reason(repo):
     assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
 
     report = _report(repo)
-    assert f"{first}, not settled" in report
+    assert f"{first}, named in a note of the lane]" in report  # never the next line's reason
     assert f"{second}, the lane's reason: {second}: only the merge refusal was expected" in report
 
 
