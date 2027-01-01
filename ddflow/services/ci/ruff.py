@@ -141,8 +141,11 @@ def on_drift(repo: Path, cfg, it, res, *, write: bool) -> dict:
     data: dict = {}
     if not (write and cfg.ci.ruff_autofix):
         run, names = shlex.join(ruff_bin(root) or ["ruff"]), shlex.join(files)
+        # no path: it may be redacted in a record. On another branch the line stops before it writes
+        here = f'[ "$(git branch --show-current)" = {shlex.quote(it.branch)} ]'
         line = (
-            f"ci changed no file. Correct the item's and commit them: cd {shlex.quote(str(root))} && "
+            f"ci changed no file. In the worktree of {it.id}, run this and commit: {here} && "
+            f'cd "$(git rev-parse --show-toplevel)" && '
             f"{run} check --fix --exit-zero -- {names} && {run} format -- {names}"
         )
     elif why := (got := auto_fix(root, files)).get("unavailable"):
@@ -152,7 +155,7 @@ def on_drift(repo: Path, cfg, it, res, *, write: bool) -> dict:
         data["corrections"] = {"ruff": ruff, **got}
         wrote = sorted({*got["fixed"], *got["reformatted"]})
         line = (
-            f"ci CHANGED {len(wrote)} file(s) in {root}: {', '.join(wrote)}. Commit them and run "
+            f"ci CHANGED {len(wrote)} file(s) in {it.worktree}: {', '.join(wrote)}. Commit them and run "
             "ci again ([ci].ruff_autofix = false: never)"
             if wrote
             else "ci changed no file: ruff cannot correct this by itself"

@@ -57,6 +57,21 @@ def unchosen_reason(scope: Mapping[str, Any]) -> str:
     )
 
 
+def narrowed_reason(scope: Mapping[str, Any]) -> str:
+    """What a run says whose tests are a choice among many more ("" for any other): it judged a
+    part, and the whole suite judges the change."""
+    why = str(scope.get("narrowed") or "")
+    if not why:
+        return ""
+    return (
+        f"ONLY PART OF WHAT THIS CHANGE CAN BREAK WAS RUN: {int(scope.get('selected') or 0)} test "
+        f"file(s) chosen, {int(scope.get('cut') or 0)} of the {int(scope.get('reached') or 0)} it "
+        f"reaches not run, because {why}. Chosen first are the changed and declared tests, then "
+        "those that failed most often before. The scheduled whole-suite run judges the rest "
+        f"([ci].full_suite_interval_s); {GO_ON}"
+    )
+
+
 def is_deferred(scope: Mapping[str, Any] | None) -> bool:
     """Whether a run's scope evidence says its whole suite was left to the scheduled run."""
     return isinstance(scope, Mapping) and scope.get("deferred") is True
@@ -67,7 +82,9 @@ def settle_deferred(outcome: str, scope: Mapping[str, Any] | None) -> tuple[str,
     unavailable run and every ordinary run keep their outcome."""
     if outcome == "passed" and is_deferred(scope):
         scope = scope or {}
-        return "partial", unchosen_reason(scope) or cut_reason(scope) or REASON
+        return "partial", narrowed_reason(scope) or unchosen_reason(scope) or cut_reason(
+            scope
+        ) or REASON
     return outcome, ""
 
 

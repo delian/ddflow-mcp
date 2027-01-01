@@ -50,7 +50,7 @@ from .baseline import (  # noqa: F401
 )
 from .baseline_red import bug_id, candidate_ids, leaked_by_env, on_base, reason_text  # noqa: F401
 from .baseline_sig import echo_within, failure_sig, is_container_repr, uncompared_why  # noqa: F401
-from .branch_held import hold_ci_run, off_branch, untested  # noqa: F401
+from .branch_held import Started, hold_ci_run, hold_tree, off_branch, tree_at_start, untested  # noqa: F401
 from .cancel import (  # noqa: F401
     Owner,
     Stopped,
@@ -70,6 +70,7 @@ from .deferred_outcome import (  # noqa: F401
     gates_to_settle,
     is_deferred,
     leaves_suite_to_run,
+    narrowed_reason,
     settle_deferred,
     settle_unit_tests,
     settled_by_run,
