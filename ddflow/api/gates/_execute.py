@@ -373,7 +373,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
             *finished, rerun_failed, run_resolved, started_on, started_at, result, ev, ran_in
         )
     except HO.SkewRefused as refused:
-        if not (said := HO.recorded_outcome(log, item, gate, started_at)):
+        if not (said := HO.recorded_outcome(log, item, gate, started_at, started_on)):
             return HO.hand_over(repo, item, gate, log.agent_id, refused)
         done = said, ev, ev.get("reason", "")  # only what follows the outcome was refused
     HO.drop_result(repo, item, gate, log.agent_id)

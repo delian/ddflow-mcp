@@ -178,9 +178,12 @@ def test_a_run_settled_since_and_a_damaged_file_are_dropped(repo):
     assert HO.taken_up_result(log, repo, "T1", "unit_tests") is not None
     started_at = clock.now_iso()
     HO.keep_result(repo, "T1", "unit_tests", "lane", _kept(started_at))
-    log.append("gate.failed", "T1", {"gate": "unit_tests", "reason": "x"})
+    mine = {"gate": "unit_tests", "reason": "x", "evidence": {"started_tree_sha": "abc+clean"}}
+    log.append("gate.failed", "T1", mine)
+    other = {"gate": "unit_tests", "evidence": {"started_tree_sha": "def+clean"}}
+    log.append("gate.passed", "T1", other)  # the same agent's run of another tree
 
-    assert HO.recorded_outcome(log, "T1", "unit_tests", started_at) == "failed"
+    assert HO.recorded_outcome(log, "T1", "unit_tests", started_at, "abc+clean") == "failed"
     assert HO.taken_up_result(log, repo, "T1", "unit_tests") is None
     folder = repo / ".ddflow" / "local" / "handover"
     assert not list(folder.glob("*.json"))
@@ -249,9 +252,10 @@ def test_agents_whose_names_read_alike_keep_their_own_results(repo):
 def test_another_agents_outcome_is_not_this_runs_and_a_bad_time_is_damage(repo):
     log = _log(repo)
     started_at = clock.now_iso()
-    EventLog(repo, "other").append("gate.passed", "T1", {"gate": "unit_tests"})
+    theirs = {"gate": "unit_tests", "evidence": {"started_tree_sha": "abc+clean"}}
+    EventLog(repo, "other").append("gate.passed", "T1", theirs)
 
-    assert HO.recorded_outcome(log, "T1", "unit_tests", started_at) == ""
+    assert HO.recorded_outcome(log, "T1", "unit_tests", started_at, "abc+clean") == ""
 
     HO.keep_result(repo, "T1", "unit_tests", "lane", _kept(None))
     assert HO.taken_up_result(log, repo, "T1", "unit_tests") is None

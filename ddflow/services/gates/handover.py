@@ -29,6 +29,7 @@ from ...adapters.env import DEFAULT as ENV
 from ...core import outcome as O
 from ...core.events import SkewRefused, is_older
 from ...infra.log import running_version
+from .. import logblobs as LB
 from . import running as RUN
 
 #: Set in the fresh process, which must not hand over again.
@@ -96,14 +97,16 @@ def result_pending(log, repo: Path, item: str, gate: str) -> bool:
     return bool(ENV.get(TAKING_UP)) or taken_up_result(log, repo, item, gate) is not None
 
 
-def recorded_outcome(log, item: str, gate: str, started_at: str) -> str:
-    """The outcome the log holds for the run started at ``started_at``, "" when none: a
-    refusal after it hit a follow-up write, and nothing is handed over or run again."""
+def recorded_outcome(log, item: str, gate: str, started_at: str, started_on: str) -> str:
+    """The outcome the log holds for the run started at ``started_at`` on ``started_on``, ""
+    when none: a refusal after it hit a follow-up write, and nothing is handed over or run
+    again. Another run of the same agent and gate started on another tree."""
     said = ""
     for event in log.read_all():
         if event.subject != item or event.data.get("gate") != gate or event.ts < started_at:
             continue
-        if event.agent != log.agent_id:
+        ran_on = LB.value(event.data.get("evidence") or {}, "started_tree_sha")
+        if event.agent != log.agent_id or ran_on != started_on:
             continue
         kind = event.kind.removeprefix("gate.")
         if kind in _OUTCOMES:
