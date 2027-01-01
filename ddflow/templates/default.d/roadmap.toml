@@ -1,0 +1,21 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[roadmap]
+mode = "apply-safe"
+max_mechanical = 200
+review_every_days = 7.0
+full_review_every_days = 21.0
+mechanical_classes = ["stale_needs", "moved_globs", "exact_duplicate", "wave_restamp"]
+max_proposals = 50
+max_bugs_per_run = 50
+check_max_bytes = 4000000
+domain_by = "phase"
+domain_tasks = 80
+body_max_chars = 4000
+max_findings = 80
+reviews_dir = ".ddflow/local/reviews"
+reviewer_launch = ""
+max_reviewers = 40
+reviewer_timeout_s = 3600
+phase_review_every_days = 7.0
+phase_review_on_start = true
+phase_review_max_due = 10

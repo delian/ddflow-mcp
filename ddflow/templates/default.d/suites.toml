@@ -1,0 +1,17 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[suites]
+max_concurrent = 0
+cores_per_suite = 96
+load_ceiling_per_core = 0.35
+load_poll_s = 2.0
+max_wait_factor = 3.0
+overdue_share = 0.5
+agent_share = 0.5
+default_cost_s = 600.0
+cost_runs = 20
+failed_first = true
+failed_first_max_ids = 50
+class_patterns = {red_main = ["fix-Bmain-red", "main-red", "red-main"], integrator = ["merge[ _-]?queue", "queue run", "integrator"], phase = ["^P-", "phase[ _-]?(close|suite)"], baseline = ["baseline"]}
+record_durations = true
+durations_keep = 5
+durations_max_mb = 8.0

@@ -1,0 +1,12 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[digest]
+escalate_after = "1h, 24h"
+escalate_after_red_main = "6h"
+text_chars = 400
+spotcheck_min = 1
+eta_window = "7d"
+eta_disagree = 3.0
+watch = ""
+phases = 8
+next = 3
+sections = "main, lanes, jobs, progress, bugs"

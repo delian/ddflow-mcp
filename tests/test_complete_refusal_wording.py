@@ -17,6 +17,7 @@ OK = 0
 
 def test_a_person_only_partial_names_ddflow_approve_not_an_approval_request(repo) -> None:
     _partial_item(repo)
+    run_cli(repo, "release", "T1")  # its claimer's lease would stop another agent first
     code, out, err = run_cli(repo, "complete", "T1", agent="bot")
     assert code != OK, out + err
     # The next step for a person-only baseline-red partial is `ddflow approve`, so no generic

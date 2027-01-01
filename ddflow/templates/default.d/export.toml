@@ -1,0 +1,9 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[export]
+documents = []
+redact = true
+max_bytes = 60000
+refresh = "off"
+security_contact = ""
+security_response_days = 0
+tables = {}

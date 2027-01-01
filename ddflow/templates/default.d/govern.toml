@@ -1,0 +1,20 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[govern]
+quota_mark_1 = 0.4
+quota_mark_2 = 0.6
+quota_mark_3 = 0.8
+context_mark_1 = 0.6
+context_mark_2 = 0.75
+context_mark_3 = 0.85
+context_mark_4 = 0.95
+hysteresis = 0.05
+cooldown_s = 300
+tier_cap_1 = "balanced"
+tier_cap_2 = "fast"
+tier_cap_2_other = "balanced"
+effort_cap_1 = "medium"
+effort_cap_2 = "low"
+reviewer_floor_tier = "balanced"
+effort_floor = "low"
+deep_floor = true
+load_governs = true

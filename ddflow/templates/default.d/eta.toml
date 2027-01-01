@@ -1,0 +1,5 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[eta]
+window_days = 30.0
+min_samples = 10
+coverage_bar = 0.8
