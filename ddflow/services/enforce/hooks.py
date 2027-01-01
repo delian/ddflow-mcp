@@ -248,6 +248,21 @@ def _around_old(text: str) -> tuple[str, str, str]:
     return shebang, *("".join(part).strip("\n") for part in (before, after))
 
 
+def _replace_old(hook: Path, name: str, region: str, existing: str, exact: bool) -> str:
+    """Put the region where a hook written before it has ddflow's lines."""
+    shebang, before, after = _around_old(existing)
+    if (before or after) and not exact:
+        return (
+            f"REFUSED: {hook} has bytes that are not UTF-8 beside ddflow's lines; add "
+            f"ddflow's region by hand, or move the file away and run this again"
+        )
+    parts = [shebang, before, region.rstrip("\n"), after]
+    replace_text(hook, "\n".join(filter(None, parts)) + "\n")
+    _chmod_x(hook)
+    kept = "; your own lines around it stay" if before or after else ""
+    return f"updated the ddflow {name} hook at {hook}{kept}"
+
+
 def _install_one(
     repo: Path, d: Path, name: str, template: str, invocation: str, force: bool
 ) -> str:
@@ -270,17 +285,7 @@ def _install_one(
         if state not in ("absent", "broken") and not trouble:
             return _refresh(repo, hook, name, region, existing, state, body)
         if not trouble and HOOK_MARKER in existing:  # written before the region
-            shebang, before, after = _around_old(existing)
-            if (before or after) and not exact:
-                return (
-                    f"REFUSED: {hook} has bytes that are not UTF-8 beside ddflow's lines; add "
-                    f"ddflow's region by hand, or move the file away and run this again"
-                )
-            parts = [shebang, before, region.render(body).rstrip("\n"), after]
-            replace_text(hook, "\n".join(filter(None, parts)) + "\n")
-            _chmod_x(hook)
-            kept = "; your own lines around it stay" if before or after else ""
-            return f"updated the ddflow {name} hook at {hook}{kept}"
+            return _replace_old(hook, name, region.render(body), existing, exact)
         if not trouble and PRECOMMIT_HEADER in existing and not force:
             return _over_framework(repo, hook, name)
         if not trouble and not force:
