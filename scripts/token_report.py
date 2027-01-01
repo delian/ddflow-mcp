@@ -408,6 +408,13 @@ def render_text(rep: dict) -> str:
     return "\n".join(L)
 
 
+def _price(text: str) -> float:
+    value = float(text)
+    if not 0 <= value < float("inf"):
+        raise argparse.ArgumentTypeError("a price is a number from 0 on")
+    return value
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("root")
@@ -421,7 +428,7 @@ def main(argv=None) -> int:
         help="a harness in use whose transcripts this reader cannot read: reported as unavailable",
     )  # fmt: skip
     ap.add_argument(
-        "--read-weight", type=float, default=WEIGHTS["read"],
+        "--read-weight", type=_price, default=WEIGHTS["read"],
         help="price of a token read from the cache, in input tokens (default 0.1; some models differ)",
     )  # fmt: skip
     ap.add_argument("--json", action="store_true")

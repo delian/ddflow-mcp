@@ -241,10 +241,31 @@ def test_dot_root_still_splits_subagents(proj, monkeypatch):
         ("source v/bin/activate && cat a.py", "mixed"),
         ("cat a.py > b.py", ""),
         ("git show HEAD:a.py > /tmp/a.py", ""),
-        ("cat a.py 2>err", ""),
-        ("cat a.sh | sh", ""),
-        ("grep -rl x src | xargs sed -i s/x/y/", ""),
-        ("cat a.py | tee b.py", ""),
+        ("cat a.py 2>err", "mixed"),
+        ("cat a.sh | sh", "mixed"),
+        ("grep -rl x src | xargs sed -i s/x/y/", "mixed"),
+        ("cat a.py | tee b.py", "mixed"),
+        ("cat a.py | sort -o b.py", "mixed"),
+        ("cat a.py | /usr/bin/grep x", "code"),
+        ("cat a.py > 1", ""),
+        ("(cat a.py; cat b.py) > out", ""),
+        ("<a.py cat", "code"),
+        ("cat a.py # > out", "code"),
+        ("grep '# x' a.py", "code"),
+        ("timeout -vk 5 10 cat a.py", "code"),
+        ("git grep -n TODO", "code"),
+        ("git --git-dir /r/.git show abc:a.py", "code"),
+        ("git grep -e needle -e b.py -- README.md", "docs"),
+        ("grep -A 3 needle README.md", "docs"),
+        ("echo x | grep -A 3 needle", ""),
+        ("head -n 20", ""),
+        ('x=$(cat a.py); echo "$x"', "mixed"),
+        ("git show --output=p.diff abc:a.py", ""),
+        ("sed -n 'w out.txt' a.py", ""),
+        ("sed -n -e p -- -index.py", "code"),
+        ("find . -fprintf out '%p'", ""),
+        ("find . -okdir rm {} +", ""),
+        ("fd --exec-batch rm", ""),
         ("find . -name '*.pyc' -delete", ""),
         ("find . -name '*.py' -exec rm {} +", ""),
         ('echo "$(cat a.py)"', "mixed"),
@@ -621,3 +642,24 @@ def test_the_task_an_agent_was_given_is_not_its_report(tmp_path):
     _write(sub / "agent-1.jsonl", [brief, _call("m1", 1, name="Write", given={"x": 1}, new=1000)])
     (sub / "agent-1.meta.json").write_text(json.dumps({"agentType": "explorer"}))
     assert _nav(tmp_path)["agent_types"]["explorer"]["report_tokens"] is None
+
+
+def test_a_call_without_words_is_charged_nothing(tmp_path):
+    row = _call("m1", 0, name="Read", given="", new=10, out=5)
+    _write(tmp_path / "a.jsonl", [row])
+    assert _nav(tmp_path)["lead"]["status"] == "OK"
+
+
+def test_when_a_whole_side_cannot_be_read_there_is_no_figure_for_all(tmp_path):
+    sub = tmp_path / "s" / "subagents"
+    sub.mkdir(parents=True)
+    _nav_file(sub / "agent-1.jsonl")
+    (tmp_path / "lead.jsonl").write_text("not json\n")
+    nav = _nav(tmp_path)
+    assert nav["share"] is None and nav["subagents"]["share"] > 0
+
+
+@pytest.mark.parametrize("weight", ["-1", "nan", "inf"])
+def test_a_price_that_is_none_is_refused(tmp_path, weight):
+    cmd = [sys.executable, "-I", str(SCRIPT), str(tmp_path), f"--read-weight={weight}"]
+    assert subprocess.run(cmd, capture_output=True, text=True).returncode == 2

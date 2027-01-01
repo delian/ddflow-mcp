@@ -37,8 +37,15 @@ QUIET = tuple(
 FILTERS = tuple(
     "head tail less more nl sed awk grep egrep fgrep rg sort uniq cut tr wc column tac paste fold cat jq".split()
 )
-GIT_OPTIONS = ("-C", "-c")  # before the subcommand, with a word of their own
-TIMEOUT_OPTIONS = ("-s", "--signal", "-k", "--kill-after")
+GIT_OPTIONS = (
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--config-env",
+)  # before the subcommand, with a word of their own
+TIMEOUT_OPTION = re.compile(r"-[a-z]*[sk]|--signal|--kill-after")
 SHOWN = "$SHOWN"  # stands for what a `$(...)` printed
 WRAPPERS = (
     "command",
@@ -99,12 +106,20 @@ def _kind_of(paths) -> str:
     return next((k for k in ("code", "docs", "output") if k in kinds), "code")
 
 
+def _uncommented(line: str) -> str:
+    for hit in re.finditer(r"(?:^|\s)#", line):
+        before = line[: hit.start()]
+        if not (before.count("'") % 2 or before.count('"') % 2):
+            return before
+    return line
+
+
 def _tokens(command: str) -> list[str] | None:
     """The words of a shell command, its operators and line ends apart; None when a quote is open."""
     command = re.sub(
         r"(?<!<)<<-?\s*(['\"]?)([\w.-]+)\1(.*)\n(?:.*\n)*?\s*\2(?=\n|$)", r" \3", command
     )  # a text given to the command
-    command = re.sub(r"(?m)^\s*#.*$", "", command)
+    command = "\n".join(map(_uncommented, command.split("\n")))
     inner = 1
     while inner:  # what it prints goes to the shell, and to the agent only if that is echoed
         command, inner = re.subn(r"\$\([^()]*\)|`[^`]*`", SHOWN, command)
@@ -117,31 +132,56 @@ def _tokens(command: str) -> list[str] | None:
         return None
 
 
-def _pipelines(words: list[str]):
-    """Each pipeline as its commands: (words, does it write its output somewhere else)."""
-    pipe: list[tuple[list[str], bool]] = []
-    now: list[str] = []
-    writes = False
-    rest = iter([*words, ";"])
-    for word in rest:
-        if not set(word) <= set(";&|()<>\n"):
-            now.append(word)
-        elif set(word) & set("<>"):
-            target = next(rest, "")
-            if now and now[-1].isdigit() and ">" in word:  # `2>`
-                now.pop()
-            if word == "<":
-                now.append(target)
-            elif ">" in word and not (target.isdigit() or target in ("/dev/null", "-")):
-                writes = True
-        else:
-            if now:
-                pipe.append((now, writes))
-            now, writes = [], False
-            if word not in ("|", "|&"):
-                if pipe:
-                    yield pipe
-                pipe = []
+def _pipelines(words: list[str]) -> list[list[list]]:
+    """Each pipeline as its commands, each as [words, is its output sent elsewhere, does it write beside
+    it]. What is sent elsewhere the agent does not see; `2>err` writes, and it still sees the rest."""
+    found: list[list[list]] = []
+    pipe: list[list] = []
+    command: list = [[], False, False]
+    given: list[str] = []  # files that `<` gives to the command
+    opened: list[int] = []  # the pipelines found when each `(` was met
+    group = None  # the pipelines of the `(...)` that just ended: a redirection after it is theirs
+    parts = (
+        part for word in [*words, ";"]
+        for part in (re.findall(r"[()]|[<>&]*[<>][<>&]*|[;&|\n]+", word)
+                     if set(word) <= set(";&|()<>\n") else [word])
+    )  # fmt: skip
+    for part in parts:
+        if not set(part) <= set(";&|()<>\n"):
+            command[0].append(part)
+            continue
+        if set(part) & set("<>"):
+            target = next(parts, "")
+            error = bool(command[0]) and command[0][-1].isdigit() and ">" in part
+            descriptor = command[0].pop() if error else "1"
+            if part == "<":
+                given.append(target)
+            elif (
+                ">" in part
+                and target != "/dev/null"
+                and not (part.endswith("&") and (target.isdigit() or target == "-"))
+            ):
+                hit = (
+                    [c for p in found[group:] for c in p]
+                    if group is not None and not command[0]
+                    else [command]
+                )
+                for c in hit:
+                    c[2 if descriptor != "1" else 1] = True
+            continue
+        if command[0] or given:
+            command[0] += given
+            pipe.append(command)
+        command, given = [[], False, False], []
+        if part not in ("|", "|&") and pipe:
+            found.append(pipe)
+            pipe = []
+        group = None
+        if part == "(":
+            opened.append(len(found))
+        elif part == ")" and opened:
+            group = opened.pop()
+    return found
 
 
 def _plain(words: list[str]) -> list[str]:
@@ -152,7 +192,7 @@ def _plain(words: list[str]) -> list[str]:
         if words[0] == "timeout":
             words = words[1:]
             while words and words[0].startswith("-"):
-                words = words[2 if words[0] in TIMEOUT_OPTIONS else 1 :]
+                words = words[2 if TIMEOUT_OPTION.fullmatch(words[0]) else 1 :]
             words = words[1:]
         elif words[0] in (*LOOPS, *WRAPPERS) or re.match(r"\w+=", words[0]):
             words = words[1:]
@@ -161,44 +201,76 @@ def _plain(words: list[str]) -> list[str]:
     return words
 
 
+# Words with which a command that looks at files writes or runs something.
+CHANGES = {
+    "sed": re.compile(r"-[nErsuz]*i.*|--in-place.*|(?:.*[/\d;}])?\s*w\s+\S+|\d*e\b.*"),
+    "find": re.compile(r"-(?:delete|exec\w*|ok\w*|fprint\w*|fls)"),
+    "fd": re.compile(r"-[xX]|--exec.*"),
+    "sort": re.compile(r"-\w*o.*|--output.*"),
+    "git": re.compile(r"--output.*"),
+}
+
+
 def _changes(name: str, rest: list[str]) -> bool:
-    """Whether a command that looks at files changes some with these words."""
-    if name == "sed":
-        return any(re.match(r"-\w*i|--in-place", w) for w in rest)
-    return name in ("find", "fd") and any(
-        w in ("-delete", "-exec", "-execdir", "-ok", "-fprint", "-x", "-X") for w in rest
-    )
+    """Whether a command that looks at files changes some, or runs something, with these words."""
+    rule = CHANGES.get(name)
+    return rule is not None and any(map(rule.fullmatch, rest[: [*rest, "--"].index("--")]))
 
 
-def _one(pipe) -> Look | None:
-    """What one pipeline looks at; None when it does nothing that shows."""
-    words, writes = pipe[0]
-    words = _plain(words)
+def _paths(name: str, rest: list[str]) -> list[str]:
+    """The files among the words of a command: no option, no number of one, and no pattern."""
+    out: list[str] = []
+    pattern = name in PATTERN_FIRST
+    before = ""
+    for n, word in enumerate(rest):
+        if word == "--":
+            out += rest[n + 1 :]
+            break
+        if name in PATTERN_FIRST and before in ("-e", "-f", "--regexp", "--expression", "--file"):
+            pattern = False
+        elif not word.startswith("-") and not (word.isdigit() and before.startswith("-")):
+            out.append(word)
+        before = word
+    return out[1:] if pattern else out
+
+
+def _one(pipe, held=frozenset()) -> Look | None:
+    """What one pipeline looks at; None when it does nothing that shows. ``held``: variables that hold
+    what a `$(...)` printed."""
+    words = _plain(pipe[0][0])
     if not words:
         return None
-    later = [_plain(w) for w, _writes in pipe[1:]]
-    other = writes or any(w for _words, w in pipe[1:])
-    other |= any(not w or w[0] not in FILTERS or _changes(w[0], w[1:]) for w in later)
+    later = [[w[0].rsplit("/", 1)[-1], *w[1:]] if (w := _plain(c[0])) else [""] for c in pipe[1:]]
+    hidden = any(c[1] for c in pipe)
+    also = any(c[2] for c in pipe) or any(
+        w[0] not in FILTERS or _changes(w[0], w[1:]) for w in later
+    )
     name, rest = words[0].rsplit("/", 1)[-1], words[1:]
     if name in QUIET:
-        if any(SHOWN in w for w in rest) and name in ("echo", "printf"):
+        if (
+            name in ("echo", "printf")
+            and not hidden
+            and any(SHOWN in w or held & set(re.findall(r"\w+", w)) for w in rest)
+        ):
             return Look("mixed", part=0.5)  # it may show a file: who knows
-        return Look() if other else None
-    if name == "git":
+        return Look() if hidden or also else None
+    searched = name == "git"  # without a file it looks at the whole repository
+    if searched:
         while rest and rest[0].startswith("-"):
             rest = rest[2 if rest[0] in GIT_OPTIONS else 1 :]
-        if not rest or rest[0] not in LOOK_GIT:
+        if not rest or rest[0] not in LOOK_GIT or _changes(name, rest):
             return Look()
         name, rest = ("grep" if rest[0] == "grep" else name), rest[1:]
     elif name not in LOOK_COMMANDS:
         return Look()
-    if other or _changes(name, rest):
+    if hidden or _changes(name, rest):
         return Look()
-    paths = [w for w in rest if not w.startswith("-")]
-    if name in PATTERN_FIRST:
-        paths = paths[1:]
-    if not paths and name in STDIN and not any(re.match(r"-\w*[rR]|--recursive", w) for w in rest):
+    paths = _paths(name, rest)
+    recursive = any(re.match(r"-\w*[rR]|--recursive", w) for w in rest)
+    if not paths and name in STDIN and not (searched or recursive):
         return Look()  # it shows what it is given, and no file
+    if also:
+        return Look("mixed", part=0.5)
     whole = (
         name in ("cat", "bat") and not later and bool(paths) and all(map(CODE_PATH.search, paths))
     )
@@ -220,7 +292,8 @@ def look(name: str, given) -> Look:
     if words is None:  # cannot be read: at most mixed
         known = any(re.search(rf"(?:^|[;&|\n(]\s*){c}\b", command) for c in LOOK_COMMANDS)
         return Look("mixed" if known else "")
-    found = [got for pipe in _pipelines(words) if (got := _one(pipe)) is not None]
+    held = {m[1] for w in words if (m := re.match(r"(\w+)=.*" + re.escape(SHOWN), w))}
+    found = [got for pipe in _pipelines(words) if (got := _one(pipe, held)) is not None]
     kinds = {got.kind for got in found}
     if not kinds - {""}:
         return Look()
@@ -361,7 +434,9 @@ def _charge(res, w, repeats, token_size) -> dict:
         said = sum(tokens for _names, tokens in wrote_words)
         for names, tokens in wrote_words:
             for name, weight in names.items():
-                got[name][1] += tokens * min(1.0, u["output"] / said) * w["output"] * weight
+                got[name][1] += (
+                    tokens * (min(1.0, u["output"] / said) if said else 0.0) * w["output"] * weight
+                )
     return got
 
 
@@ -451,7 +526,9 @@ def _navigation(files, rep, w, harnesses) -> dict:
             "UNAVAILABLE" if none else rep[side]["status"],
         )
     units = rep["lead"]["units"] + rep["subagents"]["units"]
-    every = _nav_side(sums["all"], units, "")
+    # of a side whose files could all not be read nothing is known, and so nothing of the whole
+    known = not any(rep[side]["status"] == "UNAVAILABLE" for side in ("lead", "subagents"))
+    every = _nav_side(sums["all"], units if known else 0, "")
     out |= {k: v for k, v in every.items() if k not in ("status", "units")}
     # a side without transcripts may be a side without agents; one that could not be read is a gap
     read = rep["lead"]["files"] + rep["subagents"]["agents"]
