@@ -2127,7 +2127,7 @@
 # ---
 # name: test_help[ddflow job run]
   '''
-  usage: ddflow job run [-h] [--log LOG] [--cwd CWD] item command
+  usage: ddflow job run [-h] [--log LOG] [--cwd CWD] [--again] item command
   
   positional arguments:
     item
@@ -2137,6 +2137,7 @@
     -h, --help  show this help message and exit
     --log LOG   output file (default .ddflow/local/jobs/)
     --cwd CWD   default: the item's worktree, else the repo
+    --again     start a second copy of a command that runs or just ran
   
   '''
 # ---
