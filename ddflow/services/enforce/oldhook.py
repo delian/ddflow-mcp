@@ -126,45 +126,28 @@ def _code(text: str) -> list[str]:
     return [x for x in text.splitlines() if x.strip() and not x.lstrip().startswith("#")]
 
 
-#: The end of a line that takes the next command as its other half.
-_JOINS = re.compile(r"(?:&&|\|&?)\s*\\?\s*(?:#.*)?$")
-
-
-#: What an emptied block gets where `:` would go on for ever: ddflow's line ended the script.
-_LOOPS = re.compile(r"(?:^|[\s;])(do|while)\s*(?:#.*)?$")
-_ENDS = {"do": "break", "while": "false"}
+#: A line up to its comment: a `#` in quotes, after a backslash or within a word begins none.
+_UNCOMMENTED = re.compile(r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|(?<=[^\s;&|()])#|[^#'"\\])*\\?""")
 #: The end of a last line that may want more: only then is the shell asked when nothing follows.
-_WANTS = re.compile(r"(?:[(){&|!\\]|(?:^|[\s;])(?:then|do|else|elif|if|while|until))\s*(?:#.*)?$")
+_WANTS = re.compile(r"(?:[(){&|!]|(?:^|[\s;])(?:then|do|else|elif|if|while|until))\s*(?:#.*)?$")
 
 
 def goes_on(text: str) -> bool:
     """Whether the last line ends in a backslash that joins the next one to it; in a comment none does."""
-    line = text.removesuffix("\n")
-    if re.match(r"\s*#", line.rpartition("\n")[2]):
-        return False
-    return (len(line) - len(line.rstrip("\\"))) % 2 == 1
+    line = text.removesuffix("\n").rpartition("\n")[2]
+    joins = (len(line) - len(line.rstrip("\\"))) % 2 == 1
+    return joins and _UNCOMMENTED.match(line)[0] == line
 
 
 def without(before: str, after: str) -> str:
-    """The hook once ddflow's lines between ``before`` and ``after`` are gone, and never one that the
-    shell refuses. Where a person's line waited for ddflow's as its other half, `(exit $?)` takes the
-    place and changes no answer; where it ended in a backslash, an empty comment ends it, as ddflow's
-    did: so what follows is not joined to it. A block or function that held nothing else gets a `:`, a
-    loop what ends it. Raises `CannotCheck`; the shell is asked only where commands could be joined or
-    missed."""
-    code, rest = _code(before), before + after
+    """The hook once ddflow's lines between ``before`` and ``after`` are gone. Only where ``before`` is a
+    whole script by itself: then nothing is left empty, joined or run again. Inside a command or a block
+    of a person's only they know what belongs there instead. Raises `CannotCheck`, for that too."""
+    code = _code(before)
     if not code or not (_code(after) or _WANTS.search(code[-1])):
-        return rest
-    loop = _LOOPS.search(code[-1])
-    if _JOINS.search(code[-1]) and not _parses(before):
-        fills = ["(exit $?)"]
-    elif goes_on(before):
-        fills = [" #"]
-    elif _parses(rest):
-        return rest
-    else:
-        fills = [_ENDS[loop[1]] if loop else ":", "{ :; }"]
-    for fill in fills:
-        if _parses(filled := f"{before}{fill}\n{after}"):
-            return filled
-    raise CannotCheck("without ddflow's lines it does not parse")
+        return before + after
+    if goes_on(before) or not _parses(before):
+        raise CannotCheck(
+            "ddflow's lines stand inside a command or block of yours: take them out by hand"
+        )
+    return before + after

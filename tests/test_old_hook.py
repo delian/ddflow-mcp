@@ -178,6 +178,18 @@ def test_ddflows_line_above_the_marker_is_a_persons_and_their_last_line_decides(
     assert proc.run([str(hook)], cwd=repo).returncode == 1
 
 
+def _left_alone(repo: Path, text: str, installs: int = 0) -> None:
+    """Uninstall says ddflow's lines must be taken out by hand, and changes no byte."""
+    hook = _hook(repo)
+    hook.write_text(text)
+    for _ in range(installs):
+        E.install(repo)
+    was = hook.read_bytes()
+    said = E.uninstall(repo)
+    assert "REFUSED" in said and "by hand" in said, said
+    assert hook.read_bytes() == was
+
+
 @pytest.mark.parametrize("installs", [0, 1])
 @pytest.mark.parametrize(
     ("opens", "closes"),
@@ -186,34 +198,46 @@ def test_ddflows_line_above_the_marker_is_a_persons_and_their_last_line_decides(
         ("if true; then\n  :\nelse  # not here", "fi"),
         ("for x in 1; do\n", "done"),
         ('if [ "x # y" = "x # y" ]; then', "fi"),
-        ("if [ 'x # y' = x\\ \\#\\ y ]; then  # it's so", "fi"),
         ("if [ x#y = x#y ]; then", "fi"),
         ("if", "then :; fi"),
-        ("if false; then :; elif", "then :; fi"),
         ("until", "do :; done"),
         ("while true; do", "done"),
-        ("until false; do  # again", "done"),
-        ("while true\ndo", "done"),
-        ("while", "do :; done"),
+        ("while true", "do make mine; done"),
+        ("until false", "do make mine; done"),
         ("#!/bin/bash\nfunction check {", "}"),
         ("check() {", "}"),
+        ("check()", "check"),
         ("(", ")"),
-        ("true &&", "true"),
         ("case $RUN in\n1)", ";;\nesac"),
+        ("true &&", "true"),
+        ("true ||", "make check"),
+        ("false || # why", "make check"),
+        ("true ||\\", "make check"),
+        ("echo a \\", "make check"),
+        ("echo >", "make check"),
+        ("cat <<'EOF' && echo 'a", "b'"),
+        ("#!/bin/bash\nprintf 'mine\\n' |&", "cat"),
+        ("#!/bin/ash\nif true; then", "fi"),
     ],
 )
-def test_a_block_that_held_only_ddflows_line_still_parses(repo, opens, closes, installs):
-    hook = _hook(repo)
-    ours = f"{E.HOOK_MARKER}\n{OLD_LINES[0]}"
+def test_ddflows_lines_inside_a_command_or_block_are_left_to_the_person(
+    repo, opens, closes, installs, monkeypatch
+):
+    """Nothing ddflow could put there is sure to be right: an empty block does not parse, a loop may
+    go on for ever, and what follows may hang on what was before. The |& case is the regression for
+    B-hooks-uninstall-joins-after-bash-pipe-both."""
+    real = oldhook.which
+    monkeypatch.setattr(
+        oldhook, "which", lambda c: real("sh") if Path(c).name == "ash" else real(c)
+    )
     shebang = "" if opens.startswith("#!") else "#!/bin/sh\n"
-    hook.write_text(f"{shebang}{opens}\n{ours}\n{closes}\necho reached\n")
-    for _ in range(installs):
-        E.install(repo)
-    E.uninstall(repo)
-    hook.chmod(0o755)
-    ran = proc.run([str(hook)], cwd=repo, capture_output=True, text=True, timeout=20)
-    assert (ran.returncode, ran.stdout, ran.stderr) == (0, "reached\n", "")
-    assert "ddflow" not in hook.read_text()
+    _left_alone(repo, f"{shebang}{opens}\n{E.HOOK_MARKER}\n{OLD_LINES[2]}\n{closes}\n", installs)
+
+
+@pytest.mark.parametrize("line", OLD_LINES[2:])
+@pytest.mark.parametrize("opens", ["check()", "true &&"])
+def test_a_command_that_waits_for_ddflows_line_as_the_last_is_left_alone(repo, line, opens):
+    _left_alone(repo, f"#!/bin/sh\n{opens}\n{E.HOOK_MARKER}\n{line}\n")
 
 
 @pytest.mark.parametrize("installs", [0, 1])
@@ -265,14 +289,12 @@ def test_ddflows_lines_are_known_when_a_person_indented_them(repo, line, install
     """Regression for B-hooks-indented-marker-half-known."""
     hook = _hook(repo)
     comment = E.hooks._PRE_COMMIT.splitlines()[2]
-    hook.write_text(
-        f"#!/bin/sh\nif true; then\n  make a\n  {E.HOOK_MARKER}\n\t{comment}\n    {line}\nfi\n"
-    )
+    hook.write_text(f"#!/bin/sh\n  make a\n  {E.HOOK_MARKER}\n\t{comment}\n    {line}\n  make b\n")
     for _ in range(installs):
         E.install(repo)
         assert line not in hook.read_text()
     assert "removed the ddflow pre-commit hook" in E.uninstall(repo)
-    assert hook.read_text() == "#!/bin/sh\nif true; then\n  make a\nfi\n"
+    assert hook.read_text() == "#!/bin/sh\n  make a\n  make b\n"
 
 
 @pytest.mark.parametrize("first", ["#!/bin/sh\n", ""])
@@ -283,42 +305,6 @@ def test_a_hook_that_only_names_the_marker_is_not_said_to_be_removed(repo, first
     hook.write_text(text)
     said = E.uninstall(repo)
     assert "REFUSED" in said and "removed the" not in said and hook.read_text() == text
-
-
-def test_what_follows_is_not_joined_to_a_bash_pipe_of_both_outputs(repo):
-    """Regression for B-hooks-uninstall-joins-after-bash-pipe-both."""
-    hook = _hook(repo)
-    hook.write_text(f"#!/bin/bash\nprintf 'mine\\n' |&\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\ncat\n")
-    E.uninstall(repo)
-    hook.chmod(0o755)
-    ran = proc.run([str(hook)], cwd=repo, input="own\n", capture_output=True, text=True)
-    assert (ran.stdout, ran.returncode) == ("own\n", 0)
-
-
-@pytest.mark.parametrize("installs", [0, 1])
-@pytest.mark.parametrize(
-    ("joins", "code"),
-    [
-        ("true ||", 1),
-        ("false &&", 1),
-        ("true || # why", 1),
-        ("true \\", 1),
-        ("true ||\\", 1),
-        ("if true; then true ||", 1),
-        ("if true; then false ||\n\n", 1),
-    ],
-)
-def test_what_follows_ddflows_line_is_not_joined_to_what_was_before_it(repo, joins, code, installs):
-    """`lint || <ddflow>` and then a check: without ddflow's line the check must not hang on lint."""
-    hook = _hook(repo)
-    end = "\nfi" if joins.startswith("if") else ""
-    hook.write_text(f"#!/bin/sh\n{joins}\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\necho ran; false{end}\n")
-    for _ in range(installs):
-        E.install(repo)
-    E.uninstall(repo)
-    hook.chmod(0o755)
-    ran = proc.run([str(hook)], cwd=repo, capture_output=True, text=True)
-    assert (ran.stdout, ran.returncode, ran.stderr) == ("ran\n", code, "")
 
 
 def test_ddflows_guard_goes_when_a_person_wrote_below_it(repo):
@@ -474,9 +460,9 @@ def test_any_byte_of_an_old_hook_that_is_not_utf8_is_left_alone(repo, where):
 @pytest.mark.parametrize("line", OLD_LINES)
 def test_a_hook_without_a_shebang_gets_none_from_uninstall(repo, line):
     hook = _hook(repo)
-    hook.write_text(f"if true; then\n{E.HOOK_MARKER}\n{line}\nfi\nmake mine\n")
+    hook.write_text(f"make a\n{E.HOOK_MARKER}\n{line}\nmake mine\n")
     E.uninstall(repo)
-    assert hook.read_text() == "if true; then\n:\nfi\nmake mine\n"
+    assert hook.read_text() == "make a\nmake mine\n"
     hook.write_text(f"{E.HOOK_MARKER}\n{line}\nmake mine\n")
     E.install(repo)
     assert hook.read_text().startswith("#!/bin/sh\n# ddflow:begin")
@@ -502,7 +488,11 @@ def test_a_hook_whose_rest_cannot_be_checked_is_left_alone(repo, installs, fails
     else:
         monkeypatch.setattr(oldhook.proc, "run", none)
     said = E.uninstall(repo)
-    assert "REFUSED" in said and "could not check" in said and hook.read_text() == was
+    assert (
+        "REFUSED" in said
+        and ("no answer" in said or "there is no" in said or "timed out" in said)
+        and hook.read_text() == was
+    )
 
 
 @pytest.mark.parametrize("mine", ["", "# only a comment\n", "make mine\n"])
@@ -520,44 +510,6 @@ def test_a_comment_that_names_the_region_is_not_its_begin(repo):
     hook = _unmarked(repo, mine)
     E.uninstall(repo)
     assert hook.read_text() == f"#!/bin/sh\n{mine}"
-
-
-@pytest.mark.parametrize("installs", [0, 1])
-def test_a_line_that_waits_for_ddflows_as_the_last_still_parses(repo, installs):
-    hook = _hook(repo)
-    hook.write_text(f"#!/bin/sh\ntrue &&\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\n")
-    for _ in range(installs):
-        E.install(repo)
-    E.uninstall(repo)
-    hook.chmod(0o755)
-    ran = proc.run([str(hook)], cwd=repo, capture_output=True, text=True)
-    assert (ran.returncode, ran.stderr) == (0, "")
-
-
-@pytest.mark.parametrize("installs", [0, 1])
-@pytest.mark.parametrize("line", OLD_LINES[2:])
-@pytest.mark.parametrize("calls", ["", "check\necho reached\n"])
-def test_a_function_whose_body_was_ddflows_line_still_parses(repo, line, calls, installs):
-    """A launcher with `if` is a whole command, so it can be a function's body without braces."""
-    hook = _hook(repo)
-    hook.write_text(f"#!/bin/sh\ncheck()\n{E.HOOK_MARKER}\n{line}\n{calls}")
-    for _ in range(installs):
-        E.install(repo)
-    E.uninstall(repo)
-    assert "ddflow" not in hook.read_text()
-    hook.chmod(0o755)
-    ran = proc.run([str(hook)], cwd=repo, capture_output=True, text=True, timeout=20)
-    assert (ran.returncode, ran.stderr) == (0, "")
-    assert ran.stdout == ("reached\n" if calls else "")
-
-
-def test_uninstall_never_writes_a_script_the_shell_refuses(repo):
-    """Nothing that fits in the gap makes this one parse: it was broken before."""
-    hook = _hook(repo)
-    was = f"#!/bin/sh\nif true; then\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\nmake mine )\n"
-    hook.write_text(was)
-    said = E.uninstall(repo)
-    assert "REFUSED" in said and "does not parse" in said and hook.read_text() == was
 
 
 @pytest.mark.parametrize("act", ["install", "uninstall"])
@@ -601,18 +553,6 @@ def test_a_comment_that_ends_in_a_backslash_joins_nothing(repo):
     E.install(repo)
     E.uninstall(repo)
     assert hook.read_text() == "#!/bin/sh\n# C:\\\n: mine\n: # C:\\\n"
-
-
-@pytest.mark.parametrize("shell", ["ash", "mksh", "yash"])
-def test_a_hook_for_any_kind_of_sh_is_checked(repo, shell, monkeypatch):
-    real = oldhook.which
-    monkeypatch.setattr(
-        oldhook, "which", lambda c: real("sh") if Path(c).name == shell else real(c)
-    )
-    hook = _hook(repo)
-    hook.write_text(f"#!/bin/{shell}\nif true; then\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\nfi\n")
-    E.uninstall(repo)
-    assert hook.read_text() == f"#!/bin/{shell}\nif true; then\n:\nfi\n"
 
 
 @pytest.mark.parametrize("names", ["as a line", "in a command"])

@@ -4,5 +4,5 @@
 kind = "feature"
 key = "old-hook-own-lines"
 why = "A git hook that ddflow wrote before it marked its own region was taken as wholly ddflow's, so lines a person had added to it were deleted without a copy or a word (bug B-hooks-install-deletes-own-lines-of-old-hook)."
-effect = "`ddflow hooks install` and `ddflow hooks uninstall` now take only the lines ddflow generated from such a hook; everything else stays, and the original is copied to `.ddflow/backups/` first; the answer says where. A hook with such lines in bytes that are not UTF-8 is refused and left as it is."
+effect = "`ddflow hooks install` and `ddflow hooks uninstall` now take only the lines ddflow generated from such a hook; everything else stays, and the original is copied to `.ddflow/backups/` first; the answer says where. A hook with such lines in bytes that are not UTF-8 is refused and left as it is, and `hooks uninstall` does the same where ddflow's lines stand inside a command or block of yours."
 impact = "additive"

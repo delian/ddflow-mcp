@@ -459,7 +459,7 @@ def uninstall(repo: Path) -> str:
             continue
         except CannotCheck as exc:
             out.append(
-                f"REFUSED: could not check that the rest of {hook} is a valid script ({exc}); "
+                f"REFUSED: could not take ddflow's lines out of {hook} safely ({exc}); "
                 f"leaving it alone"
             )
             continue

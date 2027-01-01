@@ -1533,7 +1533,9 @@ part that matters.
   ddflow's that runs the check, the region goes below yours, and a failing last line of yours
   still refuses the commit. One that cannot be copied, or has bytes that are not UTF-8, is
   refused and left as it is. `hooks uninstall` removes the region, or from such an older hook
-  ddflow's lines in the same way, and leaves your own lines.
+  ddflow's lines in the same way, and leaves your own lines. Where they stand inside a command or
+  block of yours (`if ... then`, a loop, after `&&`) it leaves the hook as it is and says so, as only
+  you know what belongs there instead.
 * **Hooks find ddflow when they run, and fail open.** The git hooks and the Claude
   hook commands record the launcher that installed them, but try it only first: if that
   script or interpreter no longer exists or is no longer executable (a deleted venv, an uninstalled tool, a removed
