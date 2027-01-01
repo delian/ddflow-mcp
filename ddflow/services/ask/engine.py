@@ -329,9 +329,20 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
         return dict(get(_state(log), ask_id) or {})
 
 
-def _check_answerable(row, actor, outcome, digest, code, text, now, proven=False) -> None:
+def _check_question(row, outcome: str, text: str, proven: bool) -> None:
     """``proven``: the channel keeps a proof of the person's own words, which may then answer a
     question with options too, as what they are (outcome `ANSWERED_WORD`), never as an option."""
+    words = outcome == ANSWERED_WORD and bool(text)
+    if row["options"]:
+        own_words = proven and words and text not in row["options"]
+        if outcome not in row["options"] and not own_words:
+            raise AskRefused(f"{row['id']} is answered with one of: {', '.join(row['options'])}")
+    elif not words:
+        # free text goes in `text` (redacted in the log), never in the compared `outcome`
+        raise AskRefused(f"{row['id']} takes free text: outcome '{ANSWERED_WORD}' and the text")
+
+
+def _check_answerable(row, actor, outcome, digest, code, text, now, proven) -> None:
     ask_id = row["id"]
     state = status(row, now)
     if state == EXPIRED:
@@ -350,13 +361,8 @@ def _check_answerable(row, actor, outcome, digest, code, text, now, proven=False
                 f"{ask_id} is of digest {row['digest']}, not {digest or 'none given'}: "
                 "look at what is being approved and present its digest"
             )
-    elif row["options"]:
-        own_words = proven and outcome == ANSWERED_WORD and text and text not in row["options"]
-        if outcome not in row["options"] and not own_words:
-            raise AskRefused(f"{ask_id} is answered with one of: {', '.join(row['options'])}")
-    elif outcome != ANSWERED_WORD or not text:
-        # free text goes in `text` (redacted in the log), never in the compared `outcome`
-        raise AskRefused(f"{ask_id} takes free text: outcome '{ANSWERED_WORD}' and the text")
+    else:
+        _check_question(row, outcome, text, proven)
     if row["code_hash"] and actor.source != "terminal":
         if not code or not hmac.compare_digest(token_hash(code), row["code_hash"]):
             raise AskRefused(f"{ask_id} needs the one-time code it was sent with")

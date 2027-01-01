@@ -539,7 +539,7 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
     if row.get("type") == E.QUESTION:
         if row.get("opened_window"):  # a question offers no window
             return False
-        recorded = (row.get("outcome"), row.get("answer"))
+        recorded = (row.get("outcome"), row.get("answer") or "")
         return any(
             _proves(h, row.get("proof"), cfg) and _said(row, h) == recorded
             for h in find_all(cfg, row)

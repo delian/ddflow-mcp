@@ -203,7 +203,8 @@ def not_their_words(row: dict[str, Any], answer: str, offered: tuple[str, ...] |
     if answer in offered:
         return f"{answer!r} is a label the dialog had and {qid} does not offer; {again}"
     if row["options"] and sorted(offered) != sorted(map(str, row["options"])):
-        return f"the dialog for {qid} had other options than the question; {again}"
+        offers = ", ".join(map(str, row["options"]))
+        return f"the dialog for {qid} had other options than it offers ({offers}); {again}"
     return ""
 
 
