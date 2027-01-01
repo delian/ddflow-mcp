@@ -214,7 +214,7 @@ def test_rows_that_the_bound_dropped_are_told(repo, monkeypatch):
 
 def test_no_refused_command_line_reaches_the_event_log(repo):
     """The operator chose a local file: the log is pushed, and a command can name a host."""
-    _keep(repo, AS.Refusal(BEFORE, LANE, "x", "y"))
+    _keep(repo, AS.Refusal(BEFORE, LANE, "ddflow x", "y"))
     _keep(repo, AS.Refusal(LATER, LANE, "ddflow merge T1 --note secret-host", "no"))
     assert "secret-host" in _text(repo)
     assert lifecycle.stop(repo, agent=LANE).exit == 0

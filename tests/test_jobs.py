@@ -243,7 +243,7 @@ def test_two_launches_in_one_second_do_not_share_a_log(repo):
     _project(repo, "T", claim=False)
     run_cli(repo, "claim", "T", "--no-worktree", agent="w")
     # In-process and back to back: two CLI calls never land in the same second.
-    logs = {AJ.job_run(repo, "T", "true", agent="w").data["log"] for _ in range(2)}
+    logs = {AJ.job_run(repo, "T", "true", agent="w", again=True).data["log"] for _ in range(2)}
     assert len(logs) == 2, "two jobs wrote one log"
 
 
