@@ -222,21 +222,27 @@ def _read_hook(hook: Path) -> tuple[str, bool]:
 
 
 def _generated(name: str) -> re.Pattern[str]:
-    """The line of hook ``name`` that runs its check, in each form ddflow has written it; each ends the
-    script. Every word of it is fixed but the paths: one with anything else in it is a person's."""
+    """The line of hook ``name`` that runs its check, for `fullmatch`: each form ddflow wrote before it
+    marked a region, and no later one, which always stands in a region. Each ends the script. All of it
+    is fixed but the paths: a line with anything else in it is a person's."""
     check = rf'hooks {_CHECK_FOR[name]} "\$@"'
-    quoted = r'"(?:[^"$`\\]|\\.)*"'
-    shell = """(?:'[^']*'|"'")+"""  # what shlex.quote makes, an apostrophe in it included
-    env = rf"(PYTHONSAFEPATH=1 )?(PYTHONPATH=({quoted}|{shell}|[\w@%+=:,./-]*) )?"
-    call = rf'{env}exec ("[^"$`]*/ddflow"|{quoted}( -P)? -m ddflow) {check}'
-    found = rf"\[ -x {quoted} \]( && \[ -f {quoted} \])?"
-    on_path = rf"elif command -v ddflow >/dev/null 2>&1; then {env}exec ddflow {check}; "
+    script = rf'exec "[^"$`]*/ddflow" {check}'
+    source = (
+        r'PYTHONPATH="[^"$`]+\$\{PYTHONPATH:\+:\$PYTHONPATH\}" '
+        rf'exec "[^"$`]+" -m ddflow {check}'
+    )
     notice = re.escape(
         "'ddflow: not found (the launcher recorded in this hook no longer exists and none is on PATH), "
         "so this check was skipped. Install ddflow, then run: ddflow hooks install'"
     )
-    missing = rf"else echo {notice} >&2; exit 0; fi"
-    return re.compile(rf"({call}|if {found}; then {call}; ({on_path})?{missing})\s*")
+    found = (
+        rf'(\[ -x "[^"$`]+" \]; then {script}'
+        rf'|\[ -x "[^"$`]+" \] && \[ -f "[^"$`]+/ddflow/__init__\.py" \]; then {source})'
+    )
+    on_path = f"elif command -v ddflow >/dev/null 2>&1; then exec ddflow {check}"
+    return re.compile(
+        rf"({script}|{source}|if {found}; {on_path}; else echo {notice} >&2; exit 0; fi)\s*"
+    )
 
 
 #: Put below a person's last line where that line was the end of the script: ddflow's line comes after

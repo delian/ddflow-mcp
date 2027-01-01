@@ -51,13 +51,22 @@ def test_a_hook_written_before_regions_existed_is_ours_and_is_upgraded(repo):
     assert "ddflow:begin hooks/pre-commit" in hook.read_text()
 
 
+_SCRIPT = 'exec "/opt/o\'connor @1/ddflow" hooks check-commit "$@"'
+_SOURCE = (
+    'PYTHONPATH="/my src${PYTHONPATH:+:$PYTHONPATH}" '
+    'exec "/usr/bin/python3" -m ddflow hooks check-commit "$@"'
+)
+_ELSE = (
+    'elif command -v ddflow >/dev/null 2>&1; then exec ddflow hooks check-commit "$@"; '
+    "else echo 'ddflow: not found (the launcher recorded in this hook no longer exists and none is on "
+    "PATH), so this check was skipped. Install ddflow, then run: ddflow hooks install' >&2; exit 0; fi"
+)
+#: Every form ddflow wrote before regions (cf228e4381 to 3220cb085a), from a script and from a source tree.
 OLD_LINES = [
-    'PYTHONSAFEPATH=1 PYTHONPATH=/tmp/a@b%c=d,e exec "/opt/ddflow" hooks check-commit "$@"',
-    """PYTHONSAFEPATH=1 PYTHONPATH='/tmp/o'"'"'connor/lib' exec "/opt/ddflow" hooks check-commit "$@\"""",
-    'exec "/usr/bin/python3" -m ddflow hooks check-commit "$@"',
-    'exec "/opt/ddflow" hooks check-commit "$@"',
-    'PYTHONPATH="/src" exec "/usr/bin/python3" -m ddflow hooks check-commit "$@"',
-    'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo \'ddflow: not found (the launcher recorded in this hook no longer exists and none is on PATH), so this check was skipped. Install ddflow, then run: ddflow hooks install\' >&2; exit 0; fi',
+    _SCRIPT,
+    _SOURCE,
+    f'if [ -x "/opt/o\'connor @1/ddflow" ]; then {_SCRIPT}; {_ELSE}',
+    f'if [ -x "/usr/bin/python3" ] && [ -f "/my src/ddflow/__init__.py" ]; then {_SOURCE}; {_ELSE}',
 ]
 
 
@@ -121,6 +130,7 @@ def test_a_persons_own_call_of_the_check_still_runs_what_follows_it(repo):
         'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo $(make mine) >&2; exit 0; fi',
         'PYTHONSAFEPATH=1 PYTHONPATH= PYTHONPATH=/custom exec "/opt/ddflow" hooks check-commit "$@"',
         """if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo 'ddflow: not found (call Ann), so this check was skipped. Install ddflow, then run: my setup' >&2; exit 0; fi""",
+        OLD_LINES[0] + ' || { echo "ddflow check failed" >&2; exit 1; }',
         'PYTHONWARNINGS=error exec "/opt/ddflow" hooks check-commit "$@"',
         'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo gone >&2; exit 0; fi',
         'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo \'call Ann\' >&2; exit 0; fi',
@@ -137,10 +147,11 @@ def test_a_persons_own_launcher_in_place_of_ddflows_stays(repo, mine):
     assert mine in hook.read_text()
 
 
-@pytest.mark.parametrize("name", ["pre-commit", "commit-msg"])
-def test_the_line_ddflow_writes_today_is_known_as_its_own(repo, name):
-    template, line = E.hooks._hooks()[name]
-    hook = _hook(repo, name)
+@pytest.mark.parametrize("line", OLD_LINES)
+def test_an_old_commit_msg_hook_is_known_by_its_own_check(repo, line):
+    template, _ = E.hooks._hooks()["commit-msg"]
+    hook = _hook(repo, "commit-msg")
+    line = line.replace("check-commit", "check-msg")
     hook.write_text(template.format(marker=E.HOOK_MARKER, invocation=line))
     assert f"removed {hook}" in E.uninstall(repo) and not hook.exists()
 
