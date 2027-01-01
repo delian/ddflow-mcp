@@ -225,7 +225,29 @@ def test_dot_root_still_splits_subagents(proj, monkeypatch):
         ("grep FAILED .ddflow/local/jobs/a.log", "output"),
         ("grep -n foo a.py 2>&1 | head -3", "code"),
         ("command ls src; env X=1 cat a.py >&2", "code"),
-        ("mkdir -p d && n=$(wc -l $(git ls-files)) ; cat a.py || exit 1", "code"),
+        ("n=$(wc -l $(git ls-files)) ; cat a.py || exit 1", "code"),
+        ("timeout -s KILL 5 cat a.py", "code"),
+        ("timeout --foreground 5 cat a.py", "code"),
+        ("git --no-pager -C /x show abc:a.py", "code"),
+        ("git grep needle -- docs/a.md", "docs"),
+        ("cat<a.py", "code"),
+        ("# first look\nls src\n  # then\ncat a.py", "code"),
+        ("cat a.py 2>/dev/null >&1 | sort | uniq -c", "code"),
+        ("grep -n 'a > b' a.py", "code"),
+        ("cat <<'EOF-1'\ncat a.py\nEOF-1", ""),
+        # what does something else as well is mixed, and what only does something else is none
+        ("mkdir -p d && cat a.py", "mixed"),
+        ("cat a.py; rm a.py", "mixed"),
+        ("source v/bin/activate && cat a.py", "mixed"),
+        ("cat a.py > b.py", ""),
+        ("git show HEAD:a.py > /tmp/a.py", ""),
+        ("cat a.py 2>err", ""),
+        ("cat a.sh | sh", ""),
+        ("grep -rl x src | xargs sed -i s/x/y/", ""),
+        ("cat a.py | tee b.py", ""),
+        ("find . -name '*.pyc' -delete", ""),
+        ("find . -name '*.py' -exec rm {} +", ""),
+        ('echo "$(cat a.py)"', "mixed"),
         ("x=$(grep foo a.py)", ""),
         ("cat a.py; pytest -q", "mixed"),
         ("pytest -q | tail -3", ""),
@@ -359,7 +381,7 @@ def test_lead_and_subagents_are_apart_and_never_more_than_all(tmp_path):
         parts = [c["share"] for c in nav[side]["classes"].values()]
         assert 0 < sum(parts) <= 1
     assert nav["share"] == pytest.approx(nav["lead"]["share"])
-    assert nav["agent_types"]["x-researcher"]["agents"] == 1
+    assert nav["agent_types"]["explorer"]["agents"] == 1
 
 
 def test_an_unchanged_file_read_again_is_counted_within_and_across_agents(tmp_path):
@@ -419,21 +441,27 @@ def test_navigation_prints_no_text_name_or_path(proj, tmp_path):
     d = tmp_path / "n"
     d.mkdir()
     _nav_file(d / "secret-stem.jsonl")
-    for text in (TR.render_text(TR.build_report(d)), json.dumps(_nav(d))):
-        assert "a.py" not in text and "/x/" not in text
-    assert "a.py" not in json.dumps(_nav(d)) and "secret-stem" not in json.dumps(_nav(d))
+    sub = d / "secret-stem" / "subagents"
+    sub.mkdir(parents=True)
+    _nav_file(sub / "agent-1.jsonl", first="s")
+    (sub / "agent-1.meta.json").write_text(json.dumps({"agentType": "secret-type"}))
+    shown = TR.render_text(TR.build_report(d)).split("navigation")[1].split("top agents")[0]
+    for text in (shown, json.dumps(_nav(d))):
+        assert not [w for w in ("a.py", "/x/", "secret") if w in text]
+    assert _nav(d)["agent_types"]["other"]["agents"] == 1
 
 
 def test_an_unread_harness_and_an_unread_file_are_unavailable_and_never_zero(tmp_path):
     _nav_file(tmp_path / "lead.jsonl")
     (tmp_path / "bad.jsonl").write_text("not json\n")
     nav = _nav(tmp_path, harnesses={"other": tmp_path / "nowhere"})
-    assert nav["lead"]["status"] == "PARTIAL"
+    assert nav["lead"]["status"] == nav["status"] == "PARTIAL"
     assert nav["harnesses"] == {"other": "UNAVAILABLE"}
     empty = tmp_path / "none"
     empty.mkdir()
     nav = _nav(empty)
     assert nav["lead"]["status"] == nav["subagents"]["status"] == "UNAVAILABLE"
+    assert nav["status"] == "UNAVAILABLE"
     assert nav["share"] is None and nav["lead"]["share"] is None
     assert "UNAVAILABLE" in TR.render_text(TR.build_report(empty)).split("navigation")[1]
 
@@ -465,6 +493,24 @@ def test_a_call_that_paid_nothing_is_charged_nothing_and_loses_nothing(tmp_path)
     assert after["added"] == 400 and after["units"] == pytest.approx(before, rel=0.01)
 
 
+def _ids(path, *ids):
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    for n, row in enumerate(rows):
+        row["uuid"] = ids[n] if n < len(ids) else f"{path.stem}-{n}"
+    _write(path, rows)
+
+
+def test_only_a_transcript_that_one_other_holds_whole_is_a_copy(tmp_path):
+    """Not one whose entries are spread over two others, and not one that says more than its calls."""
+    for name, ids in (("a", "1 2 3 4 5 6"), ("b", "7 8 9 10 11 12"), ("c", "1 2 3 7 8 9")):
+        _nav_file(tmp_path / f"{name}.jsonl", first=name)
+        _ids(tmp_path / f"{name}.jsonl", *ids.split())
+    assert TR.build_report(tmp_path)["copies"] == 0
+    _nav_file(tmp_path / "d.jsonl", first="a")
+    _ids(tmp_path / "d.jsonl", *"1 2 3 4 5 other".split())
+    assert TR.build_report(tmp_path)["copies"] == 0
+
+
 def test_a_copy_of_a_transcript_counts_once(tmp_path):
     """The harness can keep an agent's transcript in two folders: half of the 2059 files of this project
     were such copies, and every sum was twice what was spent."""
@@ -481,9 +527,7 @@ def test_a_copy_of_a_transcript_counts_once(tmp_path):
     assert twice["copies"] == 1 and once["copies"] == 0
     assert twice["subagents"]["agents"] == 2
     assert twice["total_units"] == pytest.approx(2 * once["total_units"])
-    assert twice["navigation"]["agent_types"]["x-explorer"]["agents"] == 1, (
-        "the copy that says more"
-    )
+    assert twice["navigation"]["agent_types"]["explorer"]["agents"] == 1, "the copy that says more"
     assert "1 file(s)" in TR.render_text(twice)
 
 
@@ -519,3 +563,61 @@ def test_the_size_of_a_token_is_measured_from_what_the_context_grew(tmp_path):
     _growing(few / "a.jsonl", TR.MIN_SAMPLES - 1, 5000, 2000)
     nav = _nav(few)
     assert nav["bytes_per_token"] == TR.BYTES_PER_TOKEN and nav["measured"] is False
+
+
+def test_the_words_of_several_calls_never_cost_more_than_the_answer_did(tmp_path):
+    """Two looks in one answer were charged its whole output each."""
+    given = {"file_path": "/x/" + "a" * 400 + ".py"}
+    row = _call("m1", 0, name="Read", given=given, new=1000, out=100)
+    second = {"type": "tool_use", "id": "tu_m1b", "name": "Read", "input": {**given, "limit": 5}}
+    row["message"]["content"].append(second)
+    _write(tmp_path / "a.jsonl", [row])
+    assert _nav(tmp_path)["lead"]["classes"]["code"]["units"] == pytest.approx(100 * 5)
+
+
+def test_an_agent_that_said_nothing_has_no_report_of_zero(tmp_path):
+    sub = tmp_path / "s" / "subagents"
+    sub.mkdir(parents=True)
+    _nav_file(sub / "agent-1.jsonl")
+    (sub / "agent-1.meta.json").write_text(json.dumps({"agentType": "explorer"}))
+    assert _nav(tmp_path)["agent_types"]["explorer"]["report_tokens"] is None
+
+
+def test_the_price_of_a_cache_read_is_a_flag(tmp_path):
+    _nav_file(tmp_path / "a.jsonl")
+    cmd = [sys.executable, "-I", str(SCRIPT), str(tmp_path), "--json"]
+    both = [
+        json.loads(subprocess.run([*cmd, *more], capture_output=True, text=True, check=True).stdout)
+        for more in ([], ["--read-weight", "0.05"])
+    ]
+    assert both[1]["weights"]["read"] == 0.05 and both[1]["total_units"] < both[0]["total_units"]
+
+
+def test_a_report_is_what_the_agent_said_and_not_what_it_thought(tmp_path):
+    sub = tmp_path / "s" / "subagents"
+    sub.mkdir(parents=True)
+    last = _call("m1", 0, new=1000, out=300)
+    last["message"]["content"] = [
+        {"type": "text", "text": "r" * 400},
+        {"type": "thinking", "thinking": "t" * 4000},
+    ]
+    _write(sub / "agent-1.jsonl", [last])
+    (sub / "agent-1.meta.json").write_text(json.dumps({"agentType": "explorer"}))
+    assert _nav(tmp_path)["agent_types"]["explorer"]["report_tokens"] == 100
+
+
+def test_a_transcript_with_nothing_in_the_window_is_no_agent_of_it(tmp_path):
+    sub = tmp_path / "s" / "subagents"
+    sub.mkdir(parents=True)
+    _nav_file(sub / "agent-1.jsonl")
+    assert TR.build_report(tmp_path, until="2026-10-23")["subagents"]["agents"] == 1
+    assert TR.build_report(tmp_path, since="2026-10-24")["subagents"]["agents"] == 0
+
+
+def test_the_task_an_agent_was_given_is_not_its_report(tmp_path):
+    sub = tmp_path / "s" / "subagents"
+    sub.mkdir(parents=True)
+    brief = {"type": "user", "timestamp": _ts(0), "message": {"content": "b" * 4000}}
+    _write(sub / "agent-1.jsonl", [brief, _call("m1", 1, name="Write", given={"x": 1}, new=1000)])
+    (sub / "agent-1.meta.json").write_text(json.dumps({"agentType": "explorer"}))
+    assert _nav(tmp_path)["agent_types"]["explorer"]["report_tokens"] is None

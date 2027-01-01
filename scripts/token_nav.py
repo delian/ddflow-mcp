@@ -25,11 +25,21 @@ LOOK_TOOLS = ("Read", "Grep", "Glob", "LS", "NotebookRead", "LSP")
 LOOK_COMMANDS = tuple(
     "cat head tail less more nl sed awk grep egrep fgrep zgrep rg ag ack ls find fd tree wc bat".split()
 )
+STDIN = tuple(
+    "cat head tail less more nl sed awk grep egrep fgrep zgrep wc bat".split()
+)  # without a file
 LOOK_GIT = ("grep", "show", "ls-files", "ls-tree", "blame", "cat-file")
 QUIET = tuple(
     "cd echo printf export set unset true false : test [ [[ pwd date wait read sleep break continue exit"
-    " return local source . mkdir rm cp mv touch chmod kill trap shift disown".split()
+    " return local".split()
 )
+# What may follow in the pipe and still only shows what was read.
+FILTERS = tuple(
+    "head tail less more nl sed awk grep egrep fgrep rg sort uniq cut tr wc column tac paste fold cat jq".split()
+)
+GIT_OPTIONS = ("-C", "-c")  # before the subcommand, with a word of their own
+TIMEOUT_OPTIONS = ("-s", "--signal", "-k", "--kill-after")
+SHOWN = "$SHOWN"  # stands for what a `$(...)` printed
 WRAPPERS = (
     "command",
     "env",
@@ -54,7 +64,11 @@ MIN_SAMPLES = 30  # results from which the size of a token is measured
 SAMPLE_BYTES = 4_000  # a result at least this large, so that what comes with it does not matter
 IMAGE_TOKENS = 1_500  # what a picture costs, about; its base64 letters are not read as text
 NAV_KINDS = ("code", "docs", "output", "mixed")
-EXPLORER = re.compile(r"research|explor", re.I)  # the agent types whose reports are measured
+ROLES = (  # of agents, by words in the name of their type
+    ("explorer", r"research|explor"),
+    ("implementer", r"implement|coder|fixer"),
+    ("reviewer", r"review|critic"),
+)
 
 
 def _size(value) -> int:
@@ -87,65 +101,108 @@ def _kind_of(paths) -> str:
 
 def _tokens(command: str) -> list[str] | None:
     """The words of a shell command, its operators and line ends apart; None when a quote is open."""
-    command = re.sub(r"<<-?\s*(['\"]?)(\w+)\1(.*)\n(?:.*\n)*?\s*\2(?=\n|$)", r" <<HERE \3", command)
-    command = re.sub(r"\d*[<>]&[\d-]|&>>?", " ", command)  # not an `&` between two commands
+    command = re.sub(
+        r"(?<!<)<<-?\s*(['\"]?)([\w.-]+)\1(.*)\n(?:.*\n)*?\s*\2(?=\n|$)", r" \3", command
+    )  # a text given to the command
+    command = re.sub(r"(?m)^\s*#.*$", "", command)
     inner = 1
-    while inner:  # what a `$(...)` prints goes to the shell, not to the agent
-        command, inner = re.subn(r"\$\([^()]*\)", "X", command)
-    lexer = shlex.shlex(command.replace("\\\n", " "), posix=True, punctuation_chars=";&|()\n")
+    while inner:  # what it prints goes to the shell, and to the agent only if that is echoed
+        command, inner = re.subn(r"\$\([^()]*\)|`[^`]*`", SHOWN, command)
+    lexer = shlex.shlex(command.replace("\\\n", " "), posix=True, punctuation_chars=";&|()<>\n")
     lexer.whitespace, lexer.commenters = " \t\r", ""
+    lexer.whitespace_split = True  # only blanks and operators end a word, not `$` or `:`
     try:
         return list(lexer)
     except ValueError:
         return None
 
 
-def _stages(words: list[str]):
-    """The first command of each pipeline, as words, with whether something follows it in the pipe."""
+def _pipelines(words: list[str]):
+    """Each pipeline as its commands: (words, does it write its output somewhere else)."""
+    pipe: list[tuple[list[str], bool]] = []
     now: list[str] = []
-    piped = False
-    for word in [*words, ";"]:
-        if set(word) <= set(";&|()\n"):
-            pipe = word in ("|", "|&")
-            if now and not piped:
-                yield now, pipe
-            now, piped = [], pipe
-        else:
+    writes = False
+    rest = iter([*words, ";"])
+    for word in rest:
+        if not set(word) <= set(";&|()<>\n"):
             now.append(word)
+        elif set(word) & set("<>"):
+            target = next(rest, "")
+            if now and now[-1].isdigit() and ">" in word:  # `2>`
+                now.pop()
+            if word == "<":
+                now.append(target)
+            elif ">" in word and not (target.isdigit() or target in ("/dev/null", "-")):
+                writes = True
+        else:
+            if now:
+                pipe.append((now, writes))
+            now, writes = [], False
+            if word not in ("|", "|&"):
+                if pipe:
+                    yield pipe
+                pipe = []
 
 
-def _one(words: list[str], piped: bool) -> Look | None:
-    """What one command looks at; None for a word that does nothing."""
-    while words and (words[0] in (*LOOPS, *WRAPPERS) or re.match(r"\w+=", words[0])):
+def _plain(words: list[str]) -> list[str]:
+    """``words`` without the shell words, the assignments and the wrappers before the command."""
+    while words:
         if words[0] == "for":
-            return None
-        words = words[1:]
-    if words[:1] == ["timeout"]:
-        words = words[2:]
-    if not words or words[0] in QUIET:
+            return []
+        if words[0] == "timeout":
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                words = words[2 if words[0] in TIMEOUT_OPTIONS else 1 :]
+            words = words[1:]
+        elif words[0] in (*LOOPS, *WRAPPERS) or re.match(r"\w+=", words[0]):
+            words = words[1:]
+        else:
+            break
+    return words
+
+
+def _changes(name: str, rest: list[str]) -> bool:
+    """Whether a command that looks at files changes some with these words."""
+    if name == "sed":
+        return any(re.match(r"-\w*i|--in-place", w) for w in rest)
+    return name in ("find", "fd") and any(
+        w in ("-delete", "-exec", "-execdir", "-ok", "-fprint", "-x", "-X") for w in rest
+    )
+
+
+def _one(pipe) -> Look | None:
+    """What one pipeline looks at; None when it does nothing that shows."""
+    words, writes = pipe[0]
+    words = _plain(words)
+    if not words:
         return None
+    later = [_plain(w) for w, _writes in pipe[1:]]
+    other = writes or any(w for _words, w in pipe[1:])
+    other |= any(not w or w[0] not in FILTERS or _changes(w[0], w[1:]) for w in later)
     name, rest = words[0].rsplit("/", 1)[-1], words[1:]
+    if name in QUIET:
+        if any(SHOWN in w for w in rest) and name in ("echo", "printf"):
+            return Look("mixed", part=0.5)  # it may show a file: who knows
+        return Look() if other else None
     if name == "git":
-        while len(rest) > 1 and rest[0] in ("-C", "-c"):
-            rest = rest[2:]
+        while rest and rest[0].startswith("-"):
+            rest = rest[2 if rest[0] in GIT_OPTIONS else 1 :]
         if not rest or rest[0] not in LOOK_GIT:
             return Look()
-        rest = rest[1:]
-    elif name not in LOOK_COMMANDS or any(w.startswith((">", "<<HERE")) for w in rest):
+        name, rest = ("grep" if rest[0] == "grep" else name), rest[1:]
+    elif name not in LOOK_COMMANDS:
         return Look()
-    elif name == "sed" and any(re.match(r"-\w*i|--in-place", w) for w in rest):
+    if other or _changes(name, rest):
         return Look()
-    paths = [
-        w
-        for w in rest
-        if not w.startswith("-") and not re.fullmatch(r"\d*(?:[<>]&?\d*)?|/dev/null|\d*>.*", w)
-    ]
+    paths = [w for w in rest if not w.startswith("-")]
     if name in PATTERN_FIRST:
         paths = paths[1:]
+    if not paths and name in STDIN and not any(re.match(r"-\w*[rR]|--recursive", w) for w in rest):
+        return Look()  # it shows what it is given, and no file
     whole = (
-        name in ("cat", "bat") and not piped and bool(paths) and all(map(CODE_PATH.search, paths))
+        name in ("cat", "bat") and not later and bool(paths) and all(map(CODE_PATH.search, paths))
     )
-    return Look(_kind_of(paths), whole, " ".join(words))
+    return Look(_kind_of(paths), whole)
 
 
 def look(name: str, given) -> Look:
@@ -163,12 +220,12 @@ def look(name: str, given) -> Look:
     if words is None:  # cannot be read: at most mixed
         known = any(re.search(rf"(?:^|[;&|\n(]\s*){c}\b", command) for c in LOOK_COMMANDS)
         return Look("mixed" if known else "")
-    found = [got for stage, piped in _stages(words) if (got := _one(stage, piped)) is not None]
+    found = [got for pipe in _pipelines(words) if (got := _one(pipe)) is not None]
     kinds = {got.kind for got in found}
     if not kinds - {""}:
         return Look()
-    if "" in kinds:
-        return Look("mixed", part=sum(got.kind == "code" for got in found) / len(found))
+    if kinds & {"", "mixed"}:
+        return Look("mixed", part=sum(got.part for got in found) / len(found))
     kind = next(k for k in NAV_KINDS if k in kinds)
     return Look(kind, all(got.whole for got in found), command)
 
@@ -194,7 +251,18 @@ def _nav_adds(entry, blocks, looks):
             got = looks.get(b.get("tool_use_id"), Look())
             yield got, *_text_size(content), False, hash(str(content)) or 1
         else:
-            yield Look(), _size(b.get("text", "")), 0, False, 0
+            thought = b.get("thinking")
+            # a key tells apart what is no report of the agent: what it thought and what it was told
+            got = Look(
+                key="thought" if thought else "" if entry.get("type") == "assistant" else "told"
+            )
+            yield (
+                got,
+                _size(thought or b.get("text") or ""),
+                int(b.get("type") == "image"),
+                False,
+                0,
+            )
 
 
 class Repeats:
@@ -288,25 +356,34 @@ def _charge(res, w, repeats, token_size) -> dict:
                 got[name][1] += price * weight
                 held[name] += tokens * weight
             total += tokens
-        for names, tokens, words in due[n + 1]:  # what this call wrote: the words of its tool calls
-            if words:
-                for name, weight in names.items():
-                    got[name][1] += min(tokens, u["output"]) * w["output"] * weight
+        # what this call wrote: the words of its tool calls, together never more than its output
+        wrote_words = [(names, tokens) for names, tokens, words in due[n + 1] if words]
+        said = sum(tokens for _names, tokens in wrote_words)
+        for names, tokens in wrote_words:
+            for name, weight in names.items():
+                got[name][1] += tokens * min(1.0, u["output"] / said) * w["output"] * weight
     return got
 
 
 def _agent_type(path: Path) -> str:
+    """The role of an agent by the type on record; the type itself is a name and is not told."""
     try:
-        kind = json.loads(path.with_suffix(".meta.json").read_text("utf-8")).get("agentType")
+        kind = str(
+            json.loads(path.with_suffix(".meta.json").read_text("utf-8")).get("agentType") or ""
+        )
     except (OSError, ValueError, AttributeError):
         kind = ""
-    return str(kind or "unknown")[:40]
+    return next(
+        (role for role, words in ROLES if re.search(words, kind, re.I)),
+        "other" if kind else "not recorded",
+    )
 
 
-def _report_size(res) -> int:
-    """Bytes of what the agent said last: its report."""
-    last = [row[1] for row in res["nav"] if not (row[0].kind or row[3] or row[4])]
-    return last[-1] if last else 0
+def _report_size(res) -> int | None:
+    """Bytes of what the agent said last, its report; None when it said nothing."""
+    plain = (row for row in res["nav"] if not (row[0].kind or row[0].key or row[3] or row[4]))
+    last = [row[1] for row in plain if row[1]]
+    return last[-1] if last else None
 
 
 def _nav_side(sums, units, status) -> dict:
@@ -351,18 +428,20 @@ def _navigation(files, rep, w, harnesses) -> dict:
                     "units": 0.0,
                     "code_units": 0.0,
                     "estimate": 0.0,
-                    "report_tokens": 0.0,
+                    "reports": [],
                 },
             )
             t["agents"] += 1
             t["units"] += sum(_units(c["usage"], w) for c in res["calls"])
             t["code_units"] += mine["code"][1]
             t["estimate"] += mine["estimate"][1]
-            t["report_tokens"] += _report_size(res) / token_size
+            if (said := _report_size(res)) is not None:
+                t["reports"].append(said / token_size)
     for t in types.values():
         t["share"] = t["code_units"] / t["units"] if t["units"] else None
         t["share_estimate"] = t["estimate"] / t["units"] if t["units"] else None
-        t["report_tokens"] = round(t["report_tokens"] / t["agents"])
+        reports = t.pop("reports")
+        t["report_tokens"] = round(sum(reports) / len(reports)) if reports else None
     out = {}
     for side, count in (("lead", "files"), ("subagents", "agents")):
         none = not rep[side][count]
@@ -374,6 +453,9 @@ def _navigation(files, rep, w, harnesses) -> dict:
     units = rep["lead"]["units"] + rep["subagents"]["units"]
     every = _nav_side(sums["all"], units, "")
     out |= {k: v for k, v in every.items() if k not in ("status", "units")}
+    # a side without transcripts may be a side without agents; one that could not be read is a gap
+    read = rep["lead"]["files"] + rep["subagents"]["agents"]
+    out["status"] = "UNAVAILABLE" if not read else "PARTIAL" if rep["unavailable"] else "OK"
     out["repeats"] = {
         name: {"reads": sums["all"][name][2], "added": round(sums["all"][name][0]),
                "units": sums["all"][name][1], "share": sums["all"][name][1] / units if units else None}
@@ -395,7 +477,7 @@ def _render_navigation(nav: dict) -> list[str]:
         f"code {_pct(a['share'])}, estimate {_pct(a['share_estimate'])}, with all mixed"
         f" {_pct(a['share_with_mixed'])} of the units"
     )
-    L = [f"navigation: {said(nav)}"]
+    L = [f"navigation: {nav['status']} {said(nav)}"]
     L += [
         f"  {side:10} {nav[side]['status']:11} {said(nav[side])}" for side in ("lead", "subagents")
     ]
@@ -409,7 +491,8 @@ def _render_navigation(nav: dict) -> list[str]:
             f" share {_pct(d['share'])}"
         )
     for name, t in sorted(nav["agent_types"].items(), key=lambda kv: -kv[1]["units"]):
-        said = f", report {t['report_tokens']:,} tokens on average" if EXPLORER.search(name) else ""
+        size = t["report_tokens"]
+        said = f", report {size:,} tokens on average" if size is not None else ""
         L.append(
             f"  agents of type {name}: {t['agents']}, code {_pct(t['share'])} of their units{said}"
         )

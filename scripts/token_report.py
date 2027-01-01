@@ -192,6 +192,7 @@ def analyse_file(path: Path, since=None, until=None, classes=None) -> dict:
     looks: dict = {}
     nav: list[tuple] = []  # what `_nav_adds` yields, and the calls seen when it was added
     resets: list[int] = []  # calls seen when the context was compacted
+    ids: set = set()  # of every entry with a message; its text's hash where it has none
     for e in read_entries(path):
         day = str(e.get("timestamp", ""))[:10]
         if (since and day < since) or (until and day > until):
@@ -199,6 +200,8 @@ def analyse_file(path: Path, since=None, until=None, classes=None) -> dict:
         msg = e.get("message") if isinstance(e.get("message"), dict) else {}
         if e.get("type") == "assistant" and msg.get("id") and isinstance(msg.get("usage"), dict):
             _note_call(calls, order, msg["id"], msg, _time(e), tool_names, classes)
+        if msg:
+            ids.add(e.get("uuid") or hash(json.dumps(e, sort_keys=True)))
         if e.get("isCompactSummary"):
             resets.append(len(order))
         if e.get("type") in ("assistant", "user"):
@@ -207,7 +210,7 @@ def analyse_file(path: Path, since=None, until=None, classes=None) -> dict:
                 adds.append((cls, size, len(order)))
             nav += [(*row, len(order)) for row in _nav_adds(e, fresh, looks)]
     return {
-        "calls": [calls[m] for m in order], "adds": adds, "nav": nav, "resets": resets, "ids": set(order),
+        "calls": [calls[m] for m in order], "adds": adds, "nav": nav, "resets": resets, "ids": ids,
     }  # fmt: skip
 
 
@@ -250,25 +253,25 @@ def _fold_calls(calls, agg, rewrites, w, gap_s, min_write) -> float:
 
 
 def _without_copies(found: list) -> tuple[list, int]:
-    """``found`` (rows that end in a path and what was read there) without the transcripts of which
-    another one holds every message, and how many those were. Of two equal ones the one that says its
-    agent's type stays."""
-    best = sorted(
-        found,
-        key=lambda f: (
-            -len(f[-1]["ids"]),
-            not f[-2].with_suffix(".meta.json").is_file(),
-            str(f[-2]),
-        ),
-    )
-    seen: set = set()
-    gone = set()
-    for row in best:
+    """``found`` (rows that end in a path and what was read there) without each transcript of which ONE
+    other holds every entry, and how many those were. Of two equal ones the one that says its agent's
+    type stays, then the one that lies with the subagents."""
+
+    def rank(row):
+        said = row[-2].with_suffix(".meta.json").is_file()
+        return -len(row[-1]["ids"]), not said, "subagents" not in row[-2].parts, str(row[-2])
+
+    kept: list = []
+    holders: dict = {}  # entry -> the kept transcripts that hold it, by place in ``kept``
+    for row in sorted(found, key=rank):
         ids = row[-1]["ids"]
-        if ids and ids <= seen:
-            gone.add(row[-2])
-        seen |= ids
-    return [row for row in found if row[-2] not in gone], len(gone)
+        if ids and set.intersection(*(holders.get(i, set()) for i in ids)):
+            continue
+        for i in ids:
+            holders.setdefault(i, set()).add(len(kept))
+        kept.append(row)
+    stay = {row[-2] for row in kept}
+    return [row for row in found if row[-2] in stay], len(found) - len(kept)
 
 
 def _finish_rewrites(rewrites, rep, w, classes):
@@ -335,6 +338,7 @@ def build_report(
         except Unavailable as exc:
             rep["unavailable"].append(str(exc))
             failed["subagents" if sub else "lead"] += 1
+    readable = [row for row in readable if row[-1]["ids"] or not (since or until)]
     readable, rep["copies"] = _without_copies(readable)
     for side, p, res in readable:
         sub = side == "subagents"
@@ -416,10 +420,14 @@ def main(argv=None) -> int:
         "--harness", action="append", default=[], metavar="NAME",
         help="a harness in use whose transcripts this reader cannot read: reported as unavailable",
     )  # fmt: skip
+    ap.add_argument(
+        "--read-weight", type=float, default=WEIGHTS["read"],
+        help="price of a token read from the cache, in input tokens (default 0.1; some models differ)",
+    )  # fmt: skip
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     rep = build_report(a.root, a.since, a.until, gap_s=a.gap_s, min_write=a.min_write, top=a.top,
-        harnesses=dict.fromkeys(a.harness))  # fmt: skip
+        harnesses=dict.fromkeys(a.harness), weights={**WEIGHTS, "read": a.read_weight})  # fmt: skip
     print(json.dumps(rep, indent=1) if a.json else render_text(rep))
     nothing = rep["lead"]["calls"] + rep["subagents"]["calls"] == 0 and rep["unavailable"]
     return 2 if nothing else 0
