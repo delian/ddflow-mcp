@@ -47,6 +47,9 @@ class State:
     lessons: dict[str, Lesson] = field(default_factory=dict)
     research: dict[str, ResearchNote] = field(default_factory=dict)
     decisions: dict[str, Decision] = field(default_factory=dict)
+    #: ask id -> the decision its answer vouched for first, as that was recorded: it vouches for no other
+    #: and for no more (`api.decisions`).
+    vouched: dict[str, Decision] = field(default_factory=dict)
     memories: dict[str, Memory] = field(default_factory=dict)
     #: `memory.recorded` event ids whose superseded text was redacted from the log
     #: (`memory.redacted`): the auditable record that the text no longer stands.

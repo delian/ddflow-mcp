@@ -45,9 +45,9 @@ from ._support import (
     _TOOLS_LIST,
     _call,
     _edit_kept,
-    _first_phase,
     _items,
     _key,
+    _open_phase,
     _pipeline,
     _tool_body,
     connect_text,
@@ -526,21 +526,9 @@ class _RehearsalSteps:
         problems: list[str] = (
             [] if up.returncode in (O.OK, O.REFUSED) else [f"apply exited {up.returncode}"]
         )
-        phase = _first_phase(repo)
-        add = self.ddflow(
-            self.new,
-            repo,
-            "task",
-            "add",
-            "DRY-1",
-            "--title",
-            "dry run task",
-            "--phase",
-            phase,
-            "--globs",
-            "dry/a.txt",
-            agent=a,
-        )
+        run = lambda *argv: self.ddflow(self.new, repo, *argv, agent=a)  # noqa: E731
+        task = ("DRY-1", "--title", "dry run task", "--phase", _open_phase(repo, run))
+        add = run("task", "add", *task, "--globs", "dry/a.txt")
         problems += self.declare_authors(repo, a, b)
         claimed = self.ddflow(self.new, repo, "claim", "DRY-1", agent=a)
         refused = self.ddflow(self.new, repo, "claim", "DRY-1", agent=b)
