@@ -1,2 +1,2 @@
-bytes = 2755
+bytes = 3206
 reason = "every merge looks for the ignored files it would replace, in one place"

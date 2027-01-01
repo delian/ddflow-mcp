@@ -12,6 +12,8 @@ from test_sync_ignored_files import MINE, _base_adds, _ignoring, _put
 from ddflow.api.lifecycle.sync import sync
 from ddflow.config import Config
 from ddflow.infra import worktree as W
+from ddflow.infra.worktree import _inway as WAY
+from ddflow.services import branchsync as BS
 
 
 def _merge(repo, wt, strategy="no-ff"):
@@ -135,11 +137,18 @@ def test_a_file_that_follows_a_renamed_folder_onto_an_ignored_one_is_refused(rep
     assert at.exists() and at.read_text() == MINE and "local/x.txt" in said, said
 
 
-def test_keep_local_sets_such_a_file_aside(repo):
+@pytest.mark.parametrize("git_asks", [True, False], ids=["a conflict", "merged"])
+def test_keep_local_sets_such_a_file_aside(repo, git_asks):
+    """git by default stops to ask about the path; then the file is put back. When it is told to follow
+    the rename, the file is in the folder the answer names."""
     _wt, at = _renamed_folder(repo, "sync")
+    _git(repo, "config", "merge.directoryRenames", "conflict" if git_asks else "true")
     out = sync(repo, item="T1", agent=ME, keep_local=True)
-    kept = [p for p in repo.rglob("x.txt") if p.read_text() == MINE]
-    assert kept or at.read_text() == MINE, out.reason
+    if git_asks:
+        assert out.data["status"] == "conflict" and at.read_text() == MINE, out.reason
+        return
+    assert out.data["status"] == "merged" and at.read_text() != MINE, out.reason
+    assert (Path(out.data["kept_copy"]) / "files/local/x.txt").read_text() == MINE
 
 
 @pytest.mark.parametrize("how", ["merge", "sync"])
@@ -151,3 +160,61 @@ def test_a_git_without_a_trial_merge_still_names_what_the_branch_wrote(repo, how
     at = _put(here, "local.txt")
     said = _merge(repo, wt).err if how == "merge" else sync(repo, item="T1", agent=ME).reason
     assert "local.txt" in said and at.read_text() == MINE
+
+
+def _renamed_here_changed_there(repo) -> Path:
+    """This side renamed `old/a.txt`, the branch changed it: git writes the new name only."""
+    _put(repo, "old/a.txt").write_text("one\n" * 9)
+    (repo / ".gitignore").write_text("local*\nold\n")
+    _git(repo, "add", "-f", "old", ".gitignore")
+    _git(repo, "commit", "-qm", "a folder")
+    wt = _ignoring(repo)
+    (repo / ".gitignore").write_text("local*\nold\n")
+    _git(repo, "mv", "old", "new")
+    _git(repo, "commit", "-qam", "renamed")
+    (wt / "old/a.txt").write_text("one\n" * 9 + "two\n")
+    _git(wt, "commit", "-qam", "changed")
+    return wt
+
+
+def test_a_file_at_a_name_this_side_gave_up_does_not_stop_a_merge(repo):
+    wt = _renamed_here_changed_there(repo)
+    at = _put(repo, "old/a.txt")
+    r = _merge(repo, wt)
+    assert r.ok, r.err
+    assert at.read_text() == MINE and "two" in (repo / "new/a.txt").read_text()
+
+
+def test_a_rebase_does_bring_an_old_file_back_so_it_is_refused(repo, monkeypatch):
+    """It starts from the base's own files, the ones this side stopped tracking included."""
+    wt = _untracked_here_kept_there(repo)
+    _git(wt, "rm", "-q", "--cached", "local.txt")
+    _git(wt, "commit", "-qm", "local.txt is everybody's own")
+    (wt / "local.txt").write_text(MINE)
+    _land(repo, "src/a.py")
+    real = BS.sync
+    monkeypatch.setattr(BS, "sync", lambda *a, **kw: real(*a, **{**kw, "strategy": "rebase"}))
+    out = sync(repo, item="T1", agent=ME)
+    assert (wt / "local.txt").exists() and (wt / "local.txt").read_text() == MINE
+    assert out.data["status"] == "refused" and "local.txt" in out.reason
+
+
+def test_a_large_local_file_is_not_read_into_memory(repo, monkeypatch):
+    wt = _ignoring(repo)
+    _base_adds(wt, "local.txt", "the branch's\n")
+    _put(repo, "local.txt")
+    monkeypatch.setattr(WAY.Path, "read_bytes", lambda _s: pytest.fail("read into memory"))
+    assert WAY.lost_to(repo, "ddflow/T1") == ["local.txt"]
+
+
+def test_a_folder_that_cannot_be_read_stops_the_merge_with_its_name(repo):
+    wt = _ignoring(repo)
+    _base_adds(wt, "local", "the branch's\n")
+    at = _put(repo, "local/shut/a.txt")
+    at.parent.chmod(0)
+    try:
+        r = _merge(repo, wt)
+    finally:
+        at.parent.chmod(0o755)
+    assert not r.ok and not r.attempted and "could not tell" in r.err and "local/shut" in r.err
+    assert at.read_text() == MINE

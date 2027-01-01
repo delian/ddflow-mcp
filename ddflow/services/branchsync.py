@@ -91,7 +91,9 @@ def _rebasing(tree: Path) -> bool | None:
     return False
 
 
-def _unsafe(out: SyncResult, tree: Path, keep_local: bool = False) -> SyncResult | None:
+def _unsafe(
+    out: SyncResult, tree: Path, keep_local: bool = False, rebase: bool = False
+) -> SyncResult | None:
     """The refusal that stops a merge before it starts, or None when the tree is safe."""
     if W.merging(tree) is not False:
         return _stop(
@@ -115,16 +117,16 @@ def _unsafe(out: SyncResult, tree: Path, keep_local: bool = False) -> SyncResult
                 "merges anyway and puts them back"
             ),
         )
-    return None if keep_local else _would_lose(out, tree)
+    return None if keep_local else _would_lose(out, tree, rebase)
 
 
-def _would_lose(out: SyncResult, tree: Path) -> SyncResult | None:
+def _would_lose(out: SyncResult, tree: Path, rebase: bool) -> SyncResult | None:
     """The refusal when the base puts something where the tree has a file git ignores: git would
     replace the only copy and say nothing (B-sync-overwrites-ignored-files). One made between this
     look and the merge is not seen: git's --no-overwrite-ignore holds only for a fast-forward
     (B-sync-ignored-file-made-during-check)."""
     try:
-        files = IW.lost_to(tree, out.base)
+        files = IW.lost_to(tree, out.base, rebase=rebase)
     except (G.GitError, OSError) as exc:
         return _stop(out, "refused", detail=f"could not tell what {out.base} would replace: {exc}")
     if not files:
@@ -205,7 +207,7 @@ def sync(
         # Only the ignored paths (the event log) moved: nothing to bring in (GM-code-behind).
         return SyncResult(rep.base, "current", rep.behind, 0, detail=NO_CODE)
     out = SyncResult(rep.base, "behind", rep.behind, rep.code_behind, len(rep.relevant))
-    if (refusal := _unsafe(out, tree, keep_local)) is not None:
+    if (refusal := _unsafe(out, tree, keep_local, strategy == "rebase")) is not None:
         return refusal
     aside = None
     if keep_local:

@@ -89,27 +89,33 @@ def _index(tree: Path) -> dict[str, Blob]:
 def _on_disk(at: Path, tree: Path, path: str, *, store: bool = True) -> Blob | None:
     """The file ``at`` as git would store it under ``path`` (its line ends and filters applied).
     Without ``store`` git only says its name and keeps no copy: a local file may hold a secret."""
-    if at.is_symlink():
-        data, mode, how = bytes(at.readlink()), LINK, "--no-filters"
-    elif at.is_file():
-        data, mode = at.read_bytes(), EXECUTABLE if at.stat().st_mode & 0o100 else PLAIN
-        how = f"--path={path}"
-    else:
-        return None
     keep = ("-w",) if store else ()
-    return Blob(mode, _git(tree, "hash-object", *keep, how, "--stdin", input=data).out)
+    if at.is_symlink():
+        named = _git(
+            tree, "hash-object", *keep, "--no-filters", "--stdin", input=bytes(at.readlink())
+        )
+        return Blob(LINK, named.out)
+    if not at.is_file():
+        return None
+    mode = EXECUTABLE if at.stat().st_mode & 0o100 else PLAIN
+    # git reads the file itself: a large one is not held here
+    return Blob(
+        mode, _git(tree, "hash-object", *keep, f"--path={path}", "--", str(at.absolute())).out
+    )
 
 
 def _below(tree: Path, path: str) -> set[str]:
     """Every file and link under the folder ``path`` of ``tree``; none when it is no folder."""
     if not _is_folder(tree / path) or _behind_link(tree, path):
         return set()
-    if _is_there(tree / path / ".git"):
-        raise G.GitError(f"a repository of its own is in the way of the merge: {path}")
     found: set[str] = set()
-    for at in (tree / path).iterdir():
-        name = f"{path}/{at.name}"
-        found |= _below(tree, name) if _is_folder(at) else {name}
+    folders = [path]
+    while folders:
+        folder = folders.pop()
+        if _is_there(tree / folder / ".git"):
+            raise G.GitError(f"a repository of its own is in the way of the merge: {folder}")
+        for at in (tree / folder).iterdir():
+            (folders.append if _is_folder(at) else found.add)(f"{folder}/{at.name}")
     return found
 
 
@@ -120,27 +126,29 @@ def _in_the_way(tree: Path, wanted: set[str]) -> set[str]:
     return {p for p in places if _holds(tree, p)}.union(*(_below(tree, p) for p in wanted))
 
 
-def written(tree: Path, rev: str) -> tuple[set[str], str]:
-    """The paths that merging ``rev`` into ``tree`` writes, and the commit or tree that says what is
-    put there. What ``rev`` wrote since the two parted: an old file that this side stopped tracking is
-    not brought back. And what git's own trial merge has that HEAD has not: a new file follows its
-    renamed folder to a path that ``rev`` does not know. A git without that trial (before 2.38) is
-    asked for the first part only."""
-    paths = _diff(tree, "--diff-filter=d", f"HEAD...{rev}")
+def written(tree: Path, rev: str, *, rebase: bool = False) -> tuple[set[str], str]:
+    """The paths that merging ``rev`` into ``tree`` writes, and the commit or tree that says what is put
+    there: what git's own trial merge has that HEAD has not. Only the trial knows that a file follows
+    its renamed folder, or that an old file this side stopped tracking is not brought back. A git without
+    it (before 2.38) is asked what ``rev`` wrote since the two parted. A ``rebase`` first puts all of
+    ``rev`` into the tree, then the commits of this side."""
     result = _merge_result(tree, "HEAD", rev)
-    return (
-        (paths | _diff(tree, "--diff-filter=d", "HEAD", result), result) if result else (paths, rev)
+    paths = _diff(
+        tree, "--diff-filter=d", "HEAD" if result else f"HEAD...{rev}", *filter(None, [result])
     )
+    return (paths | _diff(tree, "--diff-filter=d", "HEAD", rev) if rebase else paths), result or rev
 
 
-def lost_to(tree: Path, rev: str) -> list[str]:
+def lost_to(tree: Path, rev: str, *, rebase: bool = False) -> list[str]:
     """The files of ``tree`` that git does not track and that merging ``rev`` in would replace. One that
     says what the merge puts there loses nothing. Raises `GitError` or `OSError` when that cannot be told."""
-    paths, result = written(tree, rev)
+    paths, result = written(tree, rev, rebase=rebase)
     found = _in_the_way(tree, paths)
     found = found - set(_index(tree)) if found else found
     there = _commit(tree, result) if found else {}
-    return sorted(p for p in found if _on_disk(tree / p, tree, p, store=False) != there.get(p))
+    return sorted(
+        p for p in found if p not in there or _on_disk(tree / p, tree, p, store=False) != there[p]
+    )
 
 
 def named(files: list[str]) -> str:
