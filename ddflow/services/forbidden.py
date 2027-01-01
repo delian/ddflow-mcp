@@ -41,6 +41,7 @@ from .forbidden_compound import (
     shell_heredocs,
     strip_openers,
 )
+from .forbidden_config import WrongForm, built_in_note, load_config  # noqa: F401
 from .forbidden_config import refusal as config_refusal
 from .forbidden_discard import (  # noqa: F401  (the names this module's callers and tests still read here)
     _CHECKOUT_VALUED,
@@ -64,7 +65,7 @@ from .forbidden_discard import (  # noqa: F401  (the names this module's callers
     checkout_is_primary,
     is_primary,
 )
-from .forbidden_discard_paths import MOVES, moves_unreadably
+from .forbidden_discard_paths import MOVES, UNSEEN, moves_unreadably
 from .forbidden_paths import ANYWHERE, merge_short_flags
 from .forbidden_paths import refusal as path_refusal
 from .forbidden_shell import (  # noqa: F401  (the names this module's callers and tests still read here)
@@ -166,8 +167,8 @@ def _sub_open_at(text: str, n: int, k: int) -> bool:
 
 def _scan(text: str) -> tuple[list[str], list[str]]:
     """Split `text` at the newlines that ARE command separators, and note the interiors of the
-    `$(` ... `)` / backquoted command substitutions (whose commands run as commands). A newline
-    is data only inside a quote's literal body; a single-quoted `$(` or backtick is data. A
+    `$(` ... `)` / backquoted command substitutions (whose commands run as commands); `UNSEEN`
+    takes the place of each in its line. A newline is data only inside a quote's literal body; a single-quoted `$(` or backtick is data. A
     comment (`#` to end of line) is data too: its characters are dropped from the lines, so a
     `;` or reserved word inside one is not a command (a `` `# ... ; git push` `` body is a
     comment, not a command -- critic #1, backtick comment)."""
@@ -176,6 +177,7 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
     drop = [False] * n
     bodies: list[str] = []
     sub_close: set[int] = set()
+    unseen: set[int] = set()
 
     i = 0
     while i < n:
@@ -199,6 +201,7 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
             k2 = _find_body(text, n, bodies, sub_close, i + 1, "`")
             bodies.append(text[i + 1 : k2])
             drop[i : min(k2 + 1, n)] = [True] * (min(k2 + 1, n) - i)
+            unseen.add(i)
             i = k2 + 1
         elif _sub_open_at(text, n, i):
             if _ansi_at(text, n, i):
@@ -207,6 +210,7 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
                 end = min(_sub_body(text, n, bodies, sub_close, i), n)
                 # an unclosed `$(` / `<(` / `>(` does not grow the line masks
                 drop[i:end] = [True] * (end - i)  # the body is captured in `bodies`, not inline
+                unseen.add(i)
                 i = end
         else:
             i += 1
@@ -217,6 +221,8 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
         if ch == "\n" and cut[i]:
             lines.append("".join(cur))
             cur = []
+        elif i in unseen:
+            cur.append(UNSEEN)
         elif not drop[i]:
             cur.append(ch)
     if cur:
@@ -617,26 +623,6 @@ def _listed_refusal(
     if raw.endswith(PRIMARY) and not primary():
         return None
     return Refusal(entry, _shown(words), _instead(entry, words))
-
-
-def load_config(repo: Path) -> tuple[Config, Exception | None]:
-    """The project's config for the command guard, and why it is the built-in one instead: a
-    config that cannot be read must not switch the guard off."""
-    with Attempt() as read:
-        cfg = Config.load(repo)
-        words = [*cfg.hooks.forbidden_commands, *cfg.hooks.allowed_commands]
-        if not all(isinstance(w, str) for w in words):
-            raise ValueError("[hooks] forbidden_commands or allowed_commands is no list of words")
-    if read.error is None:
-        return cfg, None
-    cfg = Config()
-    cfg.root = Path(repo)
-    return cfg, read.error
-
-
-def built_in_note(why: Exception) -> str:
-    """What a refusal by the built-in list adds, so nobody looks for the entry in the config."""
-    return f" (The project's config cannot be read, so the built-in list applies: {type(why).__name__}: {why})"
 
 
 def check(

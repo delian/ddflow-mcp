@@ -1,0 +1,4 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[store]
+stale_index_days = 7.0
+index_touch_s = 86400.0

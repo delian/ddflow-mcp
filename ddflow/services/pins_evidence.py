@@ -51,6 +51,8 @@ class Preview:
     unavailable: str = ""
     #: {path: SHA-256} of each changed file as the regeneration would leave it (None: deleted).
     after: dict[str, str | None] = field(default_factory=dict)
+    #: {path: its content before and after} of each changed file.
+    sides: dict[str, tuple[bytes | None, bytes | None]] = field(default_factory=dict)
 
 
 class Previewer(Protocol):
@@ -234,9 +236,17 @@ def _read(path: Path) -> bytes | None:
         raise OSError(f"cannot read {path.name}: {exc}") from exc
 
 
-def diff_trees(repo: Path, scratch: Path, files: Sequence[str]) -> tuple[FileDiff, ...]:
+def changed(
+    repo: Path, scratch: Path, files: Sequence[str]
+) -> dict[str, tuple[bytes | None, bytes | None]]:
+    """{path: content in ``repo`` and in ``scratch``} of the ``files`` that differ."""
     names = sorted(set(_expand(repo, files)) | set(_expand(scratch, files)))
-    found = (diff_text(n, _read(repo / n), _read(scratch / n)) for n in names)
+    both = ((n, (_read(repo / n), _read(scratch / n))) for n in names)
+    return {n: pair for n, pair in both if pair[0] != pair[1]}
+
+
+def diffs_of(sides: Mapping[str, tuple[bytes | None, bytes | None]]) -> tuple[FileDiff, ...]:
+    found = (diff_text(n, *pair) for n, pair in sides.items())
     return tuple(d for d in found if d is not None)
 
 
@@ -302,7 +312,7 @@ class ScratchPreviewer:
             if why := _trouble(rep):
                 return Preview(unavailable=why)
             files = [f for r in chosen for f in r.files]
-            diffs = diff_trees(repo, scratch, files)
-            return Preview(diffs, after=PW.snapshot(scratch, [d.path for d in diffs]))
+            sides = changed(repo, scratch, files)
+            return Preview(diffs_of(sides), after=PW.snapshot(scratch, [*sides]), sides=sides)
         except OSError as exc:
             return Preview(unavailable=str(exc))

@@ -1,0 +1,5 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[rag]
+command = ""
+model_dir = ""
+timeout_s = 60

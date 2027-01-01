@@ -11,6 +11,10 @@ and `review triage` ("N of cap rounds"), and `review show` all use these.
 
 from __future__ import annotations
 
+#: In the evidence of a delta that showed only what the base branch changed in the item's files since
+#: the review: those files. Such a round counts for nothing (operator, Q5ccee8fec6).
+BASE_ROUND = "base_round"
+
 
 def _runs(it, gate: str) -> list:
     """The gate's recorded outcomes on ``it`` (an Item or None), oldest first: its
@@ -102,6 +106,7 @@ def delta_rounds(it, gate: str) -> int:
         and not r.evidence.get("fix_round")
         and not r.evidence.get("retry_of_partial")
         and not r.evidence.get("round_uncharged")
+        and not r.evidence.get(BASE_ROUND)
     )
 
 

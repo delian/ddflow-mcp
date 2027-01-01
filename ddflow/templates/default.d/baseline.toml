@@ -1,0 +1,8 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[baseline]
+keep = 14
+source = "recorded"
+measure = "off"
+single_flight = "on"
+max_behind = 150
+count_patterns = ["{count} offender", "{count} offenders", "{count} violation", "{count} violations", "{count} errors", "{count} of {total} failed"]

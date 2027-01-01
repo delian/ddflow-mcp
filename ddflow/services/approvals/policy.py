@@ -238,24 +238,40 @@ def _rule_stamp(
     return None
 
 
-def pins_identity_note(state, cfg: Config, canon: Canon) -> str:
-    """Why the standing pins rule did not answer, when the identity presenting the command is
-    the reason (bug B52859d5e96): the rule answers the holder of exactly one live lease
-    (`_acting_item`), so under an identity holding none, or several, it silently stepped aside
-    and a request for a person was filed. "" when the rule is off, the verb is another, or
-    the identity does hold exactly one lease."""
+def pins_rule_note(state, cfg: Config, canon: Canon, *, asked: bool = False) -> str:
+    """Why the standing pins rule did not answer: the identity presenting the command (bug
+    B52859d5e96: it answers the holder of exactly one live lease, `_acting_item`), the recipe, the
+    window or its use, or that a person was ``asked`` for on purpose (`--approval request`). ""
+    when the rule is off or the verb is another."""
     if canon.verb != PINS_VERB or not (
         PINS_RULE_ID in cfg.approvals.policy or AW.switched_on(state, cfg, PINS_RULE_ID)
     ):
         return ""
-    if _acting_item(state, canon, cfg) is not None:
-        return ""
-    return (
-        f" The standing pins rule answers only the agent holding exactly one live lease, and "
-        f"{canon.agent} does not: run as the lease holder (`export DDFLOW_AGENT=<the agent "
-        "holding your item's lease>`, or `ddflow identify`; `ddflow lanes` shows who holds what) "
-        "and re-run, or have the operator answer this request."
-    )
+    it, recipe = _acting_item(state, canon, cfg), canon.item or "all recipes at once"
+    if it is None:
+        return (
+            f" The standing pins rule answers only the agent holding exactly one live lease, and "
+            f"{canon.agent} does not: run as the lease holder (`export DDFLOW_AGENT=<the agent "
+            "holding your item's lease>`, or `ddflow identify`; `ddflow lanes` shows who holds what) "
+            "and re-run, or have the operator answer this request."
+        )
+    no = f" The standing pins rule does not answer for {recipe}: "
+    if not _generated_recipe(it, canon.item, cfg):
+        return no + (
+            "it is not in [approvals].policy_pin_recipes, or it writes a file outside "
+            "[lease].shared_globs."
+        )
+    if PINS_RULE_ID not in _answering(canon, state, cfg, it.id, clock.now_utc().timestamp()):
+        return no + (
+            f"its use for {it.id} is spent, the standing window is closed, or "
+            f"[approvals].standing_verbs does not list {PINS_VERB}."
+        )
+    if asked:
+        return (
+            f" `--approval request` always asks a person. The standing pins rule would answer for "
+            f"{recipe} on {it.id}: run this command without --approval."
+        )
+    return ""
 
 
 def apply(

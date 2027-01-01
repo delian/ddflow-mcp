@@ -14,7 +14,6 @@
 "tests/test_compat_derived.py" = 2
 "tests/test_completion_budget.py" = 2
 "tests/test_coordination_faults.py" = 3
-"tests/test_default_toml.py" = 1
 "tests/test_docs_check_speed.py" = 1
 "tests/test_durations_record.py" = 1
 "tests/test_engines.py" = 3

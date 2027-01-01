@@ -1,0 +1,5 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[sensitivity]
+scan_at_write = true
+model_allowed = []
+egress_doors = ["search", "recall", "brief", "export"]
