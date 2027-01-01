@@ -441,7 +441,25 @@ def test_a_written_reason_settles_a_refusal_and_the_report_shows_it(repo):
     )
     assert run_cli(repo, *shlex.split(line)[1:])[0] == 0
     assert ASK.ask(repo, LANE) == ""
-    assert f"{rid}, the lane's reason: it was right, the item was finished already" in _report(repo)
+    assert f"{rid}, the lane's reason: {rid}: it was right, the item was finished already" in (
+        _report(repo)
+    )
+
+
+def test_one_note_gives_each_refusal_only_its_own_reason(repo):
+    first = _refuse(repo)
+    second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
+    note = f"{first}: the job refusal was expected\n{second}: the merge refusal was expected"
+    assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
+
+    lines = _report(repo).splitlines()
+    for rid, other, reason, other_reason in (
+        (first, second, "the job refusal was expected", "the merge refusal was expected"),
+        (second, first, "the merge refusal was expected", "the job refusal was expected"),
+    ):
+        line = next(x for x in lines if f"[{rid}, the lane's reason:" in x)
+        assert f"the lane's reason: {rid}: {reason}" in line
+        assert other not in line and other_reason not in line
 
 
 def test_an_id_without_a_reason_settles_nothing(repo):

@@ -8,6 +8,7 @@ was right. Pure: a function of the log and of what the store kept."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -22,6 +23,7 @@ Inside = Callable[[str, str], bool]
 _FILED = {"bug.found": "filed as", "task.added": "filed as", "record.extended": "matched to"}
 #: So many words of a reason in a row are no coincidence.
 WORDS = 8
+_RID = re.compile(r"\bRF[0-9a-fA-F]{8}\b")
 _HOOK = "the forbidden-commands hook"
 #: Who wrote a guard's note, when it is not the hook of a harness.
 _GUARDS = {"lane-plugin": "the lane's plugin", "runner": "the test-runner guard"}
@@ -135,4 +137,13 @@ def names(text: str, r: Refused) -> bool:
 
 
 def _reason(text: str, rid: str) -> str:
-    return " ".join(text.replace(rid, " ").split()).strip(" :-,.")
+    """The addressed part of a note, with its id intact, through the next refusal's part."""
+    marks = list(_RID.finditer(text))
+    own = next((m for m in marks if m.group() == rid), None)
+    start = own.start() if own else text.find(rid)
+    if start < 0:
+        return ""
+    end = next((m.start() for m in marks if m.start() > start), len(text))
+    segment = " ".join(text[start:end].split())
+    reason = segment[len(rid) :].strip(" :-,.")
+    return f"{rid}: {reason}" if reason else ""
