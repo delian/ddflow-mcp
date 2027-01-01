@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import sys
 from importlib import import_module
 from pathlib import Path
@@ -162,7 +163,7 @@ def hand_over(repo: Path, item: str, gate: str, agent: str, refused: SkewRefused
     for marker in RUN.live_runs(repo, item):  # this run is over: its successor is no twin
         if marker.gate == gate and marker.pid == proc.current_pid():
             RUN.clear_started(marker)
-    again = f"ddflow --repo {repo} --agent {agent} gate run {item} {gate}"
+    again = shlex.join(["ddflow", "--repo", str(repo), "--agent", agent, "gate", "run", item, gate])
     if not _newer_installed() or ENV.get(TAKING_UP):
         why = (
             f"{refused}\nThe result of this run is kept in {kept}: nothing need be run again. "

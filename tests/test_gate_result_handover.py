@@ -292,3 +292,12 @@ def test_a_start_already_settled_does_not_vouch_for_a_later_file(repo):
 
     assert HO.taken_up_result(log, repo, "T1", "unit_tests") is None
     assert not HO.result_pending(log, repo, "T1", "unit_tests")
+
+
+def test_the_recovery_command_survives_a_project_path_with_spaces(tmp_path, monkeypatch):
+    monkeypatch.setattr(HO, "_newer_installed", lambda: "")
+    repo = tmp_path / "my project"
+
+    got = HO.hand_over(repo, "T1", "unit_tests", "lane", HO.SkewRefused("newer"))
+
+    assert f"--repo '{repo}' --agent lane gate run T1 unit_tests" in got.reason, got.reason
