@@ -41,6 +41,7 @@ from .forbidden_compound import (
     shell_heredocs,
     strip_openers,
 )
+from .forbidden_config import WrongForm, built_in_note, load_config  # noqa: F401
 from .forbidden_config import refusal as config_refusal
 from .forbidden_discard import (  # noqa: F401  (the names this module's callers and tests still read here)
     _CHECKOUT_VALUED,
@@ -617,26 +618,6 @@ def _listed_refusal(
     if raw.endswith(PRIMARY) and not primary():
         return None
     return Refusal(entry, _shown(words), _instead(entry, words))
-
-
-def load_config(repo: Path) -> tuple[Config, Exception | None]:
-    """The project's config for the command guard, and why it is the built-in one instead: a
-    config that cannot be read must not switch the guard off."""
-    with Attempt() as read:
-        cfg = Config.load(repo)
-        words = [*cfg.hooks.forbidden_commands, *cfg.hooks.allowed_commands]
-        if not all(isinstance(w, str) for w in words):
-            raise ValueError("[hooks] forbidden_commands or allowed_commands is no list of words")
-    if read.error is None:
-        return cfg, None
-    cfg = Config()
-    cfg.root = Path(repo)
-    return cfg, read.error
-
-
-def built_in_note(why: Exception) -> str:
-    """What a refusal by the built-in list adds, so nobody looks for the entry in the config."""
-    return f" (The project's config cannot be read, so the built-in list applies: {type(why).__name__}: {why})"
 
 
 def check(

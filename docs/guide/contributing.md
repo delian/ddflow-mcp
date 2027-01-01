@@ -464,6 +464,12 @@ merged-in main commit, or, with several merge bases, everything since the review
 delta of the item's tree or branch whose diff cannot be produced is refused with the
 reason, never reported as "nothing changed".
 
+When the item changed nothing of its own since the review, but the base branch changed a file the
+item changes too, `merge` calls the review stale. `--delta` then sends exactly what the base
+changed in those files, and asks whether the item is still right on top of it. Such a round is on
+record (`base_round` in the gate evidence) and does not count against `review.max_rounds`; a delta
+with a change of the item's own counts as before.
+
 **A re-review sees the whole diff and what was said last time** (decision
 D-gate-economy 3). Once a gate has a recorded review, a plain `ddflow review T1 --gate
 critic` is a full round over the item's whole diff against its base, and the prompt lists

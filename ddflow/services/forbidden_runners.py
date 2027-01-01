@@ -1,13 +1,10 @@
 """A command handed to one of ddflow's own runners, judged as the shell hook judges it (B61cda7a74a).
 
-The pre-tool hook reads what an agent types into its shell. `ddflow job run T -- CMD`, `ci run
---command`, `bisect --cmd`, `perf run --cmd` and `lanes pty --cmd` run a command it does not read,
-and an MCP call passes no shell hook at all, so an allow rule for `ddflow` allowed any command.
-Each of these asks `refused` before it starts anything.
+The shell hook cannot see commands handed to `job run`, `ci run`, `bisect`, `perf run`, `lanes pty`
+or MCP; each asks `refused` before starting, so an allow rule for `ddflow` allows no inner command.
 
-The operator's own shell is not judged, as it is not by the hook. The session switch
-`DDFLOW_HOOKS_ALLOW` lifts nothing here: written before the command, it is this process's
-environment, and an agent would lift the guard for itself. The operator runs the command instead.
+The operator's shell is not judged. `DDFLOW_HOOKS_ALLOW`, written by the agent before this process,
+lifts nothing here; the operator runs the command instead.
 
 Ports and adapters: a service; the judgement is `forbidden.check`'s, the environment is read through
 the `Env` port, and no new port is introduced.
@@ -21,6 +18,7 @@ from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..infra.log import EventLog
 from . import forbidden as FB
+from . import refusals as RF
 from .guard_runs import Attempt
 from .identity import agent_marker
 
@@ -39,7 +37,7 @@ def refused(
 ) -> str:
     """Why ``agent`` may not have ``command`` run in ``cwd``, or "". ``runs_suites``: this runner
     may run the whole test suite (it holds a suite slot, or measures or orders tests), so the
-    guard against a bare `pytest` does not apply. A refusal goes to ``log`` when there is one."""
+    guard against a bare `pytest` does not apply. An unavailable refusal record is named."""
     if not command.strip() or not agent_marker(agent):
         return ""
     env = {k: v for k, v in ENV.snapshot().items() if k != FB.ENV_ALLOW}
@@ -56,7 +54,11 @@ def refused(
         )
     if found is None:
         return ""
-    if log is not None:
-        with Attempt():  # an unrecorded refusal is still a refusal
+    with Attempt() as kept:  # an unrecorded refusal is still a refusal
+        if log is not None:
             FB.record(log, cfg, found, "", SOURCE)
-    return found.message()
+    return (
+        RF.RUNNER_RECORDED + found.message()
+        if log is not None and kept.error is None
+        else "Guard record unavailable: " + found.message()
+    )

@@ -1,34 +1,97 @@
-"""B-stale-rules-escape-needs-file-copy: `ddflow sync --keep-local` merges the base into a
-DIRTY worktree without losing the uncommitted work (a stash-safe merge), and the
-stale_rules refusal names that one command."""
+"""`ddflow sync --keep-local`: the base is merged into a DIRTY worktree and the uncommitted work
+comes back as it was (B-stale-rules-escape-needs-file-copy), without `git stash`, whose stack every
+worktree shares and which the project forbids agents (B-sync-keep-local-uses-git-stash)."""
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_sync_command import ME, _claimed, _git, _land
 
+from ddflow.adapters import proc
 from ddflow.api.lifecycle.sync import sync
+from ddflow.config import Config
+from ddflow.services import setaside as SA
+from ddflow.services import upgrade_manifest as UM
+from ddflow.services.cleanup import salvage as SV
 
 
-def _stashes(cwd) -> str:
-    return _git(cwd, "stash", "list")
+@pytest.fixture(autouse=True)
+def git_calls(monkeypatch) -> list[tuple]:
+    """Every git call ddflow makes; no test here may see a stash among them."""
+    from ddflow.adapters import git as G
+
+    seen: list[tuple] = []
+    real = G.P.run
+
+    def run(argv, *a, **kw):
+        if argv and argv[0] == "git":
+            seen.append(tuple(argv[3:]))
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(G.P, "run", run)
+    yield seen
+    assert [c for c in seen if "stash" in c] == []
 
 
-def test_keep_local_merges_and_restores_uncommitted_and_untracked_work(repo):
+def _keep(repo):
+    return sync(repo, item="T1", keep_local=True, agent=ME)
+
+
+def _folders(repo) -> list[Path]:
+    home = SV.home(repo, Config().worktree.salvage_dir)
+    return sorted(p for p in home.iterdir() if p.is_dir()) if home.is_dir() else []
+
+
+def _status(wt) -> list[str]:
+    out = _git(wt, "status", "--porcelain", "-uall").splitlines()
+    return sorted(x.strip() for x in out)
+
+
+def _committed(wt, name: str, text: str) -> Path:
+    (wt / name).parent.mkdir(parents=True, exist_ok=True)
+    (wt / name).write_text(text)
+    _git(wt, "add", name)
+    _git(wt, "commit", "-qm", name)
+    return wt / name
+
+
+def test_every_kind_of_uncommitted_work_is_as_it_was(repo, git_calls):
     wt = _claimed(repo)
+    for name in ("edited", "gone", "gone-staged", "mode", "partly", "untracked-now", "link"):
+        _committed(wt, f"src/{name}.txt", f"{name}\n")
     _land(repo, "src/a.py")
-    (wt / "README.md").write_text("dirty tracked\n")
-    (wt / "new.txt").write_text("untracked\n")
-    out = sync(repo, item="T1", keep_local=True, agent=ME)
+    src = wt / "src"
+    (src / "edited.txt").write_text("edited here\n")
+    (src / "gone.txt").unlink()
+    _git(wt, "rm", "-q", "src/gone-staged.txt")
+    (src / "mode.txt").chmod(0o755)
+    (src / "partly.txt").write_text("staged\n")
+    _git(wt, "add", "src/partly.txt")
+    (src / "partly.txt").write_text("staged\nand more\n")
+    _git(wt, "rm", "-q", "--cached", "src/untracked-now.txt")
+    (src / "link.txt").unlink()
+    (src / "link.txt").symlink_to("nowhere")
+    (src / "added é.bin").write_bytes(b"\x00\xff\r\n")
+    _git(wt, "add", "src/added é.bin")
+    (src / "new.txt").write_text("untracked\n")
+    before, index = _status(wt), _git(wt, "diff", "--cached", "--raw", "HEAD")
+    out = _keep(repo)
     assert out.ok, out.reason
-    assert out.data["status"] == "merged" and (wt / "src" / "a.py").exists()
-    assert (wt / "README.md").read_text() == "dirty tracked\n"
-    assert (wt / "new.txt").read_text() == "untracked\n"
-    assert "ddflow-sync-keep-local" not in _stashes(wt)  # our entry is dropped
+    assert out.data["status"] == "merged" and (src / "a.py").exists()
+    assert _status(wt) == before and _git(wt, "diff", "--cached", "--raw", "HEAD") == index
+    assert (src / "partly.txt").read_text() == "staged\nand more\n"
+    assert (src / "added é.bin").read_bytes() == b"\x00\xff\r\n"
+    assert (
+        str((src / "link.txt").readlink()) == "nowhere"
+        and (src / "mode.txt").stat().st_mode & 0o100
+    )
+    assert _folders(repo) == [] and _git(repo, "for-each-ref", SV.REF_PREFIX) == ""
 
 
 def test_without_keep_local_a_dirty_tree_is_still_refused(repo):
@@ -40,369 +103,383 @@ def test_without_keep_local_a_dirty_tree_is_still_refused(repo):
     assert "--keep-local" in out.reason  # the refusal names the supported way out
 
 
-def test_keep_local_conflicting_with_the_base_restores_the_tree(repo):
+def test_a_merge_that_conflicts_leaves_branch_and_work_as_they_were(repo):
     wt = _claimed(repo)
     _land(repo, "src/c.py", "main\n")
-    (wt / "src").mkdir(exist_ok=True)
-    (wt / "src" / "c.py").write_text("branch\n")
-    _git(wt, "add", "src/c.py")
-    _git(wt, "commit", "-qm", "branch c")
+    _committed(wt, "src/c.py", "branch\n")
     (wt / "README.md").write_text("dirty\n")
+    _git(wt, "add", "README.md")
     head = _git(wt, "rev-parse", "HEAD")
-    out = sync(repo, item="T1", keep_local=True, agent=ME)
-    assert out.data["status"] == "conflict"
-    assert _git(wt, "rev-parse", "HEAD") == head
-    assert (wt / "README.md").read_text() == "dirty\n"
-    assert "ddflow-sync-keep-local" not in _stashes(wt)
+    out = _keep(repo)
+    assert out.data["status"] == "conflict" and _git(wt, "rev-parse", "HEAD") == head
+    assert (wt / "README.md").read_text() == "dirty\n" and _status(wt) == ["M  README.md"]
+    assert _folders(repo) == []
 
 
-def test_a_stash_pushed_meanwhile_by_another_worktree_is_not_dropped(repo):
-    from ddflow.services import branchsync as BS
+LINES = [f"line {n}\n" for n in range(9)]
 
+
+def test_an_edit_in_another_place_of_a_file_main_changed_is_merged_in(repo):
     wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    mine = BS._stash_away(wt, "tag-mine")
-    _sha, ref = BS._stash_find(wt, "tag-mine")  # the selector, as _stash_back held it
-    (wt / "b.txt").write_text("theirs\n")
-    _git(wt, "stash", "push", "-u", "-m", "tag-theirs")  # another session, in between
-    BS._drop(wt, ref, mine)
-    left = _stashes(wt)
-    assert "tag-theirs" in left and "tag-mine" not in left, left
+    _land(repo, "src/long.txt", "".join(LINES))
+    assert sync(repo, item="T1", agent=ME).ok
+    _land(repo, "src/long.txt", "".join(["main's\n", *LINES[1:]]))
+    (wt / "src/long.txt").write_text("".join([*LINES[:-1], "mine\n"]))
+    _git(wt, "add", "src/long.txt")
+    out = _keep(repo)
+    assert out.ok and out.data["kept_files"] == [], out.reason
+    assert (wt / "src/long.txt").read_text() == "".join(["main's\n", *LINES[1:-1], "mine\n"])
+    assert _status(wt) == ["M  src/long.txt"]  # staged work stays staged
+    # a merge without a conflict can still be wrong: what was here before is kept, and named
+    (folder,) = _folders(repo)
+    assert out.data["merged_files"] == ["src/long.txt"]
+    assert out.data["kept_copy"] == str(folder) and str(folder) in out.data["text"]
+    assert "NOT PUT BACK" not in out.data["text"]
+    kept = folder / "files/src/long.txt"
+    assert kept.read_text() == "".join([*LINES[:-1], "mine\n"])
 
 
-def test_stash_back_survives_a_stash_pushed_between_its_lookup_and_its_drop(repo, monkeypatch):
-    """The race through `_stash_back` itself: another worktree pushes right after the lookup."""
-    from ddflow.services import branchsync as BS
-
-    wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    mine = BS._stash_away(wt, "tag-mine")
-    real = BS._stash_find
-    pushed = []
-
-    def find_then_a_stranger_pushes(tree, tag):
-        found = real(tree, tag)
-        if tag == "tag-mine" and not pushed:
-            pushed.append(1)
-            (tree / "b.txt").write_text("theirs\n")
-            _git(tree, "stash", "push", "-u", "-m", "tag-theirs", "--", "b.txt")
-        return found
-
-    monkeypatch.setattr(BS, "_stash_find", find_then_a_stranger_pushes)
-    assert BS._stash_back(wt, "tag-mine", mine) == ""
-    left = _stashes(wt)
-    assert "tag-theirs" in left and "tag-mine" not in left, left
-    assert (wt / "a.txt").read_text() == "mine\n"
-
-
-def test_every_find_during_the_drop_may_race_with_a_new_stranger(repo, monkeypatch):
-    """Two strangers push, one after each lookup: the verified, bounded drop loses neither."""
-    from ddflow.services import branchsync as BS
-
-    wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    mine = BS._stash_away(wt, "tag-mine")
-    real = BS._stash_find
-    n = []
-
-    def racing(tree, tag):
-        found = real(tree, tag)
-        if len(n) < 2:
-            n.append(1)
-            (tree / f"s{len(n)}.txt").write_text("theirs\n")
-            _git(tree, "stash", "push", "-u", "-m", f"tag-theirs-{len(n)}", "--", f"s{len(n)}.txt")
-        return found
-
-    monkeypatch.setattr(BS, "_stash_find", racing)
-    assert BS._stash_back(wt, "tag-mine", mine) == ""
-    left = _stashes(wt)
-    assert "tag-theirs-1" in left and "tag-theirs-2" in left and "tag-mine" not in left, left
-
-
-def test_keep_local_work_that_conflicts_with_the_base_stays_in_a_kept_stash(repo):
+@pytest.mark.parametrize("mine", ["edited", "deleted", "staged"])
+def test_work_that_conflicts_with_main_never_overwrites_it_and_is_kept(repo, mine):
     wt = _claimed(repo)
     _land(repo, "README.md", "base\n")
-    (wt / "README.md").write_text("local\n")
-    out = sync(repo, item="T1", keep_local=True, agent=ME)
-    assert out.data["status"] == "merged" and out.data["kept_stash"]
-    assert "git stash show -p" in out.data["text"] and "git stash apply" not in out.data["text"]
-    assert "ddflow-sync-keep-local" in _stashes(wt)  # the work is not lost
+    (wt / "other.txt").write_text("fine\n")
+    _git(wt, "add", "other.txt")
+    if mine == "deleted":
+        (wt / "README.md").unlink()
+    else:
+        (wt / "README.md").write_text("local\n")
+    if mine == "staged":
+        _git(wt, "add", "README.md")
+    out = _keep(repo)
+    assert out.data["status"] == "merged" and out.data["kept_files"] == ["README.md"]
+    assert (wt / "README.md").read_text() == "base\n" and _status(wt) == ["A  other.txt"]
+    (folder,) = _folders(repo)
+    text = out.data["text"]
+    assert out.data["kept_copy"] == str(folder) and str(folder) in text and "README.md" in text
+    if mine == "deleted":
+        assert "deleted" in text
+    else:
+        assert (folder / "files" / "README.md").read_text() == "local\n"
+    (entry,) = SV.entries(folder.parent, 30)
+    assert entry.item == wt.name  # `ddflow cleanup` lists it, with its age
 
 
-def test_keep_local_keeps_staged_work_staged(repo):
+def test_an_untracked_file_main_adds_too_is_not_overwritten_and_the_others_never_move(repo):
+    wt = _claimed(repo)
+    _land(repo, "src/same.txt", "main's\n")
+    _land(repo, "src/equal.txt", "equal\n")
+    (wt / "src").mkdir(exist_ok=True)
+    (wt / "src/same.txt").write_text("mine\n")
+    (wt / "src/equal.txt").write_text("equal\n")
+    (wt / "far.txt").write_text("untracked\n")
+    inode = (wt / "far.txt").stat().st_ino
+    out = _keep(repo)
+    assert out.data["status"] == "merged" and out.data["kept_files"] == ["src/same.txt"]
+    assert (wt / "src/same.txt").read_text() == "main's\n"
+    (folder,) = _folders(repo)
+    assert (folder / "files/src/same.txt").read_text() == "mine\n"
+    assert (wt / "far.txt").stat().st_ino == inode and _status(wt) == ["?? far.txt"]
+
+
+def test_a_folder_in_the_place_of_a_file_comes_back(repo):
+    wt = _claimed(repo)
+    _committed(wt, "thing", "a file\n")
+    _land(repo, "src/a.py")
+    (wt / "thing").unlink()
+    (wt / "thing").mkdir()
+    (wt / "thing/inside.txt").write_text("now a folder\n")
+    before = _status(wt)
+    out = _keep(repo)
+    assert out.ok and not out.data["kept_copy"], out.reason
+    assert _status(wt) == before and (wt / "thing/inside.txt").read_text() == "now a folder\n"
+
+
+def test_files_behind_a_link_out_of_the_tree_are_never_touched(repo, tmp_path):
+    """A tracked folder replaced by a link: what is found through it belongs to somebody else."""
+    wt, outside = _claimed(repo), tmp_path / "outside"
+    _committed(wt, "lib/x.txt", "tracked\n")
+    _land(repo, "src/a.py")
+    (outside / "empty").mkdir(parents=True)
+    (outside / "x.txt").write_text("not ours\n")
+    (wt / "lib/x.txt").unlink()
+    (wt / "lib").rmdir()
+    (wt / "lib").symlink_to(outside)
+    before = _status(wt)
+    out = _keep(repo)
+    assert out.ok and not out.data["kept_copy"], out.reason
+    assert _status(wt) == before and (wt / "lib").readlink() == outside
+    assert (outside / "x.txt").read_text() == "not ours\n" and (outside / "empty").is_dir()
+
+
+def test_an_ignored_link_in_a_tracked_folders_place_is_moved_away_and_back(repo, tmp_path):
+    """Git does not list it, and all below it is outside."""
+    wt, outside = _claimed(repo), tmp_path / "outside"
+    _committed(wt, "lib/x.txt", "tracked\n")
+    _committed(wt, ".gitignore", "/lib\n")
+    _land(repo, "src/a.py")
+    (outside / "x.txt").mkdir(parents=True)  # an empty folder in the place of the tracked file
+    (wt / "lib/x.txt").unlink()
+    (wt / "lib").rmdir()
+    (wt / "lib").symlink_to(outside)
+    (wt / "README.md").write_text("mine\n")
+    before = _status(wt)
+    out = _keep(repo)
+    assert out.ok and not out.data["kept_copy"] and _status(wt) == before, out.reason
+    assert (outside / "x.txt").is_dir() and (wt / "lib").readlink() == outside
+
+
+@pytest.mark.parametrize("name", ["secret.env", "secret.env/inner"], ids=["at it", "below it"])
+def test_an_ignored_file_in_the_place_of_one_main_adds_is_not_overwritten(repo, name):
+    """Git merges over ignored files without a word."""
+    wt = _claimed(repo)
+    _committed(wt, ".gitignore", "secret.env\n")
+    (wt / "secret.env").write_text("the only copy\n")
+    (repo / name).parent.mkdir(exist_ok=True)
+    (repo / name).write_text("main's\n")
+    _git(repo, "add", "-f", name)
+    _git(repo, "commit", "-qm", "main adds it")
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["secret.env"], out.reason
+    assert (wt / name).read_text() == "main's\n"
+    assert (_folders(repo)[0] / "files/secret.env").read_text() == "the only copy\n"
+
+
+def test_ignored_files_in_a_folder_main_puts_a_file_in_the_place_of_are_kept(repo):
+    """Git removes the folder and them, without a word."""
+    wt = _claimed(repo)
+    _committed(wt, ".gitignore", "*.log\n")
+    _land(repo, "build", "a file\n")
+    (wt / "build/deep").mkdir(parents=True)
+    (wt / "build/deep/x.log").write_text("the only copy\n")
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["build/deep/x.log"], out.reason
+    assert (wt / "build").read_text() == "a file\n"
+    assert (_folders(repo)[0] / "files/build/deep/x.log").read_text() == "the only copy\n"
+
+
+def test_a_repository_of_its_own_in_the_way_refuses(repo):
+    wt = _claimed(repo)
+    _land(repo, "vendor", "a file\n")
+    (wt / "vendor/lib").mkdir(parents=True)
+    _git(wt / "vendor/lib", "init", "-q")
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and "vendor/lib" in out.reason
+    assert (wt / "vendor/lib/.git").is_dir() and _folders(repo) == []
+
+
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_an_edit_git_was_told_not_to_see_is_never_overwritten(repo, flag):
+    wt = _claimed(repo)
+    _land(repo, "README.md", "main's\n")
+    _git(wt, "update-index", flag, "README.md")
+    (wt / "README.md").write_text("mine, unseen\n")
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and "README.md" in out.reason
+    assert "is marked" in out.reason  # not git's own words, which do not say why
+    assert (wt / "README.md").read_text() == "mine, unseen\n"
+
+
+def test_a_marked_file_without_an_edit_is_no_obstacle(repo):
+    """As every file outside a sparse checkout is marked."""
+    wt = _claimed(repo)
+    _land(repo, "README.md", "main's\n")
+    _git(wt, "update-index", "--skip-worktree", "README.md")
+    (wt / "other.txt").write_text("mine\n")
+    assert _keep(repo).ok
+
+
+def test_work_is_not_put_behind_a_link_main_made(repo, tmp_path):
+    wt, outside = _claimed(repo), tmp_path / "outside"
+    outside.mkdir()
+    (repo / "lib").symlink_to(outside)
+    _git(repo, "add", "lib")
+    _git(repo, "commit", "-qm", "lib is a link")
+    (wt / "lib").mkdir()
+    (wt / "lib/x.txt").write_text("mine\n")
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["lib/x.txt"] and list(outside.iterdir()) == []
+    assert (_folders(repo)[0] / "files/lib/x.txt").read_text() == "mine\n"
+
+
+def test_an_ignored_file_announced_to_git_is_so_afterwards(repo):
+    wt = _claimed(repo)
+    _committed(wt, ".gitignore", "*.log\n")
+    _land(repo, "src/a.py")
+    (wt / "x.log").write_text("mine\n")
+    _git(wt, "add", "-fN", "x.log")
+    before = _status(wt)
+    out = _keep(repo)
+    assert out.ok and not out.data["kept_copy"] and _status(wt) == before, out.reason
+
+
+def test_an_empty_folder_in_the_place_of_a_file_is_no_obstacle(repo):
+    wt = _claimed(repo)
+    _committed(wt, "thing", "a file\n")
+    _land(repo, "src/a.py")
+    (wt / "thing").unlink()
+    (wt / "thing/deep").mkdir(parents=True)
+    out = _keep(repo)
+    assert out.ok and not out.data["kept_copy"], out.reason
+    assert _status(wt) == ["D thing"]
+
+
+def test_a_file_written_while_the_merge_ran_is_not_overwritten(repo, monkeypatch):
+    from ddflow.services import branchsync as BS
+
     wt = _claimed(repo)
     _land(repo, "src/a.py")
+    (wt / "README.md").write_text("mine\n")
+    real = BS._bring_base
+
+    def bring(*a):
+        out = real(*a)
+        (wt / "README.md").write_text("written meanwhile\n")
+        return out
+
+    monkeypatch.setattr(BS, "_bring_base", bring)
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["README.md"]
+    assert (wt / "README.md").read_text() == "written meanwhile\n"
+    assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
+
+
+def test_a_file_written_right_before_ours_goes_back_is_not_overwritten(repo, monkeypatch):
+    """After every check that is made once: at the moment our file is about to take its place."""
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "README.md").write_text("mine\n")
+    real, armed = SA._place, [1]
+
+    def place(src, dst):
+        if armed and dst == wt / "README.md" and "files" in src.parts:
+            armed.clear()
+            dst.write_text("written meanwhile\n")
+        return real(src, dst)
+
+    monkeypatch.setattr(SA, "_place", place)
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["README.md"]
+    assert (wt / "README.md").read_text() == "written meanwhile\n"
+    assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
+
+
+def test_an_edit_made_while_the_file_was_being_set_aside_is_merged_not_lost(repo, monkeypatch):
+    wt = _claimed(repo)
+    _land(repo, "src/long.txt", "".join(LINES))
+    assert sync(repo, item="T1", agent=ME).ok
+    _land(repo, "src/long.txt", "".join(["main's\n", *LINES[1:]]))
+    (wt / "src/long.txt").write_text("".join([*LINES[:-1], "mine\n"]))
+    real = SA._describe
+
+    def describe(aside, tree):  # the files are listed and hashed, not yet moved
+        real(aside, tree)
+        (wt / "src/long.txt").write_text("".join([*LINES[:-1], "mine, later\n"]))
+
+    monkeypatch.setattr(SA, "_describe", describe)
+    out = _keep(repo)
+    assert out.ok and out.data["kept_files"] == [], out.reason
+    assert (wt / "src/long.txt").read_text() == "".join(["main's\n", *LINES[1:-1], "mine, later\n"])
+
+
+def test_a_file_only_announced_to_git_is_so_afterwards(repo):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "new.txt").write_text("not staged yet\n")
+    _git(wt, "add", "-N", "new.txt")
+    before = _status(wt)
+    out = _keep(repo)
+    assert out.ok and not out.data["kept_copy"], out.reason
+    assert _status(wt) == before and _git(wt, "diff", "--cached", "--name-only") == ""
+    assert (wt / "new.txt").read_text() == "not staged yet\n"
+
+
+def _conflicted_index(wt) -> str:  # as a failed `git apply --3way` leaves it: no merge runs
+    lines = []
+    for stage, text in enumerate(("old", "ours", "theirs"), start=1):
+        (wt / "x").write_text(text)
+        lines.append(f"100644 {_git(wt, 'hash-object', '-w', 'x')} {stage}\tREADME.md")
+    (wt / "x").unlink()
+    proc.run(
+        ["git", "-C", str(wt), "update-index", "--index-info"],
+        input="0 " + "0" * 40 + "\tREADME.md\n" + "\n".join(lines) + "\n",
+        text=True,
+        check=True,
+    )
+    return "a merge is already in progress"
+
+
+def _flagged(wt) -> str:
     (wt / "README.md").write_text("staged\n")
     _git(wt, "add", "README.md")
-    out = sync(repo, item="T1", keep_local=True, agent=ME)
-    assert out.ok, out.reason
-    assert _git(wt, "diff", "--cached", "--name-only") == "README.md"
+    _git(wt, "update-index", "--assume-unchanged", "README.md")
+    return "README.md"
 
 
-# --- B-sync-keep-local-stash-edges: git failures and races must be reported, never swallowed
-
-
-def _fail():
-    from types import SimpleNamespace
-
-    return SimpleNamespace(ok=False, out="", err="simulated git failure", code=1)
-
-
-def test_a_failed_stash_list_after_the_push_is_not_taken_for_no_entry(repo, monkeypatch):
-    """(c) The push worked, `stash list` fails every time: refuse and name the tag."""
-    from ddflow.services import branchsync as BS
-
-    wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    real = BS.W.git
-
-    def git(tree, *a, **kw):
-        if a[:2] == ("stash", "list") or a[:2] == ("rev-parse", "--verify"):
-            return _fail()
-        return real(tree, *a, **kw)
-
-    monkeypatch.setattr(BS.W, "git", git)
-    try:
-        BS._stash_away(wt, "tag-mine")
-    except RuntimeError as e:
-        assert "tag-mine" in str(e) and "Nothing was merged" in str(e)
-    else:
-        raise AssertionError("an unlocatable stash must refuse, not return")
-    assert "tag-mine" in _stashes(wt)  # the work is there, and the message says so
-
-
-def test_a_transient_stash_list_failure_after_the_push_is_retried(repo, monkeypatch):
-    from ddflow.services import branchsync as BS
-
-    wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    real = BS.W.git
-    seen = []
-
-    def git(tree, *a, **kw):
-        if a[:2] == ("stash", "list") and not seen:
-            seen.append(1)
-            return _fail()
-        return real(tree, *a, **kw)
-
-    monkeypatch.setattr(BS.W, "git", git)
-    assert BS._stash_away(wt, "tag-mine")  # found on the retry, not "" (= no entry)
-
-
-def test_keep_local_with_an_unlocatable_stash_refuses_through_sync(repo, monkeypatch):
-    from ddflow.services import branchsync as BS
-
+@pytest.mark.parametrize("state", [_conflicted_index, _flagged])
+def test_an_index_that_could_not_be_put_back_as_it_is_refuses(repo, state):
     wt = _claimed(repo)
     _land(repo, "src/a.py")
-    (wt / "README.md").write_text("dirty\n")
-    real = BS.W.git
-    head = _git(wt, "rev-parse", "HEAD")
-
-    def git(tree, *a, **kw):
-        if a[:2] in (("stash", "list"), ("rev-parse", "--verify")):
-            return _fail()
-        return real(tree, *a, **kw)
-
-    monkeypatch.setattr(BS.W, "git", git)
-    out = sync(repo, item="T1", keep_local=True, agent=ME)
-    assert out.data["status"] == "refused" and "ddflow-sync-keep-local" in out.reason
-    assert _git(wt, "rev-parse", "HEAD") == head  # nothing merged
+    says = state(wt)
+    before = _git(wt, "ls-files", "--stage", "-v", "README.md")
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and says in out.reason
+    assert _git(wt, "ls-files", "--stage", "-v", "README.md") == before and _folders(repo) == []
 
 
-def test_a_stranger_entry_that_cannot_be_stored_back_is_reported(repo, monkeypatch):
-    """(a) The drop took a stranger's entry and `stash store` fails: say so, with the sha."""
-    from ddflow.services import branchsync as BS
-
+def test_an_event_log_both_sides_appended_to_keeps_every_line(repo):
     wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    mine = BS._stash_away(wt, "tag-mine")
-    _sha, ref = BS._stash_find(wt, "tag-mine")
-    (wt / "b.txt").write_text("theirs\n")
-    _git(wt, "stash", "push", "-u", "-m", "tag-theirs")
-    theirs = _git(wt, "rev-parse", "stash@{0}")
-    real = BS.W.git
-
-    def git(tree, *a, **kw):
-        if a[:2] == ("stash", "store"):
-            return _fail()
-        return real(tree, *a, **kw)
-
-    monkeypatch.setattr(BS.W, "git", git)
-    why = BS._drop(wt, ref, mine)
-    assert why.startswith(BS.DROP_INCOMPLETE)
-    assert theirs[:12] in why and "stash store" in why
-    assert theirs not in _git(wt, "stash", "list", "--format=%H")  # truly dropped, and said so
+    (repo / ".gitattributes").write_text("*.jsonl merge=union\n")
+    _git(repo, "add", ".gitattributes")
+    _land(repo, "log.jsonl", "1\n")
+    assert sync(repo, item="T1", agent=ME).ok
+    _land(repo, "log.jsonl", "1\n2 main\n")
+    (wt / "log.jsonl").write_text("1\n2 mine\n")
+    out = _keep(repo)
+    assert out.ok and out.data["kept_files"] == [], out.reason
+    assert sorted((wt / "log.jsonl").read_text().splitlines()) == ["1", "2 main", "2 mine"]
 
 
-def test_giving_up_after_five_races_is_not_reported_as_done(repo, monkeypatch):
-    """(b) A stranger pushes before every drop: the loop gives up, and says our entry remains."""
-    from ddflow.services import branchsync as BS
-
+def test_staged_work_that_was_merged_is_named_and_kept_too(repo):
+    """The file itself is as the commit had it: only what was staged differs, and is merged."""
     wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    mine = BS._stash_away(wt, "tag-mine")
-    _sha, ref = BS._stash_find(wt, "tag-mine")
-    real = BS.W.git
-    n = []
-
-    def git(tree, *a, **kw):
-        if a[:2] == ("stash", "drop"):
-            n.append(1)
-            (tree / f"s{len(n)}.txt").write_text("theirs\n")
-            real(tree, "stash", "push", "-u", "-m", f"tag-theirs-{len(n)}", "--", f"s{len(n)}.txt")
-        return real(tree, *a, **kw)
-
-    monkeypatch.setattr(BS.W, "git", git)
-    why = BS._drop(wt, ref, mine)
-    assert why.startswith(BS.DROP_INCOMPLETE) and mine[:12] in why, why
-    assert "tag-mine" in _stashes(wt)  # the leftover is real and was named
+    _land(repo, "src/long.txt", "".join(LINES))
+    assert sync(repo, item="T1", agent=ME).ok
+    _land(repo, "src/long.txt", "".join(["main's\n", *LINES[1:]]))
+    mine = "".join([*LINES[:-1], "mine\n"])
+    (wt / "src/long.txt").write_text(mine)
+    _git(wt, "add", "src/long.txt")
+    (wt / "src/long.txt").write_text("".join(LINES))
+    out = _keep(repo)
+    assert out.data["merged_files"] == ["src/long.txt"] and "staged/" in out.data["text"]
+    assert (_folders(repo)[0] / "staged/src/long.txt").read_text() == mine
+    assert _git(wt, "show", ":src/long.txt").splitlines()[::8] == ["main's", "mine"]
 
 
-def test_sync_exits_non_zero_when_the_stash_could_not_be_cleaned_up(repo, monkeypatch):
-    from ddflow.services import branchsync as BS
-
+@pytest.mark.parametrize("attribute", ["-merge", "binary", "merge=their-own-driver"])
+def test_a_file_git_may_not_merge_as_text_is_not(repo, attribute):
     wt = _claimed(repo)
+    (repo / ".gitattributes").write_text(f"*.lock {attribute}\n")
+    _git(repo, "add", ".gitattributes")
+    _land(repo, "x.lock", "".join(LINES))
+    assert sync(repo, item="T1", agent=ME).ok
+    theirs = "".join(["main's\n", *LINES[1:]])
+    _land(repo, "x.lock", theirs)
+    (wt / "x.lock").write_text("".join([*LINES[:-1], "mine\n"]))
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["x.lock"] and (wt / "x.lock").read_text() == theirs
+
+
+def test_a_clean_tree_makes_no_folder(repo):
+    _claimed(repo)
     _land(repo, "src/a.py")
-    (wt / "README.md").write_text("dirty\n")
-    real = BS.W.git
-    out_ref = {}
-
-    def git(tree, *a, **kw):
-        if a[:2] == ("stash", "drop"):
-            return _fail()
-        if a[:2] == ("stash", "list") and out_ref.get("after_apply"):
-            return _fail()
-        if a[:2] == ("stash", "apply"):
-            out_ref["after_apply"] = True
-        return real(tree, *a, **kw)
-
-    monkeypatch.setattr(BS.W, "git", git)
-    out = sync(repo, item="T1", keep_local=True, agent=ME)
-    assert not out.ok and "STASH NOT CLEANED UP" in out.reason
-    assert out.data["stash_note"] and out.data["status"] == "merged"  # structured, not prose
-    assert (wt / "README.md").read_text() == "dirty\n"
+    out = _keep(repo)
+    assert out.ok and not out.data["kept_copy"] and _folders(repo) == []
 
 
-def test_a_clean_tree_needs_no_stash_list_even_when_the_list_fails(repo, monkeypatch):
-    """Nothing to stash is not an unlocatable entry (rubber_duck round 1)."""
-    from ddflow.services import branchsync as BS
-
-    wt = _claimed(repo)
-    real = BS.W.git
-
-    def git(tree, *a, **kw):
-        if a[:2] in (("stash", "list"), ("rev-parse", "--verify")):
-            return _fail()
-        return real(tree, *a, **kw)
-
-    monkeypatch.setattr(BS.W, "git", git)
-    assert BS._stash_away(wt, "tag-mine") == ""
-
-
-def test_a_tag_that_reads_like_the_nothing_to_save_message_is_still_stashed(repo):
-    from ddflow.services import branchsync as BS
-
-    wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    assert BS._stash_away(wt, "No local changes to save")  # a stash WAS made: not ""
-    assert "No local changes to save" in _stashes(wt)
-
-
-def test_a_pushed_stash_missing_from_a_successful_list_is_not_taken_for_none(repo, monkeypatch):
-    """critic round 1: the list worked but the entry we just pushed is not in it (another
-    session has it out of the stack for an instant): unknown, not "there was no work"."""
-    from ddflow.services import branchsync as BS
-
-    wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    real = BS._stash_find
-    calls = []
-
-    def find(tree, tag):
-        calls.append(1)
-        return ("", "") if len(calls) == 1 else real(tree, tag)
-
-    monkeypatch.setattr(BS, "_stash_find", find)
-    assert BS._stash_away(wt, "tag-mine")  # found on the retry
-
-
-def test_a_failing_list_is_recovered_through_the_newest_entry_when_it_is_ours(repo, monkeypatch):
-    """roborev: the refs/stash fallback of `_stash_away` returns our entry, by its tag."""
-    from ddflow.services import branchsync as BS
-
-    wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    real = BS.W.git
-
-    def git(tree, *a, **kw):
-        if a[:2] == ("stash", "list"):
-            return _fail()
-        return real(tree, *a, **kw)
-
-    monkeypatch.setattr(BS.W, "git", git)
-    sha = BS._stash_away(wt, "tag-mine")
-    assert sha == _git(wt, "rev-parse", "stash@{0}")
-
-
-def test_a_tag_the_list_cannot_show_is_refused_not_taken_for_no_work(repo):
-    """rubber_duck round 3: a multi-line tag is cut by `%gs`; the pushed stash must not be
-    reported as "nothing stashed" (the entry is located by tag or the sync refuses)."""
-    from ddflow.services import branchsync as BS
-
-    wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    try:
-        sha = BS._stash_away(wt, "line1\nline2")
-    except RuntimeError as e:
-        assert "Nothing was merged" in str(e)
-    else:
-        assert sha, "a stash that exists was reported as no stash"
-
-
-def test_an_entry_missing_from_one_good_list_after_the_apply_is_looked_for_again(repo, monkeypatch):
-    """critic round 2: our entry exists after `stash apply`; an empty answer is not "gone"."""
-    from ddflow.services import branchsync as BS
-
-    wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    mine = BS._stash_away(wt, "tag-mine")
-    real = BS._stash_find
-    calls = []
-
-    def find(tree, tag):
-        calls.append(1)
-        return ("", "") if len(calls) == 1 else real(tree, tag)
-
-    monkeypatch.setattr(BS, "_stash_find", find)
-    assert BS._stash_back(wt, "tag-mine", mine) == ""
-    assert "tag-mine" not in _stashes(wt)  # dropped, not reported done while still there
-
-
-def test_a_drop_that_does_not_say_what_it_dropped_is_not_a_clean_drop(repo, monkeypatch):
-    """roborev: an unparseable answer is "could not tell", never success."""
-    from ddflow.services import branchsync as BS
-
-    wt = _claimed(repo)
-    (wt / "a.txt").write_text("mine\n")
-    mine = BS._stash_away(wt, "tag-mine")
-    _sha, ref = BS._stash_find(wt, "tag-mine")
-    real = BS.W.git
-
-    def git(tree, *a, **kw):
-        r = real(tree, *a, **kw)
-        if a[:2] == ("stash", "drop"):
-            return BS.W.GitResult(r.code, "Dropped (no sha shown)", r.err)
-        return r
-
-    monkeypatch.setattr(BS.W, "git", git)
-    assert BS._drop(wt, ref, mine).startswith(BS.DROP_INCOMPLETE)
-
-
-def test_a_clean_tree_is_nothing_to_stash_whatever_the_locale(repo, monkeypatch):
-    """critic round 4: git runs under LC_ALL=C (infra.git.run), so its words are not translated."""
-    from ddflow.services import branchsync as BS
-
-    wt = _claimed(repo)
-    monkeypatch.setenv("LANG", "de_DE.UTF-8")
-    monkeypatch.setenv("LC_MESSAGES", "de_DE.UTF-8")
-    assert BS._stash_away(wt, "tag-mine") == ""
+def test_the_result_fields_that_went_are_declared_as_a_breaking_change():
+    """r-upgrade-safe and docs/ddflow/compatibility.md: a removed result field is breaking, and a
+    script that read it is told what to read instead."""
+    said = [c for c in UM.load().changes() if "kept_stash" in c.effect and "stash_note" in c.effect]
+    assert [c.impact for c in said] == ["breaking"]
+    assert all(f in said[0].effect for f in ("sync@2", "kept_copy", "kept_files", "left_over"))

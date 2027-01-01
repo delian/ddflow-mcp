@@ -193,13 +193,15 @@
 # ---
 # name: test_help[ddflow approvals relay]
   '''
-  usage: ddflow approvals relay [-h] [--attest] [--limit LIMIT]
+  usage: ddflow approvals relay [-h] [--attest] [--limit LIMIT] [--hold ID=REASON]
   
   options:
-    -h, --help     show this help message and exit
-    --attest       first attest every pending request the person answered in chat, then withdraw the
-                   moot ones and print the next batch
-    --limit LIMIT  questions in the batch, 1 to 4 (default 4: the question tool's cap)
+    -h, --help        show this help message and exit
+    --attest          first attest every pending request the person answered in chat, then withdraw
+                      the moot ones and print what still waits
+    --limit LIMIT     questions in one dialog, 1 to 4 (default 4: the question tool's cap)
+    --hold ID=REASON  leave this approval out of this call; the person is shown the reason (repeat
+                      it)
   
   '''
 # ---
@@ -306,7 +308,7 @@
                           channel)
       attest              record the person's answer from the harness transcript (never from your
                           word)
-      relay               one AskUserQuestion batch (at most 4) for every waiting request; --attest
+      relay               every waiting request in AskUserQuestion dialogs of at most 4; --attest
                           records the answered and tidies moot ones
       settle              after the person answered: attest each answered request, record the answer
                           as their prompt, print one message per waiting agent
@@ -4570,8 +4572,9 @@
   options:
     -h, --help    show this help message and exit
     --check       Only measure the drift; merge nothing.
-    --keep-local  Merge although the tree has uncommitted work: it is set aside (a tagged stash,
-                  untracked files included), the merge runs, and the work is put back.
+    --keep-local  Merge although the tree has uncommitted work: it is moved into a folder of
+                  `[worktree].salvage_dir`, the merge runs, and the work is put back. What does not
+                  merge with the base stays there, and the answer names it.
   
   '''
 # ---

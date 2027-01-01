@@ -11,7 +11,7 @@ from __future__ import annotations
 from ...core import provenance as PV
 from ...core.budget import RECALL_MAX_CHARS
 from ...core.model import LINK_RELATIONS
-from ...views.markdown.report import correction_lines
+from ...views.markdown.report import correction_lines, decision_past
 from ..registry import Command, Param, by_tool
 from ..tools._common import _answer, _api
 from .answer import ANSWER_FLAG_EXEMPT, ANSWER_PARAMS, candidate_lines
@@ -54,7 +54,7 @@ def _contested_decision_text(d) -> str:
 
 def _decision_text(out, a) -> str:
     d = out.data["decision"]
-    corr = correction_lines(out.data.get("corrections") or [], bool(d.get("history")))
+    corr = decision_past(d, out.data.get("corrections"), _DECISION_FIELDS)
     if d.get("contested"):
         base = _contested_decision_text(d)
         return "\n".join([base, *corr]) if corr else base

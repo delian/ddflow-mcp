@@ -25,6 +25,7 @@ from ..services.approvals import consume as CN
 from ..services.approvals import policy as PO
 from ..services.approvals.canon import Canon
 from . import pin_all as PA
+from . import pin_carry as PCA
 from . import pin_derived as PD
 from . import pin_evidence as PEV
 from . import pin_vouch as PV
@@ -463,12 +464,14 @@ def _regenerate_approval(
     log, cfg, _st = _load(primary, agent)
     if not AP.agent_marker(agent):
         return O.refused("pins", "--approval is an agent's route; a person re-records directly")
+    rule_note = None
     if (
         not approval
         and (PO.PINS_RULE_ID in cfg.approvals.policy or cfg.away.enabled)
         and not PEV.recipe_untouched(primary, repo, cfg, only)
     ):
         approval = CN.REQUEST  # an edited recipe is never answered by a standing rule: a person is
+        rule_note = " The standing pins rule answers only for one recipe as the primary checkout defines it."
     canon = Canon(
         verb="pins.regenerate",
         agent=log.agent_id,
@@ -476,17 +479,6 @@ def _regenerate_approval(
         args={"only": only, **({"stale": PA.listing(listed)} if listed else {})},
         state=APCS.pins_state(PEV.approval_snapshot(repo, cfg, only=only, before=before)),
     )
-    if approval and approval != CN.REQUEST:
-        # An operator-granted approval is one use: validate it here for an early refusal, and
-        # spend it only inside the per-tree lock, once a stale recipe is about to re-record
-        # (B91ec37faa1). A concurrent regeneration refuses the lock and re-records nothing, so
-        # the use stays available; the single use cannot cover two re-recordings.
-        d = CN.check(log, canon, approval, cfg=cfg)
-        if not d.ok:
-            return O.refused("pins", d.message)
-        return PV.PendingSpend(
-            d.stamp, spend=approval, canon=canon, names=None if listed is None else tuple(listed)
-        )
     previews = PEV.Previews(
         primary,
         repo,
@@ -497,6 +489,31 @@ def _regenerate_approval(
         None if listed is None else tuple(listed),
         agent,
     )
+    if approval and approval != CN.REQUEST:
+        # An operator-granted approval is one use: validate it here for an early refusal, and
+        # spend it only inside the per-tree lock, once a stale recipe is about to re-record
+        # (B91ec37faa1). A concurrent regeneration refuses the lock and re-records nothing, so
+        # the use stays available; the single use cannot cover two re-recordings.
+        # It is an approval of the change its request showed: when only the pin files moved
+        # since, it holds for the very same change and for no other (`pin_carry`).
+        spent_as, d = canon, CN.check(log, canon, approval, cfg=cfg)
+        if not d.ok:
+            was, d = PCA.carried(log, cfg, repo, canon, approval, previews)
+            if was is not None:
+                spent_as = was
+                PV.record_shown(log, approval, previews.shown(), carried_to=canon.state)
+        if not d.ok:
+            return O.refused("pins", d.message)
+        return PV.PendingSpend(
+            d.stamp, spend=approval, canon=spent_as, names=None if listed is None else tuple(listed)
+        )
+    stands: list[str] = []
+
+    def known(state):
+        found = PCA.already_asked(log, cfg, repo, state, canon, previews)
+        stands.extend([found.ask_id] if found else [])
+        return found
+
     decision = CN.operator_gate(
         log,
         cfg,
@@ -506,9 +523,12 @@ def _regenerate_approval(
         defer=True,
         extra=PEV.evidence_for(previews, _st, log.agent_id),
         facts=previews.facts() if PEV.snapshot_rule_on(cfg, approval) else None,
+        known=known,
+        rule_note=rule_note,
     )
     if not decision.ok:
-        PV.record_shown(log, decision.ask_id, previews.shown())
+        if not stands:
+            PV.record_shown(log, decision.ask_id, previews.shown(), previews.change_shown())
         return O.refused("pins", decision.message)
     return PV.PendingSpend(decision.stamp, names=None if listed is None else tuple(listed))
 

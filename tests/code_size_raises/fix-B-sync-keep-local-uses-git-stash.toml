@@ -1,0 +1,2 @@
+bytes = 18561
+reason = "keep-local keeps uncommitted work in a folder instead of the stash stack all worktrees share"
