@@ -466,7 +466,7 @@ def test_cross_references_are_not_mistaken_for_reason_sections(repo):
     first = _refuse(repo)
     second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
     note = (
-        f"{first}: same cause as {second}: a cross-reference, not a new section. "
+        f"{first}: same cause as {second}: a cross-reference, not a new section, "
         f"{second}: the cap was reached; {first}: the job refusal was expected too"
     )
     assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
@@ -481,10 +481,11 @@ def test_cross_references_are_not_mistaken_for_reason_sections(repo):
     assert "same cause as" not in second_line and second_line.count("the cap was reached") == 1
 
 
-def test_a_shared_reason_names_each_refusal_with_its_own_id(repo):
+@pytest.mark.parametrize("joiner", [" ", ", "], ids=["spaces", "commas"])
+def test_a_shared_reason_names_each_refusal_with_its_own_id(repo, joiner):
     first = _refuse(repo)
     second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
-    note = f"{first} {second} : both refusals were expected for the same reason"
+    note = f"{first}{joiner}{second}: both refusals were expected for the same reason"
     assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
 
     lines = _report(repo).splitlines()
