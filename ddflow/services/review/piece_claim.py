@@ -23,7 +23,7 @@ from .engine import _HUNK_HEAD, _line_deltas, chunk_files
 _ABSENT = re.compile(
     r"\bmissing\b|\babsent\b|\bomit(?:s|ted)\b|\bnowhere\b|\bundefined\b|\bincomplete\b|\btruncated\b"
     r"|\bnever (?:\w+ )?(?:defined|imported|added|set|called|used|referenced|shown)\b"
-    r"|\b(?:not|n't) (?:\w+ )?(?:defined|imported|present|shown|visible|included|contain|appear|supplied)"
+    r"|(?:\bnot|n['\u2019]t) (?:\w+ )?(?:defined|imported|present|shown|visible|included|contain|appear|supplied)"
     r"|\bno (?:definition|import|such|test)\b",
     re.I,
 )
@@ -82,7 +82,7 @@ def _places(names: list[str], lines: list[tuple[str, int, str]], own: str) -> li
 
 def note(res: Any, chunks: list[str], pieces: Mapping[int, int]) -> None:
     """Put the note on the findings of ``res`` that call something missing. ``chunks``: the parts of
-    the change; ``pieces``: in how many the reviewer was sent a part, for each that was cut again."""
+    the change; ``pieces``: in how many a part was sent, for each that was cut again."""
     lines: list[tuple[str, int, str]] | None = None
     for f in res.findings:
         cut = pieces.get(f.chunk, 0)
@@ -93,6 +93,6 @@ def note(res: Any, chunks: list[str], pieces: Mapping[int, int]) -> None:
         if places := _places(_named(f.detail), lines, f.location.strip()):
             said.append("what it names is in this change at " + "; ".join(places))
         if cut:
-            said.append(f"the reviewer saw this part in {cut} pieces, one at a time")
+            said.append("the reviewer was sent this part in pieces, one at a time")
         if said:
             f.detail = f"(ddflow: {'. '.join(said)}.) {f.detail}"

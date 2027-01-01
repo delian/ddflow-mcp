@@ -12,11 +12,11 @@ from ddflow.services.review import piece_claim as PI
 from ddflow.services.review import runner_retry as R
 
 HEAD = "diff --git a/{0} b/{0}\nindex 1111111111..2222222222 100644\n--- a/{0}\n+++ b/{0}\n"
-#: The shape of the change of fix-B5caba51ea1: three hunks of one file, 12 changed lines.
+#: The shape of the change of fix-B5caba51ea1: three hunks of one file, six lines added, two removed.
 HUNKS = (
     "@@ -18,5 +18,7 @@\n import pytest\n \n+from _cli_helpers import run_cli_here\n from conftest import run_cli\n"
     " from helpers import git\n+from ddflow.services import suitelock\n \n",
-    "@@ -40,5 +42,8 @@\n def test_late(\n-    repo, tmp_path, amend\n+    repo, tmp_path, amend, monkeypatch\n ):\n"
+    "@@ -40,5 +42,7 @@\n def test_late(\n-    repo, tmp_path, amend\n+    repo, tmp_path, amend, monkeypatch\n ):\n"
     "+    # A busy host: the second suite is held back while the load is high.\n"
     '+    monkeypatch.setattr(suitelock.SIG.HostSignals, "sample", lambda _self: {"load": 9.0})\n'
     "     release = tmp_path\n     began = tmp_path\n",
@@ -28,9 +28,9 @@ OK = "STATUS: NO FINDINGS"
 
 
 def _changed(text: str) -> list[str]:
-    return [
-        ln for ln in text.splitlines() if ln[:1] in "+-" and ln[:3] not in ("+++", "---") and ln[1:]
-    ]
+    """Every line a hunk of ``text`` adds or removes: what stands above the first ``@@`` is no line."""
+    hunks = [part.partition("\n@@")[2] for part in text.split("diff --git ")[1:]]
+    return [ln for h in hunks for ln in h.splitlines()[1:] if ln[:1] in ("+", "-")]
 
 
 def test_a_small_part_is_cut_in_halves_and_not_to_shreds():
@@ -38,7 +38,29 @@ def test_a_small_part_is_cut_in_halves_and_not_to_shreds():
     assert 2 <= len(pieces) <= 3, [len(p) for p in pieces]
     assert sorted(ln for p in pieces for ln in _changed(p)) == sorted(_changed(DIFF))
     again = [q for p in pieces for q in (R._halves(p) or [p])]
-    assert len(again) <= 6 and all(_changed(q) for q in again), "no piece without a changed line"
+    assert len(again) <= 3 * len(pieces) and all(_changed(q) for q in again), "each holds a change"
+
+
+@pytest.mark.parametrize(
+    "line", ["+++ i;", "--- an old remark", "+", "-"], ids=["++ i", "-- remark", "added", "removed"]
+)
+def test_no_changed_line_is_taken_for_the_name_of_a_file(line):
+    """A hunk whose only change reads like `+++ b/x` was taken for context and not sent."""
+    context = "".join(f" row_{n} = {n};\n" for n in range(6))
+    diff = (
+        HEAD.format("a.c")
+        + f"@@ -1,7 +1,7 @@\n{context}+int x = 1;\n@@ -40,7 +41,7 @@\n{context}{line}\n"
+    )
+    pieces = R._halves(diff)
+    assert len(pieces) > 1
+    assert [ln for p in pieces for ln in _changed(p)] == ["+int x = 1;", line]
+
+
+def test_a_very_small_part_is_halved_too():
+    diff = (
+        HEAD.format("a.py") + "@@ -0,0 +1,4 @@\n" + "".join(f"+value_{n} = {n}\n" for n in range(4))
+    )
+    assert [len(_changed(p)) for p in R._halves(diff)] == [2, 2]
 
 
 def test_a_file_that_is_only_renamed_is_kept():
@@ -55,7 +77,7 @@ def _asked(monkeypatch, replies) -> tuple[list[str], RV.ReviewResult]:
 
     monkeypatch.setattr(RV, "_chat", chat)
     rev = RV.Reviewer(name="r", base_url="http://unused/v1", model="m", hedge=1, max_concurrency=1)
-    return seen, RV.review(rev, DIFF, "the intent", manifest="- tests/test_x.py +7 -2")
+    return seen, RV.review(rev, DIFF, "the intent", manifest="- tests/test_x.py +6 -2")
 
 
 def test_a_piece_says_which_one_it_is_and_where_the_rest_is(monkeypatch):
@@ -109,6 +131,8 @@ def _note(detail: str, *, seen_whole: bool = False, pieces: int = 3) -> str:
         "`suitelock` is absent from the imports.",
         "The diff does not contain `SIG.HostSignals`.",
         "`suitelock` is used but not defined.",
+        "`suitelock` isn't defined.",
+        "The import of `suitelock` doesn't appear.",
     ],
 )
 def test_the_note_names_the_place(claim):
@@ -117,7 +141,7 @@ def test_the_note_names_the_place(claim):
 
 def test_what_is_found_nowhere_is_not_said_to_be_there():
     note = _note("The teardown `restore_load()` is missing.")
-    assert "is in this change" not in note and "in 3 pieces" in note
+    assert "is in this change" not in note and "in pieces, one at a time" in note
 
 
 @pytest.mark.parametrize(
@@ -145,3 +169,30 @@ def test_a_part_of_several_says_where_in_another_part():
 
 def test_the_ordinary_note_of_a_cut_is_as_before():
     assert E.cut_note([DIFF], 1, DIFF) == ""
+
+
+def test_the_note_goes_to_the_part_that_was_cut(monkeypatch):
+    """The second of two parts is lost: its findings get the note, those of the first do not say so."""
+    other = HEAD.format("b.py") + "@@ -1 +1,2 @@\n a = 1\n+def helper():\n"
+    gone = "The teardown `restore_load()` is missing."
+    count = 0
+
+    def chat(_rev, _system, user, *_a):
+        nonlocal count
+        count += 1
+        if "def helper" in user:
+            return _finding("LOW", "b.py:2", gone), ""
+        if count == 2:
+            return "", CUT
+        return (_finding("HIGH", "tests/test_x.py:90", gone), "") if "(tree)" in user else (OK, "")
+
+    monkeypatch.setattr(RV, "_chat", chat)
+    rev = RV.Reviewer(
+        name="r", base_url="http://unused/v1", model="m", hedge=1, max_concurrency=1,
+        max_chunk_chars=len(DIFF) + 10,
+    )  # fmt: skip
+    res = RV.review(rev, other + DIFF, "the intent")
+    notes = {
+        f.location: f.detail.startswith("(ddflow: the reviewer was sent") for f in res.findings
+    }
+    assert res.chunks_total == 2 and notes == {"b.py:2": False, "tests/test_x.py:90": True}

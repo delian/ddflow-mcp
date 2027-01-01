@@ -70,10 +70,15 @@ def _retry_empty(
     return out
 
 
-#: Room for the ``@@`` line of a piece.
-_HUNK_LINE = 40
-#: A line that a hunk adds or removes, not the two lines that name its file.
-_CHANGED = re.compile(r"(?m)^(?:\+(?!\+\+ )|-(?!-- ))")
+#: What `split_diff` keeps free beside the ``@@`` line of a hunk that it cuts.
+_HUNK_SPARE = 9
+
+
+def _holds_change(piece: str) -> bool:
+    """Whether a hunk of ``piece`` adds or removes a line. Only below the first ``@@`` of a file: there
+    ``+++ i;`` is the added line ``++ i;``, and above it the name of the file."""
+    hunks = (s.partition("\n@@")[2] for s in unidiff.sections(piece))
+    return any(re.search(r"(?m)\n[+-]", h) for h in hunks)  # a line of its own, not the `@@` line
 
 
 def _halves(piece: str) -> list[str]:
@@ -87,11 +92,12 @@ def _halves(piece: str) -> list[str]:
     all is not "every header kept": there is nothing to check the halves against (roborev)."""
     _split_diff = sys.modules[__package__].split_diff
 
-    heads = [s.split("\n@@ ")[0] for s in unidiff.sections(piece)]
-    text = len(piece) - sum(map(len, heads))
-    room = (text + 1) // 2 + max(map(len, heads), default=0) + _HUNK_LINE
+    heads = [len(s.split("\n@@ ")[0]) for s in unidiff.sections(piece)]
+    marks = [len(m) for m in re.findall(r"(?m)^@@ .*\n", piece)]
+    text = len(piece) - sum(heads) - sum(marks)
+    room = (text + 1) // 2 + max(heads, default=0) + max(marks, default=0) + _HUNK_SPARE
     pieces = _split_diff(piece, max(1, min(room, len(piece) - 1)))
-    kept = [p for p in pieces if "\n@@ " not in p or _CHANGED.search(p)]
+    kept = [p for p in pieces if "\n@@ " not in p or _holds_change(p)]
     headers = unidiff.headers(piece)
     if all(any(h in p for p in kept) for h in headers):  # a file with context only keeps its piece
         pieces = kept
@@ -137,7 +143,7 @@ def _retry_truncated(
     unchanged. A chunk some parts of which never came back is unreviewed with the reason
     and how many parts did; the replies of the parts that did are put in ``partial[i]`` so
     their findings are kept (bug B587e607ad9: a ~4.5k-char chunk looped for 1800 s twice).
-    ``pieces[i]`` gets in how many pieces chunk ``i`` was sent again; ``render(piece, n, (k, of))`` names
+    ``pieces[i]`` gets in how many pieces chunk ``i`` (from 0) was sent again; ``render(piece, n, (k, of))`` names
     each. ``most`` (> 0) bounds the requests of a round: a chunk whose parts no longer fit stays lost.
     """
     lost = [i for i, (_c, err) in enumerate(results) if _retryable(err)]
