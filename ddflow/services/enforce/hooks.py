@@ -226,7 +226,8 @@ def _generated(name: str) -> re.Pattern[str]:
     script. Every word of it is fixed but the paths: one with anything else in it is a person's."""
     check = rf'hooks {_CHECK_FOR[name]} "\$@"'
     quoted = r'"(?:[^"$`\\]|\\.)*"'
-    env = rf"(PYTHON\w+=({quoted}|'[^']*'|[\w/.:+-]*) )*"
+    shell = """(?:'[^']*'|"'")+"""  # what shlex.quote makes, an apostrophe in it included
+    env = rf"(PYTHON\w+=({quoted}|{shell}|[\w/.:+-]*) )*"
     call = rf'{env}exec ("[^"$`]*/ddflow"|{quoted}( -P)? -m ddflow) {check}'
     found = rf"\[ -x {quoted} \]( && \[ -f {quoted} \])?"
     on_path = rf"elif command -v ddflow >/dev/null 2>&1; then {env}exec ddflow {check}; "
