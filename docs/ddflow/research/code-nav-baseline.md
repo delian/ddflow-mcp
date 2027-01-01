@@ -12,14 +12,14 @@ stop rule (below 10 % the graph work is closed) does not apply, on any of the th
 |---|---|---|---|
 | all agents | 15.6 % | 22.4 % | 38.6 % |
 | lead | 1.1 % | 3.1 % | 12.1 % |
-| subagents | 17.0 % | 24.3 % | 41.2 % |
+| subagents | 17.0 % | 24.2 % | 41.2 % |
 | all agents, since 2026-12-18 | 14.1 % | 23.2 % | 43.9 % |
 
 * **low**: calls that do nothing but look at code.
 * **high**: also every mixed shell command (one that looks at files and does something else), in full.
 * **estimate**: mixed commands by the part of their commands that look at code.
 
-Basis: 1,057 transcripts, 6,483 million weighted units (1 unit = one input token without cache), 91 % of
+Basis: 1,069 transcripts, 6,495 million weighted units (1 unit = one input token without cache), 91 % of
 them from subagents.
 
 ## What agents look at
@@ -28,12 +28,12 @@ The first two rows make up the high figure. The last two are not part of any fig
 
 | What was read | calls | tokens added | share |
 |---|---|---|---|
-| code, and nothing else done | 20,549 | 39.9 M | 15.6 % |
-| mixed commands | 52,579 | 44.9 M | 23.0 % |
-| output of runs (logs) | 7,624 | 9.5 M | 2.9 % |
-| documentation | 1,167 | 5.8 M | 0.9 % |
+| code, and nothing else done | 20,612 | 40.1 M | 15.6 % |
+| mixed commands | 52,673 | 45.0 M | 23.0 % |
+| output of runs (logs) | 7,658 | 9.8 M | 2.9 % |
+| documentation | 1,178 | 5.9 M | 0.9 % |
 
-* **Whole files of code are 1 %** (473 reads, part of the first row). The agents already read pieces:
+* **Whole files of code are 1 %** (474 reads, part of the first row). The agents already read pieces:
   searches and line ranges. A tool that saves whole-file reads saves next to nothing here.
 * **The same look at an unchanged file is almost never repeated**: 120 times within one agent (one of
   them after a compaction) and 9 times across agents, together about 0.02 %. A cache of exact reads saves
@@ -71,7 +71,7 @@ rest is what every agent starts with, about 25,000 tokens.
 
 ## Found on the way
 
-**1,016 of 2,073 transcript files are copies of others.** The script counted them twice; now it leaves a
+**1,025 of 2,094 transcript files are copies of others.** The script counted them twice; now it leaves a
 file out when one other holds every entry of it, and says how many those were. Sums that it gave before,
 such as those in `token-spend.md`, may hold copies too; they were not worked out again. Here the shares
 hardly changed.
@@ -83,14 +83,12 @@ hardly changed.
 * Which commands look at code is decided by rules that are tested on made-up commands. Real ones were not
   read for it, since the consent is for totals only. The rules do not know every form that a shell
   allows. Three rounds of corrections, some eighty forms, moved the low figure between 15.2 % and 15.9 %;
-  the last four forms, measured before and after on the same transcripts, moved none of the three figures
-  by 0.1 points.
-  Known to be read wrongly, and left so: `\2>`, a lone `2>file` after another command,
-  `(...)` before a `|`, `-fFILE`, a later filter that names a file of its own, some
-  scripts of `sed` (`1!w f`, `-n 'w f'`, a replacement that looks like `w f`), and a variable
-  that is exported, set for one command only, or set from itself. A search for these forms, which also
-  counts calls that are read well, found them in 2.7 % of the 134,321 shell calls, with 1.6 % of the bytes
-  that those calls returned. Nearly all are variables set from a file (1.4 %); the others together hold
-  less than 0.2 %. So they cannot bring the low figure near 10 %.
+  two more, each measured before and after on the same transcripts, moved none of the three figures by
+  0.1 points. Forms that are still read wrongly are filed as B-token-nav-rare-shell-forms: `\2>`, a lone
+  `2>file` after another command, `(...)` before a `|`, `-fFILE`, a later filter that names a file of its
+  own, `sed -n 'w f'`, and a variable that is exported, set for one command only, or set from itself. A
+  search for them, which also counts calls that are read well, found them in 2.7 % of the 134,604 shell
+  calls, with 1.6 % of the bytes that those calls returned. Nearly all are variables set from a file
+  (1.4 %); the others together hold less than 0.2 %. So they cannot bring the low figure near 10 %.
 * Reads that were repeated after an agent was resumed or replaced are not told apart from others.
 * It says what navigation costs, not what a tool would save. That is the question of NAV-bench.
