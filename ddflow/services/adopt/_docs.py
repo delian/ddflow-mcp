@@ -304,6 +304,8 @@ def _backup_docs(
     or "" when none differs (a no-op refresh leaves no backup)."""
     stale = driver_drift(repo, docs_dir=docs_dir, package_dir=package_dir)
     stale += [r.path for r in rules_status(repo, docs_dir=docs_dir) if r.needs_attention]
+    if plan_claude_md(Path(repo) / "CLAUDE.md") in (DROP, CONVERT):
+        stale.append("CLAUDE.md")  # text of it goes: never without a copy
     files = [Path(repo) / rel for rel in dict.fromkeys(stale) if only is None or rel in only]
     files = [f for f in files if f.is_file()]  # a file about to be CREATED has no original
     if not files:

@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from ...infra.fsio import RegionError, atomic_write, replace_text
-from ._rules import BLOCK, _stamped, block_edited, block_newer, block_spans
+from ._rules import BLOCK, block_edited, block_newer, block_spans
 from ._upsert import _upsert_block, local_edits_path
 
 NAME, SOURCE = "CLAUDE.md", "AGENTS.md"
@@ -58,8 +58,14 @@ def plan_claude_md(path: Path) -> str:
     held = mine != text
     if _IMPORT.search(_INERT.sub("", mine)):
         return DROP if held else AS_IS
-    made_here = held and mine.strip() in ("", _title(path))
-    return CONVERT if made_here and _stamped(text) and not block_edited(text) else KEEP
+    return CONVERT if _untouched(path, text, mine) else KEEP
+
+
+def _untouched(path: Path, text: str, mine: str) -> bool:
+    """Proven to be what an older adopt wrote: one block whose digest still fits its words, and
+    nothing beside it but the title adopt gave the file."""
+    fits = BLOCK.stamp(text) is not None and BLOCK.state(text) in ("current", "older")
+    return fits and len(block_spans(text)) == 1 and mine.strip() in ("", _title(path))
 
 
 def _source_holds_the_block(path: Path) -> bool:

@@ -6,6 +6,7 @@ https://code.claude.com/docs/en/memory#agents-md
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -139,3 +140,39 @@ def test_the_plan_says_what_the_refresh_does_and_doctor_is_content(repo: Path):
 def _doctor(repo: Path) -> str:
     _code, out, err = run_cli(repo, "doctor")
     return "\n".join(x for x in (out + err).splitlines() if "CLAUDE.md" in x)
+
+
+def _made_by_an_older_adopt(repo: Path) -> str:
+    _adopt(repo)
+    return f"# {repo.name}\n\n{project_section().strip()}\n"
+
+
+@pytest.mark.parametrize("how", ["--refresh-docs", "--agents=claude"])
+def test_the_replaced_file_is_backed_up_byte_for_byte(repo: Path, how: str):
+    old = _made_by_an_older_adopt(repo).encode()
+    (repo / "CLAUDE.md").write_bytes(old)
+    out = _adopt(repo, how)
+    assert (repo / "CLAUDE.md").read_bytes() != old
+    saved = [p.read_bytes() for p in (repo / ".ddflow" / "backups").rglob("*CLAUDE.md*")]
+    assert old in saved, out
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda t: t + "\nUse plan mode.\n",
+        lambda t: "Use plan mode.\n\n" + t,
+        lambda t: t.replace("# ", "# My ", 1),
+        lambda t: t + "\n<!-- a note of mine -->\n",
+        lambda t: t.replace("<!-- ddflow:end", "One rule more.\n<!-- ddflow:end", 1),
+        lambda t: re.sub(r" sha=\w+", " sha=000000000000", t, count=1),
+        lambda t: re.sub(r" sha=\w+", "", t, count=1),
+        lambda t: t + "\n" + project_section(),
+    ],
+    ids=["below", "above", "title", "comment", "in-block", "digest", "no-digest", "two-blocks"],
+)
+def test_a_file_not_proven_untouched_is_never_replaced(repo: Path, change):
+    (repo / "CLAUDE.md").write_text(change(_made_by_an_older_adopt(repo)))
+    _adopt(repo, "--refresh-docs")
+    after = (repo / "CLAUDE.md").read_text()
+    assert BLOCK.owns(after) and IMPORT not in after.splitlines()
