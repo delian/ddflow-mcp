@@ -111,8 +111,8 @@ _SEP = re.compile(r"^=======\r?$", re.MULTILINE)
 _THEIRS = re.compile(r"^>>>>>>> ", re.MULTILINE)
 
 
-#: A `[[list of tables]]` header.
-_TABLE_LIST = re.compile(r"^\s*\[\[", re.MULTILINE)
+#: A `[[list of tables]]` header, or what opens a string that may run over lines.
+_NOT_JOINED = re.compile(r"^\s*\[\[|\"{3}|'{3}", re.MULTILINE)
 
 
 def has_conflict_markers(text: str) -> bool:
@@ -269,15 +269,14 @@ def read_joined(found: list[Path]) -> dict[str, Any]:
     per file took twice as long. `{}` when that would not surely read as file by file; then
     `read_dropin_dir` reads them one at a time and names the file at fault.
 
-    An empty marker table goes before each file. A string or list left open in the file before it
-    swallows the marker or breaks on it, and a key before any table lands in it. A list of tables
-    would grow over two files without a word, so it is never read joined."""
+    Nothing may run from one file into the next. An empty marker table goes before each file: a list
+    left open breaks on it (it is no list value), a key before any table lands in it. Only a
+    triple-quoted string could take it in, so a file with one is never read joined, nor is a list
+    of tables, which would grow over two files without a word."""
     marks = [f"ddflow-file-{n}" for n in range(len(found))]
     try:
         whole = "\n".join(f"[{m}]\n{_layer_text(p)}" for m, p in zip(marks, found, strict=True))
-        if _TABLE_LIST.search(whole) or has_conflict_markers(whole):
-            return {}
-        if whole.count("ddflow-file-") != len(found):  # a file that writes a marker itself
+        if _NOT_JOINED.search(whole) or has_conflict_markers(whole):
             return {}
         read = TomlLibIo().loads(whole)
     except (OSError, ValueError):  # unreadable, no UTF-8, bad TOML

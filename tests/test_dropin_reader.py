@@ -451,6 +451,8 @@ def test_a_file_that_is_no_text_is_named(tmp_path, layout, capsys):
         ("[a]\nx = 1\n", "y = 2\n"),
         ('[a]\nx = """\n', '[b]\ny = """\n'),
         ('[a]\nx = """\n', '"""\n[ddflow-file-1]\n'),
+        ('[a]\nx = """\n', '"""\n["\\u0064dflow-file-1"]\n'),
+        ("[a]\nx = '''\n", "'''\n[ddflow-file-1]\n"),
     ],
     ids=[
         "open-array",
@@ -459,6 +461,8 @@ def test_a_file_that_is_no_text_is_named(tmp_path, layout, capsys):
         "key-before-table",
         "string",
         "marker-written-in-a-file",
+        "marker-written-with-an-escape",
+        "marker-after-a-literal-string",
     ],
 )
 def test_what_only_reads_joined_is_left_to_the_reader_of_single_files(tmp_path, first, second):
