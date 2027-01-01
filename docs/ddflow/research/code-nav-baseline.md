@@ -83,12 +83,14 @@ hardly changed.
 * Which commands look at code is decided by rules that are tested on made-up commands. Real ones were not
   read for it, since the consent is for totals only. The rules do not know every form that a shell
   allows. Three rounds of corrections, some eighty forms, moved the low figure between 15.2 % and 15.9 %;
-  two more, each measured before and after on the same transcripts, moved none of the three figures by
-  0.1 points. Forms that are still read wrongly are filed as B-token-nav-rare-shell-forms: `\2>`, a lone
-  `2>file` after another command, `(...)` before a `|`, `-fFILE`, a later filter that names a file of its
-  own, `sed -n 'w f'`, and a variable that is exported, set for one command only, or set from itself. A
-  search for them, which also counts calls that are read well, found them in 2.7 % of the 134,604 shell
-  calls, with 1.6 % of the bytes that those calls returned. Nearly all are variables set from a file
-  (1.4 %); the others together hold less than 0.2 %. So they cannot bring the low figure near 10 %.
+  two further rounds of corrections, each measured before and after on the same transcripts, moved none of
+  the three figures by 0.1 points. Forms that are still read wrongly are filed as
+  B-token-nav-rare-shell-forms: `\2>`, a lone `2>file` after another command, `(...)` before a `|`,
+  `-fFILE`, a later filter that names a file of its own, `sed -n 'w f'`, `sed -f FILE` when the file writes,
+  `cat <>f` when that makes the file, `echo '$x'` in single quotes, and a variable that is exported, set for
+  one command only, or set from itself. A search for them, which also counts calls that are read well,
+  found them in 3.3 % of 134,868 shell calls, with 2.0 % of the bytes that those calls returned: variables
+  set from a file 1.4 %, a `$` in single quotes 0.4 %, all others together less than 0.2 %. So they cannot
+  bring the low figure near 10 %.
 * Reads that were repeated after an agent was resumed or replaced are not told apart from others.
 * It says what navigation costs, not what a tool would save. That is the question of NAV-bench.
