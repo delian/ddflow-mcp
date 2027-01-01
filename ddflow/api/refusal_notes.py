@@ -62,14 +62,14 @@ def at_the_end(root: Path, agent: str, command: str) -> str:
 
 def _answered(command: str, reason: str, outcome: str) -> bool:
     """Whether a refusal is already answered or recorded: a look that answers "no", an approval
-    request filed as asked, or a forbidden-command guard's own record."""
+    request filed as asked, or a runner's explicit record marker."""
     try:
         first, *rest = shlex.split(command) or [""]
     except ValueError:  # over MCP the arguments are not quoted
         first, *rest = command.split() or [""]
     options = set(takewhile(lambda w: w != "--", rest))
     if outcome == RF.REFUSED:
-        if reason_in(reason).startswith("ddflow refused `"):
+        if reason_in(reason).startswith(RF.RUNNER_RECORDED):
             return True
         asked = ("--approval", "request") in pairwise(rest)
         asked = asked or bool(options & {"--approval=request", "approval=request"})

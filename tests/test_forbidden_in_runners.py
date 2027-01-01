@@ -14,6 +14,7 @@ import re
 import pytest
 from conftest import run_cli
 
+from ddflow.api import refusal_notes as RN
 from ddflow.api.report import item_report
 from ddflow.config import Config
 from ddflow.services import forbidden as FB
@@ -183,3 +184,9 @@ def test_an_unrecorded_runner_refusal_keeps_the_outer_note(proj, monkeypatch):
     assert len(lines) == 1, text
     assert "Refused `ddflow_job_run" in lines[0]
     assert "Guard record unavailable" in lines[0]
+
+
+def test_an_unmarked_refusal_is_not_assumed_to_be_recorded(proj):
+    RN.note(proj, AGENT, "ddflow wrap", "ddflow refused `git stash push`: no guard wrote this")
+    kept = RF.store(proj).read()
+    assert kept is not None and len(list(kept.rows)) == 1

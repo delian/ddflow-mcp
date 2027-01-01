@@ -18,6 +18,7 @@ from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..infra.log import EventLog
 from . import forbidden as FB
+from . import refusals as RF
 from .guard_runs import Attempt
 from .identity import agent_marker
 
@@ -57,7 +58,7 @@ def refused(
         if log is not None:
             FB.record(log, cfg, found, "", SOURCE)
     return (
-        found.message()
+        RF.RUNNER_RECORDED + found.message()
         if log is not None and kept.error is None
         else "Guard record unavailable: " + found.message()
     )
