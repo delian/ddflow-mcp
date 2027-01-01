@@ -111,8 +111,8 @@ _SEP = re.compile(r"^=======\r?$", re.MULTILINE)
 _THEIRS = re.compile(r"^>>>>>>> ", re.MULTILINE)
 
 
-#: What opens and closes a string that may run over lines.
-_MULTILINE = ('"' * 3, "'" * 3)
+#: A `[[list of tables]]` header.
+_TABLE_LIST = re.compile(r"^\s*\[\[", re.MULTILINE)
 
 
 def has_conflict_markers(text: str) -> bool:
@@ -266,25 +266,21 @@ def dropin_files(directory: Path) -> list[Path]:
 
 def read_joined(found: list[Path]) -> dict[str, Any]:
     """The tables of ``found`` parsed as ONE text: every command loads them, and a parser started once
-    per file took twice as long. `{}` when that would not surely read as file by file: a file that
-    cannot be read or does not begin with a table, one with a multi-line string (left open, it would
-    swallow the file after it), conflict markers, a table in two files, bad TOML. `read_dropin_dir`
-    then reads them one at a time and names the file at fault."""
+    per file took twice as long. `{}` when that would not surely read as file by file; then
+    `read_dropin_dir` reads them one at a time and names the file at fault.
+
+    An empty marker table goes before each file. A string or list left open in the file before it
+    swallows the marker or breaks on it, and a key before any table lands in it. A list of tables
+    would grow over two files without a word, so it is never read joined."""
+    marks = [f"ddflow-file-{n}" for n in range(len(found))]
     try:
-        texts = [_layer_text(p).lstrip() for p in found]
-    except (OSError, ValueError):  # unreadable, or no UTF-8
-        return {}
-    for text in texts:
-        first = next((ln for ln in text.splitlines() if ln and not ln.startswith("#")), "")
-        if not first.startswith("["):
+        whole = "\n".join(f"[{m}]\n{_layer_text(p)}" for m, p in zip(marks, found, strict=True))
+        if _TABLE_LIST.search(whole) or has_conflict_markers(whole):
             return {}
-    whole = "\n".join(texts)
-    if any(q in whole for q in _MULTILINE) or has_conflict_markers(whole):
+        read = TomlLibIo().loads(whole)
+    except (OSError, ValueError):  # unreadable, no UTF-8, bad TOML
         return {}
-    try:
-        return TomlLibIo().loads(whole)
-    except ValueError:
-        return {}
+    return read if all(read.pop(m, None) == {} for m in marks) else {}
 
 
 def read_dropin_dir(directory: Path, *, same_table: str = "error") -> dict[str, Any]:

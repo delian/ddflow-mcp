@@ -225,13 +225,13 @@ def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout, monkeyp
     env = {"DDFLOW_CADENCE_MAX_MISSED": "6"}
 
     reads = Counter()
-    real_read = L.read_toml
+    real_read = L._layer_text  # every read of a layer, joined or file by file
 
     def counted(path):
         reads[Path(path)] += 1
         return real_read(path)
 
-    monkeypatch.setattr(L, "read_toml", counted)
+    monkeypatch.setattr(L, "_layer_text", counted)
     real_packaged = _packaged.packaged
 
     # Fail-before control: disabling only the established decorator gives 5N reads.
@@ -439,3 +439,21 @@ def test_a_file_that_is_no_text_is_named(tmp_path, layout, capsys):
     layout(tmp_path / "default.toml", d)
     assert _packaged.packaged() == {}
     assert "lease.toml" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("[a]\nx = [\n", "[1]\n]\ny = 2\n"),
+        ("[a]\nk = [\n1,", "[2]\n]"),
+        ("[[x]]\na = 1\n", "[[x]]\nb = 2\n"),
+        ("[a]\nx = 1\n", "y = 2\n"),
+        ('[a]\nx = """\n', '[b]\ny = """\n'),
+    ],
+    ids=["open-array", "open-array-with-items", "table-list-in-two", "key-before-table", "string"],
+)
+def test_what_only_reads_joined_is_left_to_the_reader_of_single_files(tmp_path, first, second):
+    """The joined text of each pair is good TOML, yet the files do not say that one by one."""
+    (tmp_path / "a.toml").write_text(first)
+    (tmp_path / "b.toml").write_text(second)
+    assert L.read_joined(L.dropin_files(tmp_path)) == {}
