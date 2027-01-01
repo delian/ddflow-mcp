@@ -3,14 +3,18 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _templates import installed_project
 
 from ddflow.api import lifecycle as LC
+from ddflow.api.lifecycle.complete import finish
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
+from ddflow.services.leases import lifecycle
 
 
 @pytest.fixture
@@ -56,3 +60,28 @@ def test_a_lapsed_lease_holds_nobody_back(held):
     log.append("lease.released", "T1", {"holder": "holder"})
     out = LC.complete(held, "T1", agent="other", model="claude-opus-5")
     assert out.exit == 0, out.reason
+
+
+def test_a_lease_that_expired_and_is_still_on_the_item_holds_nobody_back(held, monkeypatch):
+    later = SimpleNamespace(wall=lambda: time.time() + 10**6)
+    monkeypatch.setattr(lifecycle, "CLOCK", later)
+    assert _item(held).lease.holder == "holder"  # still there: nobody released it
+    out = LC.complete(held, "T1", agent="other", model="claude-opus-5")
+    assert out.exit == 0, out.reason
+
+
+def test_a_claim_made_while_the_completion_is_judged_is_not_released(held, monkeypatch):
+    EventLog(held, "holder").append("lease.released", "T1", {"holder": "holder"})
+    original = finish._waiters
+
+    def claimed_meanwhile(repo, item):
+        out = LC.claim(repo, item, agent="late", no_worktree=True)
+        assert out.exit == 0, out.reason
+        return original(repo, item)
+
+    monkeypatch.setattr(finish, "_waiters", claimed_meanwhile)
+    out = LC.complete(held, "T1", agent="other", model="claude-opus-5")
+    assert out.exit == 3, (out.exit, out.reason)
+    assert "leased by late" in out.reason
+    item = _item(held)
+    assert item.state != "done" and item.lease is not None and item.lease.holder == "late"
