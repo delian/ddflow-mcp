@@ -1,0 +1,14 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[importer]
+max_tasks = 200
+preview_rows = 8
+phase_slug_chars = 32
+task_slug_chars = 40
+todo_globs = []
+lesson_globs = []
+lesson_summary_globs = []
+decision_globs = []
+research_globs = []
+journal_globs = []
+memory_globs = []
+archive_globs = []

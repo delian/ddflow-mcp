@@ -1,0 +1,6 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[adapters]
+platform = "auto"
+lane_transport = "local"
+network_consent = {}
+managed_files_backup = true

@@ -1,0 +1,7 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[recovery]
+session_start = "propose"
+max_rows = 6
+directive_chars = 160
+ask_lanes = 3
+window_s = 3600

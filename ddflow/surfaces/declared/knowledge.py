@@ -11,7 +11,7 @@ from __future__ import annotations
 from ...core import provenance as PV
 from ...core.budget import RECALL_MAX_CHARS
 from ...core.model import LINK_RELATIONS
-from ...views.markdown.report import correction_lines
+from ...views.markdown.report import correction_lines, decision_past
 from ..registry import Command, Param, by_tool
 from ..tools._common import _answer, _api
 from .answer import ANSWER_FLAG_EXEMPT, ANSWER_PARAMS, candidate_lines
@@ -54,7 +54,7 @@ def _contested_decision_text(d) -> str:
 
 def _decision_text(out, a) -> str:
     d = out.data["decision"]
-    corr = correction_lines(out.data.get("corrections") or [], bool(d.get("history")))
+    corr = decision_past(d, out.data.get("corrections"), _DECISION_FIELDS)
     if d.get("contested"):
         base = _contested_decision_text(d)
         return "\n".join([base, *corr]) if corr else base
@@ -83,13 +83,14 @@ def _unreconciled_tag(d) -> str:
 
 def _applicable_text(out, a) -> str:
     lines = [
-        f"  [{d['id']}] {d['title']}{_unreconciled_tag(d)}\n      {d['decision']}"
+        f"  [{d['id']}] {d['title']} -- {d['why']}{_unreconciled_tag(d)}"
         for d in out.data["applicable"]
     ]
-    lines += [
-        f"  [{d['id']}] {d['title']}  (project-wide)\n      {d['decision']}"
-        for d in out.data["project_wide"]
-    ]
+    lines += [f"  [{d['id']}] {d['title']} -- project-wide" for d in out.data["project_wide"]]
+    if left_out := out.data.get("left_out"):
+        lines.append(f"  {left_out} more not shown.")
+    if lines:
+        lines.append("Text: `ddflow decision show <id>`.")
     if out.data.get("path_matching"):
         if lines:
             lines.append("")
@@ -679,11 +680,9 @@ COMMANDS: tuple[Command, ...] = (
         summary="decisions governing an item's declared files",
         tool="ddflow_decision_applicable",
         description="The architectural decisions that govern a specific item's declared files. "
-        "CALL THIS BEFORE IMPLEMENTING: it is how a decision reaches the person "
-        "writing the code, without them having to know it exists. Returns "
-        "project-wide decisions too.",
+        "CALL THIS BEFORE IMPLEMENTING. Text: `ddflow_decision_show`.",
         call=lambda repo, a, agent: _api().decision_applicable(repo, a["id"]),
-        payload=("applicable", "project_wide", "path_matching"),
+        payload=("applicable", "project_wide", "path_matching", "left_out"),
         params=(Param("id", help="Item id.", cli_help="", positional=True),),
     ),
     Command(

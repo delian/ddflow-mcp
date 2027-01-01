@@ -182,6 +182,7 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
             who += f" at {row['answered_at'][:19]}"
         tail += f"\n  answered: {who}"
         if question:
+            tail += f" ({Q.OWN_WORDS})" if Q.own_words(row) else ""
             tail += "\n  answer  : " + _answer_fence(row, cfg)
         if (usable := _usable_until(row)) is not None:
             tail += f"\n  usable until {clock.iso_at(usable)}"

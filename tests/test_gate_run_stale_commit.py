@@ -18,9 +18,12 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _cli_helpers import run_cli_here
 from conftest import run_cli
 from helpers import git as _git
 from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
+
+from ddflow.services import suitelock
 
 OK = 0
 
@@ -40,14 +43,19 @@ def _probe(release: Path, began: Path) -> str:
 
 @pytest.mark.parametrize("amend", [False, True], ids=["new-commit", "amended-commit"])
 def test_a_late_finishing_run_on_an_older_commit_does_not_overwrite_a_newer_pass(
-    repo, tmp_path, amend
+    repo, tmp_path, amend, monkeypatch
 ):
+    # A busy host (B5caba51ea1): ddflow holds a second suite back while the load is high, and the
+    # first one here waits for the second. The second, in this process, always sees one; the project of
+    # the test has no limit.
+    monkeypatch.setattr(suitelock.SIG.HostSignals, "sample", lambda _self: {"load": 9.0})
     release = tmp_path / "release"
     began = tmp_path / "began"
     run_cli(repo, "init")
     assert (
         run_cli(repo, "config", "--set", "gate.unit_tests.command", _probe(release, began))[0] == OK
     )
+    assert run_cli(repo, "config", "--set", "suites.load_ceiling_per_core", "1e6")[0] == OK
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
     tree = repo.parent / "agent-tree"
@@ -84,7 +92,7 @@ def test_a_late_finishing_run_on_an_older_commit_does_not_overwrite_a_newer_pass
     (tree / "b.py").write_text("b = 1\n")
     _git(tree, "add", "b.py")
     _git(tree, "commit", *(["--amend", "--no-edit", "-q"] if amend else ["-qm", "b"]))
-    code, out, err = run_cli(tree, "--json", "gate", "run", "T1", "unit_tests")
+    code, out, err = run_cli_here(tree, "--json", "gate", "run", "T1", "unit_tests")
     assert code == OK, out + err
     release.write_text("go")
     first.communicate(timeout=120)

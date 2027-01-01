@@ -16,7 +16,9 @@ from ..infra import worktree as W
 from . import ledger as LG
 from . import report_closing as RC
 from . import report_gates as RG
+from .completion import changed_paths
 from .pipeline_diff import effective_pipeline
+from .two_models import one_model_on_risk
 
 
 def _title(*texts: str | None, cap: int) -> str:
@@ -232,6 +234,7 @@ def collect(
     overrides += RC.approvals(st, item_id, inside)
     overrides += [f"{RC.BEFORE}: {said}" for said in RC.tell(early)] + RC.tell(refused)
     not_done = RG.not_done(it, led, rows, pipeline, tests) + RC.silent(rows)
+    not_done += one_model_on_risk(it, changed_paths(repo, it), cfg.review.risk_globs)
     not_done += RC.helpers_out(events, item_id, inside) + RC.not_settled(refused)
     follow = [f"{b['id']} (bug, open)" for b in filed["bugs"] if b["open"]]
     follow += [f"{t['id']} (task, open)" for t in filed["tasks"] if t["open"]]

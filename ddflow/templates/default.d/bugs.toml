@@ -1,0 +1,15 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[bugs]
+file_task = true
+phase = "bugs"
+lint_checks = ["ruff", "(CI: Lint)", "format", "bandit", "(CI: Static security scan)"]
+close_after_passes = 3
+named_scope_at = 20
+repro_capture = "full"
+repro_max_bytes = 65536
+repro_tail_bytes = 4096
+repro_events = 10
+repro_test_timeout_s = 300
+repro_runs = 1
+repro_env = ["DDFLOW_*", "CI", "CI_*", "GITHUB_*", "PYTEST_*", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "*GATE*"]
+repro_redact_extra = []

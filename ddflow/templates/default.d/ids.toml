@@ -1,0 +1,17 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[ids]
+bug = "{prefix}{hash}"
+lesson = "{prefix}{hash}"
+research = "{prefix}{hash}"
+decision = "{prefix}{hash}"
+memory = "{prefix}{hash}"
+job = "{prefix}{hash}"
+session = "s{time}-{pid}"
+fix_task = "fix-{parent}"
+fix_task_followup = "fix-{parent}-{seq}"
+gate_skip_followup = "gskip-{parent}-{seq}"
+promotion = "promote-{env}-{seq}"
+ci_bug = "Bci-{slug}-{digest}"
+split_child = "{parent}.{seq}"
+imported_phase = "{user-text}"
+imported_task = "{phase}.{slug}"

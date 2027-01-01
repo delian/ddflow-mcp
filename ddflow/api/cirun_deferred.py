@@ -9,15 +9,17 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters import fsio
+from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.entropy import DEFAULT as ENTROPY
 from ..core.records.content import STOPPED_FAILING
+from ..infra import worktree as W
 from ..services import deferred as D
 from ..services import repro_facts as RF
 from ..services.ci import bug_passes as BP
 from ..services.ci import deferred_report as DRP
 from ..services.ci import flaky_rerun as FR
 from ..services.ci import member_probe as MP
-from ..services.ci.alone import Runs, looker
+from ..services.ci.alone import Look, Runs, Spent, looker
 from ..services.ci.landing_order import landings
 from ..services.ci.member_probe import FOUND, Culprit
 from ..services.ci.scratch import merge_tree
@@ -32,10 +34,30 @@ from ._dedupe import Answer
 from .gates import Evidence, record
 from .knowledge import bug_file_tasks, bug_found, close_stopped
 
+#: The least time, in seconds, a search may take, however short the suite is.
+SEARCH_S = 600
+
 
 def open_failures(st: Any) -> dict[str, dict[str, str]]:
     """Each open bug's last failure, by bug id (`SuiteRun.before`)."""
     return {b.id: b.failure for b in st.bugs.values() if b.open}
+
+
+def tested_head(repo: Path, store: D.Store, tip: str) -> tuple[str, dict[str, Any]]:
+    """The commit a run judges, and the run that tested it already: one that ended and is not on
+    record is recorded now, as long as main holds its commit and a merge in it still waits; else
+    main's ``tip`` is tested, and that run is dropped: it must not stand before the next."""
+    if not tip or not (saved := store.finished()):
+        return tip, {}
+
+    def within(sha: str, commit: str) -> bool:
+        return W.git(repo, "merge-base", "--is-ancestor", sha, commit).ok
+
+    head = saved["head"]
+    if within(head, tip) and any(within(r.sha, head) for r in store.requests()):
+        return head, saved
+    store.drop_finished()
+    return tip, {}
 
 
 @dataclass
@@ -64,6 +86,14 @@ class SuiteRun:
     reopened: list[str] = field(default_factory=list)
     closed: list[str] = field(default_factory=list)
     held: dict[str, str] = field(default_factory=dict)
+    #: The run that ended before and is recorded now (`D.Store.finished`), {} for a new one.
+    saved: dict[str, Any] = field(default_factory=dict)
+    #: Where the result is kept as soon as the suite ends (`kept`); None: nowhere.
+    store: D.Store | None = None
+    #: Seconds the whole suite took: the search may take as long, no longer.
+    took_s: float = 0.0
+    #: Failing tests that pass on today's main: repaired since, so nobody is asked about them.
+    repaired: list[str] = field(default_factory=list)
     uncredited: dict[str, str] = field(default_factory=dict)
 
     def keep(self, outcome: str, ev: dict, output: str) -> None:
@@ -74,21 +104,71 @@ class SuiteRun:
         self.log = DRP.keep(self.repo, self.cfg, outcome, output)
         ev["output_log"] = self.log
 
+    def take_up(self, store: D.Store) -> tuple[str, dict, str]:
+        """The outcome of the ``saved`` run, as `execute` gave it then."""
+        row = self.saved
+        store.keep_finished({**row, "tries": int(row.get("tries", 0)) + 1})
+        self.output, self.report, self.log = row["output"], row["report"], row["log"]
+        self.run_id, self.before = row["run_id"], row["before"]  # as they were when it began
+        self.took_s = float(row["took_s"])
+        return row["outcome"], dict(row["evidence"]), self.output
+
+    def ended(self, outcome: str, evidence: dict, output: str) -> None:
+        """Keep how the whole suite ended (`D.Store.keep_finished`), so that whatever this process
+        does next can fail and the next run still records it."""
+        if self.store is None or outcome not in (D.PASSED, D.FAILED):
+            return  # nothing to record later: the suite is to run again
+        plain = {k: v for k, v in evidence.items() if isinstance(v, str | int | float | bool)}
+        self.store.keep_finished(
+            {
+                "head": self.head, "at": CLOCK.wall(), "took_s": self.took_s, "outcome": outcome,
+                "run_id": self.run_id, "before": self.before, "evidence": plain, "output": output, "report": self.report, "log": self.log,
+            }
+        )  # fmt: skip
+
+    def kept(self, store: D.Store, run: D.Execute) -> D.Execute:
+        """``run``, which calls `execute`, with its outcome kept as soon as the suite ends and said
+        in main's status before the search for the merges begins; the ``saved`` one instead."""
+
+        def execute(command: str, env: Any) -> tuple[str, dict, str]:
+            if self.saved:
+                return self.take_up(store)
+            self.store = store
+            got = run(command, env)
+            if got[0] in (D.PASSED, D.FAILED):
+                self.say(store, "its result is being recorded")
+            return got
+
+        return execute
+
+    def say(self, store: D.Store, doing: str) -> None:
+        """Main's status line while this run is at work after its suite ended."""
+        failures = self.runner.failures(self.output) if self.runner else []
+        n = len({row["id"] for row in failures})
+        store.note_result(CLOCK.wall(), f"{f'failed, {n} failing' if n else 'ended'}; {doing}")
+
     def execute(self, gate: GateDef, tree: Path) -> tuple[str, dict, str]:
-        """Run the suite once in ``tree``, keeping its output and the runner's per-test report."""
+        """Run the suite once in ``tree``, keeping its output and the runner's per-test report. The
+        result is kept before anything is cleaned up or logged: those steps can fail, at the latest
+        when ddflow's own files were replaced while the suite ran (B02399d6b5e)."""
         outputs: list[str] = []  # of this run of the command alone
         with fsio.TemporaryDirectory(prefix="ddflow-deferred-") as tmp:
             report = Path(tmp) / "report"  # outside the tree: the suite must not see it
             extra = self.runner.report_env(gate.env, report) if self.runner else {}
+            began = CLOCK.monotonic()
             outcome, ev = GR.run_command_gate(
                 replace(gate, env={**gate.env, **extra}),
                 tree,
                 cfg=self.cfg,
                 keep_output=lambda out: outputs.append(out) or "",
             )
+            self.took_s = CLOCK.monotonic() - began
+            self.ended(outcome, ev, "".join(outputs))
             if report.is_file():
                 self.report = report.read_text(encoding="utf-8", errors="replace")
+                self.ended(outcome, ev, "".join(outputs))  # again, with its report
         self.keep(outcome, ev, "".join(outputs))
+        self.ended(outcome, ev, self.output)  # and with its log
         return outcome, ev, self.output
 
     def _evidence(self, ids: Sequence[str]) -> str:
@@ -101,18 +181,48 @@ class SuiteRun:
     def _tree(self, commit: str) -> Any:
         return merge_tree(self.repo, commit, "")
 
-    def history_search(self, suite: Any, covered: Sequence[D.Request]) -> D.Search:
+    def _still_failing(self, failing: list[str], look: Look, tip: str) -> list[str]:
+        """The tests of ``failing`` that today's main (``tip``) does not pass; the others go to
+        ``repaired``. When main cannot be asked, all of them."""
+        if not tip or tip == self.head:
+            return failing
+        with self._tree(tip) as (tree, _why):
+            seen = look(tree, failing) if tree is not None else None
+        if seen is None or seen.why:
+            return failing
+        self.repaired = [i for i in failing if i in seen.passed]
+        return [i for i in failing if i not in self.repaired]
+
+    def history_search(
+        self, suite: Any, covered: Sequence[D.Request], tip: Callable[[], str], store: D.Store
+    ) -> D.Search:
         """The search for the merges of ``covered`` that broke a failing test: the project's own test
-        command on commits of main, at most `[ci].full_suite_probe_max` runs."""
+        command on commits of main, at most `[ci].full_suite_probe_max` runs and as long as the
+        suite took. ``tip()`` is asked first: a test that passes on main by now needs no search."""
 
         def search(failing: list[str]) -> Culprit:
             cap = self.cfg.ci.full_suite_probe_max
             if cap <= 0:
                 why = "no search: [ci].full_suite_probe_max is 0"
                 return self.searched(Culprit(MP.UNAVAILABLE, why, suspects=()))
-            look = looker(suite.command, suite.env, self.cfg, Runs(cap))
+            doing = f"looking for the merge that broke them, test run {{}} of at most {cap}"
+            runs = Runs(
+                cap, max(self.took_s, SEARCH_S), taken=lambda n: self.say(store, doing.format(n))
+            )
+            look = looker(suite.command, suite.env, self.cfg, runs)
+            now = tip()
+            try:
+                left = self._still_failing(failing, look, now)
+            except Spent:
+                left = failing  # the search says so itself
+            said = f"repaired on main since, they pass at {now[:12]}: {', '.join(self.repaired)}"
+            if not left:
+                return self.searched(Culprit(MP.UNDECIDED, said, suspects=()))
             find = D.history_search(self.repo, self.head, covered, look, self._tree)
-            return self.searched(find(failing))
+            found = find(left)
+            return self.searched(
+                replace(found, why=f"{found.why}; {said}") if self.repaired else found
+            )
 
         return search
 
@@ -143,7 +253,10 @@ class SuiteRun:
         what marks a bug flaky (`bug.run_passed`), when the test is all the bug is about."""
         for one in ids:
             log, _cfg, st = _load(self.repo, agent)
-            naming = [b for b in st.bugs.values() if b.open and one in b.test_ids]
+            about = [b for b in st.bugs.values() if one in b.test_ids]
+            naming = [b for b in about if b.open]
+            if not naming and any(b.failed_run == self.run_id for b in about):
+                continue  # this very run told it before it died, and it was closed since
             held = next((b for b in naming if b.test_ids == [one]), naming[0] if naming else None)
             if held is None:
                 file = self.runner.file_of(one)
@@ -151,7 +264,7 @@ class SuiteRun:
                 self.file_bug(D.BugPlan(file, (one,), (), title), agent)
                 bugs = _load(self.repo, agent)[2].bugs.values()
                 held = next((b for b in bugs if b.open and b.title == title), None)
-            else:
+            elif held.failed_run != self.run_id:  # not told by this very run before it died
                 said = f"flaky again\n{self._evidence([one])}"
                 log.append("bug.found", held.id, {"found_evidence": said, "suite_run": self.facts})
             if held is None:
@@ -171,14 +284,27 @@ class SuiteRun:
         self.search_why = "" if found.state == FOUND else found.why
         return found
 
+    def _by_file(
+        self, failing: Sequence[str], bugs: Iterable[Any]
+    ) -> tuple[list[str], dict[str, list[str]]]:
+        """The failing tests to tell, and the same by their file: not those main has repaired
+        since, nor those this very run told before it died, whatever became of their bug."""
+        told = [b for b in bugs if b.failed_run == self.run_id]
+        self.sighted += [b.id for b in told if b.open]
+        # a bug filed before the ids were a field names its file only
+        known = {*self.repaired, *(i for b in told for i in b.test_ids or [BP.file_named(b)])}
+        left = [i for i in failing if known.isdisjoint((i, self.runner.file_of(i)))]
+        by_file: dict[str, list[str]] = {}
+        for test_id in left:
+            by_file.setdefault(self.runner.file_of(test_id), []).append(test_id)
+        return left, by_file
+
     def absorb(self, failing: Sequence[str], suspects: Sequence[str], agent: str) -> Sequence[str]:
         """Record a sighting on the open bug of each failing file that already has one
         (B20cd96b7d1), reopening the one closed as stopped failing (Bab89950626), and return the
         ids of the files that have neither."""
-        by_file: dict[str, list[str]] = {}
-        for test_id in failing:
-            by_file.setdefault(self.runner.file_of(test_id), []).append(test_id)
         log, cfg, st = _load(self.repo, agent)
+        failing, by_file = self._by_file(failing, st.bugs.values())
         found: dict[str, list[str]] = {}
         for name, ids in by_file.items():
             bugs = st.bugs.values()

@@ -1,0 +1,7 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[gate.live_test]
+title = "Live smoke run"
+description = "Actually run the feature end to end, not just its tests."
+evidence = true
+applies_to = "phase"
+prompt = "Run the real thing on a small input and paste the output. A green unit suite and a working feature are different claims."

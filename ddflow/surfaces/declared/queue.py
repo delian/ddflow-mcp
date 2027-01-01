@@ -436,10 +436,7 @@ COMMANDS: tuple[Command, ...] = (
         path=("update",),
         summary="change the fields of any record (task, phase, bug, lesson, research, decision, memory, session, rule, schedule, trigger ...)",
         tool="ddflow_update",
-        description="Change a record's fields; id may be kind:id. MOST IMPORTANT USE: widening `globs` when your "
-        "work turns out to touch files outside what you claimed. Do that BEFORE "
-        "writing them: the conflict detector and commit hook work from the declared "
-        "globs, so an undeclared file is unprotected and the commit is refused.",
+        description="Change a record's fields; id may be kind:id. Widen `globs` here BEFORE you write files outside your claim: an undeclared file is unprotected and its commit is refused.",
         # Typed, and the argv lambda that used to sit here is GONE rather than kept
         # "in case". The `api` branch runs first, so it was unreachable -- a second
         # encoding of the same operation that no test could have caught drifting,
@@ -461,7 +458,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("body", help="New detail / acceptance criteria. REPLACES the body.", cli_help=""),
             Param(
                 "append_body",
-                help="Text to ADD after the item's current body (a blank line between); the original is kept. Use it for a note or a decision instead of re-sending the body.",
+                help="Text to ADD after the current body; use it for a note.",
                 cli_help="ADD this text after the item's current body; the original is kept",
             ),
             Param(
@@ -484,7 +481,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "allow_unknown_needs",
                 type="boolean",
-                help="Accept needs that name no id in the queue (an id that will exist later, or a repo:ID dependency). Off, an unknown id is refused naming the nearest id.",
+                help="Accept needs that name no id in the queue yet, or a repo:ID. Off, an unknown id is refused.",
                 cli_help="accept needs that name an id not in the queue (one that will exist later, or `repo:ID`)",
             ),
             Param("tags", help="Comma-separated tags.", cli_help=""),
@@ -503,7 +500,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("line", help="Move it to another release line.", cli_help=""),
             Param(
                 "resources",
-                help="Physical resources the work RUNS on, beside its files: 'gpu:4,vllm-fleet'. `next` withholds and `claim` refuses while live claims use up the capacity ([schedule] resources). Empty clears.",
+                help="Physical resources the work runs on, e.g. 'gpu:4,vllm-fleet'. Empty clears.",
                 cli_help="",
             ),
             Param(
@@ -544,12 +541,12 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "landed",
-                help="Record work already on main: a commit, or <before>..<after>; verified as ancestors of the base touching the item's globs. For work merged outside `ddflow merge`.",
+                help="Work already on main, merged outside `ddflow merge`: a commit, or <before>..<after>.",
                 cli_help="record the commit (or <before>..<after>) on the base that holds this item's work merged outside `ddflow merge`; refused unless it is on the base and touches the item's globs",
             ),
             Param(
                 "landed_paths",
-                help="With `--landed`, or alone after a landing is recorded: the item's own paths (globs) inside that commit, for work that landed in a MIXED commit. Verified inside its declared globs and the landing's changed files; the pipeline judges those alone.",
+                help="The item's own globs inside a MIXED landed commit: with `landed`, or alone once a landing is recorded.",
                 cli_help="restrict the recorded landing to the item's own paths (comma-separated globs, verified inside the item's declared globs and the landing's changed files), so a commit that also changed code does not force the code pipeline on a docs-only item",
                 action=_Globs,
             ),
@@ -578,7 +575,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "worktree",
-                help="Rebind the item and your live lease to this linked worktree (absolute, or repo-relative) and its branch: the way out of a wrong-tree binding.",
+                help="Rebind the item and your lease to this linked worktree and its branch.",
                 cli_help="rebind the item (and your live lease on it) to this linked worktree and the branch checked out there -- the way out of a binding to the wrong tree",
             ),
         ),
