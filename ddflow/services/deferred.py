@@ -50,6 +50,8 @@ AWAITING = "awaiting"
 RETRY_SHARE = 0.25
 #: The most failing test files one run files a bug for (the rest are named in the first).
 DEFAULT_BUG_CAP = 5
+#: How often a run that ended is taken up again to be recorded.
+FINISHED_TRIES = 3
 #: How the title of a bug the deferred run files starts; the failing file follows.
 BUG_TITLE = "deferred full run: "
 
@@ -500,6 +502,30 @@ class Store:
 
     def note_result(self, at: float, said: str) -> None:
         self._change(lambda data: {**data, "last_result": {"at": at, "said": said}})
+
+    def _finished_path(self) -> Path:
+        return self.path.with_name(self.path.stem + ".finished.json")
+
+    def keep_finished(self, row: Mapping[str, Any]) -> None:
+        """Keep what a whole-suite run ended with, before anything is made of it: the search for the
+        merges can take hours and the run may not live to record it (another ddflow version by then,
+        a restart). The next run records this one instead of testing again."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(self._finished_path(), json.dumps(dict(row), sort_keys=True))
+
+    def finished(self) -> dict[str, Any]:
+        """The run that ended and is not on record yet, {} for none, or when it was taken up
+        `FINISHED_TRIES` times already: what breaks its recording would break it again."""
+        try:
+            row = json.loads(self._finished_path().read_text(encoding="utf-8"))
+            tries = int(row.get("tries", 0))
+        except (OSError, ValueError, TypeError, AttributeError):
+            return {}
+        return row if row.get("head") and tries < FINISHED_TRIES else {}
+
+    def drop_finished(self) -> None:
+        with contextlib.suppress(OSError):
+            self._finished_path().unlink(missing_ok=True)
 
     def note_end(self, at: float) -> None:
         """A run that did not settle every merge ended at ``at``: the backoff counts from here."""
