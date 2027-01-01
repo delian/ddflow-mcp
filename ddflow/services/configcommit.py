@@ -9,7 +9,8 @@ The commit is made as the event log's is (`eventcommit`): written on top of HEAD
 while it still is that commit, without the project's hooks, signed where the project signs. What is
 staged or changed in any other file stays as it is.
 
-Ports and adapters: no new port. Git through `infra.worktree`, the files through `infra.fsio`."""
+Ports and adapters: no new port. Git through `infra.worktree` and `adapters.git`, the files
+through `infra.fsio` and `adapters.fsio`."""
 
 from __future__ import annotations
 
@@ -71,7 +72,8 @@ def _not_as_committed(repo: Path, rel: str) -> str:
     if not raw.ok:
         return f"git could not read {rel}: {raw.err[-200:]}"
     if raw.out.strip() == head[1]:
-        return ""
+        same = W.git(repo, "diff", "--quiet", "--no-ext-diff", "--", rel).ok  # its mode too
+        return "" if same else f"{rel} has another uncommitted change (its mode)"
     kept = W.git(repo, "hash-object", f"--path={rel}", "--", str(at.absolute()))
     if kept.ok and kept.out.strip() == head[1]:
         return f"{rel} is converted by git (line ends or a filter), which this commit does not do"

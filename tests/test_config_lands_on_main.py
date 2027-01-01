@@ -209,9 +209,15 @@ def _hidden(repo: Path, rel: str) -> None:
     _edited(repo, rel)
 
 
+def _executable(repo: Path, rel: str) -> None:
+    """The same content, and git still calls the file changed."""
+    git(repo, "config", "core.fileMode", "true")
+    (repo / rel).chmod(0o755)
+
+
 @pytest.mark.parametrize("when", ["before the request", "after the answer"])
 @pytest.mark.parametrize("rel", [CC.SETTINGS, CC.ATTRIBUTES])
-@pytest.mark.parametrize("how", [_edited, _staged, _hidden])
+@pytest.mark.parametrize("how", [_edited, _staged, _hidden, _executable])
 def test_another_uncommitted_change_in_either_file_stops_it(proj, when, rel, how):
     if not _out(proj, "ls-files", rel):
         (proj / rel).write_text("*.png binary\n")
@@ -368,6 +374,30 @@ def test_a_settings_change_that_lands_in_between_is_not_laid_over(proj, monkeypa
     out = _set(proj, ask)
     assert out.exit == O.REFUSED and _unused(proj, ask)
     assert "# theirs" in _out(proj, "show", f"HEAD:{CC.SETTINGS}")
+
+
+def test_settings_put_back_are_recorded_so_although_the_other_file_is_not(proj, monkeypatch):
+    real = CC.put_back
+
+    def only_the_settings(repo, was, wrote):
+        assert real(repo, was, wrote) == ""
+        return f"{CC.ATTRIBUTES} could not be put back"
+
+    ask = _asked(proj)
+    _git_refuses(monkeypatch)
+    monkeypatch.setattr(CC, "put_back", only_the_settings)
+    assert _set(proj, ask).exit == O.REFUSED and _value(proj) is None
+    assert not CR.drift(proj), "the value put back does not count as changed outside ddflow"
+
+
+def test_what_could_not_be_taken_back_is_not_called_unwritten(proj, monkeypatch):
+    ask, head = _asked(proj), _head(proj)
+    _git_refuses(monkeypatch)
+    monkeypatch.setattr(CC, "put_back", lambda *_a: f"{CC.SETTINGS} could not be put back")
+    out = _set(proj, ask)
+    assert out.exit == O.REFUSED and _head(proj) == head and _unused(proj, ask)
+    assert _value(proj) == 7 and "could not be put back" in out.reason
+    assert "Nothing was written" not in out.reason
 
 
 def test_a_change_by_another_hand_in_the_same_moment_is_neither_lost_nor_landed(proj, monkeypatch):

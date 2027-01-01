@@ -116,7 +116,8 @@ def _undo(repo: Path, was: dict[str, bytes | None]) -> str:
     wrote = CC.before(repo)
     left = CC.put_back(repo, was, wrote)
     old, new = was[CC.SETTINGS], wrote[CC.SETTINGS]
-    if not left and old is not None and new is not None and old != new:
+    back = CC.before(repo)[CC.SETTINGS] == old  # whatever became of the other file
+    if back and old is not None and new is not None and old != new:
         path = Path(repo) / CC.SETTINGS
         then, now, _own = CR.states(repo, path, new.decode("utf-8"), old.decode("utf-8"))
         CR.wrote(repo, then, now, ())
@@ -152,10 +153,11 @@ def land(
     here. ``again`` works the plan out anew, ``spend`` uses the approval, ``write`` writes the
     setting, ``give_back`` (the use, why) returns one that led to nothing."""
 
-    def no(why: str) -> O.Outcome:
+    def no(why: str, left: str = "") -> O.Outcome:
+        state = f"The change is not on main, but still in the files: {left}" if left else ""
         return O.refused(
             "config",
-            f"refusing: {why}. Nothing was written, and {approval} is unused",
+            f"refusing: {why}. {state or 'Nothing was written'}, and {approval} is unused",
             key=asked.key,
             rows=[],
             text="",
@@ -200,4 +202,4 @@ def land(
         give_back(spent.use, why or "the setting was not written")
         if not done:
             return done
-        return no(why + (f" ({left})" if left else ""))
+        return no(why, left)
