@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import errno
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -113,7 +112,7 @@ def test_a_folder_on_another_filesystem_works_and_never_leaves_half_a_file(repo,
     out = _keep(repo)
     assert out.data["kept_files"] == (["README.md"] if full else [])
     assert target.read_text() == (was if full else "mine\n")
-    assert os.access(target, os.X_OK) is not full
+    assert bool(target.stat().st_mode & 0o100) is not full
     if full:
         assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
 

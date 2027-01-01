@@ -4,8 +4,6 @@ worktree shares and which the project forbids agents (B-sync-keep-local-uses-git
 
 from __future__ import annotations
 
-import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -15,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_sync_command import ME, _claimed, _git, _land
 
+from ddflow.adapters import proc
 from ddflow.api.lifecycle.sync import sync
 from ddflow.config import Config
 from ddflow.services import setaside as SA
@@ -87,7 +86,10 @@ def test_every_kind_of_uncommitted_work_is_as_it_was(repo, git_calls):
     assert _status(wt) == before and _git(wt, "diff", "--cached", "--raw", "HEAD") == index
     assert (src / "partly.txt").read_text() == "staged\nand more\n"
     assert (src / "added é.bin").read_bytes() == b"\x00\xff\r\n"
-    assert os.readlink(src / "link.txt") == "nowhere" and os.access(src / "mode.txt", os.X_OK)
+    assert (
+        str((src / "link.txt").readlink()) == "nowhere"
+        and (src / "mode.txt").stat().st_mode & 0o100
+    )
     assert _folders(repo) == [] and _git(repo, "for-each-ref", SV.REF_PREFIX) == ""
 
 
@@ -397,7 +399,7 @@ def _conflicted_index(wt) -> str:  # as a failed `git apply --3way` leaves it: n
         (wt / "x").write_text(text)
         lines.append(f"100644 {_git(wt, 'hash-object', '-w', 'x')} {stage}\tREADME.md")
     (wt / "x").unlink()
-    subprocess.run(
+    proc.run(
         ["git", "-C", str(wt), "update-index", "--index-info"],
         input="0 " + "0" * 40 + "\tREADME.md\n" + "\n".join(lines) + "\n",
         text=True,

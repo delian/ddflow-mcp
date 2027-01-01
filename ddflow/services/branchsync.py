@@ -8,6 +8,7 @@ any OTHER conflict aborts the merge, so the branch is left exactly as it was.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
