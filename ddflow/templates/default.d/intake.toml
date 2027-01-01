@@ -1,0 +1,20 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[intake]
+freeze = "warn"
+freeze_at = 1500
+request_pack = "on"
+depth = "auto"
+sections = ["done", "open", "feature", "guidance", "direction", "bugs", "code", "gaps", "placement", "milestone", "ids", "agent_part"]
+max_chars = 6000
+section_rows = 5
+feature_rows = 60
+feature_share = 8
+landing_items = 200
+line_chars = 72
+why_words = 2
+prefix_chars = 3
+relevance_floor = 0.2
+neighbours = 24
+lint_items = 2000
+recent_days = 30
+deep_at_tasks = 8

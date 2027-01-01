@@ -1,0 +1,4 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[submodules]
+cross_lease = "refuse"
+verify_tree = "refuse"

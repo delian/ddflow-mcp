@@ -1,0 +1,4 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[grants]
+max_count = 3
+ttl_h = 48

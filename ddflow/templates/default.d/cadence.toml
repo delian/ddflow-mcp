@@ -1,0 +1,14 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[cadence]
+integration_tests_every_tasks = 5
+architecture_review_every_phases = 2
+mutation_tests_every_phases = 3
+dedupe_sweep_every_tasks = 4
+lessons_pass_every_phases = 4
+max_missed = 1
+every_days = []
+recall_recheck_s = 1800
+recall_recheck_max = 3
+recall_recheck_floor = 0.2
+unproven_since = "2026-10-20"
+unproven_window_days = 30

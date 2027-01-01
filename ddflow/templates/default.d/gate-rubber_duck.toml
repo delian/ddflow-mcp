@@ -1,0 +1,8 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[gate.rubber_duck]
+title = "Rubber-duck review"
+description = "An independent model tries to REFUTE the change."
+evidence = true
+reviewer = "different_family"
+prompt = "Dispatch a reviewer on a DIFFERENT model family than the author. Ask it to refute, not to review: 'find the input that makes this wrong'. When uncertain it must report nothing — a reviewer rewarded for finding things finds things."
+review_checklist = true

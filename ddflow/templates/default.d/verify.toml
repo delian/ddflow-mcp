@@ -1,0 +1,11 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[verify]
+stack = ""
+stacks_dir = ".ddflow/stacks"
+build_cmd = ""
+smoke_cmd = ""
+lock_check_cmd = ""
+test_cmd = ""
+filed_needs_match = "exact"
+filed_max_records = 500
+no_claim_phrases = ["background", "still running", "waiting on", "in progress"]

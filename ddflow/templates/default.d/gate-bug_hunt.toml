@@ -1,0 +1,7 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[gate.bug_hunt]
+title = "Bug hunt"
+description = "Hunt the recurring bug classes across everything this unit touched."
+evidence = true
+applies_to = "both"
+prompt = "Hunt: off-by-one, empty-collection/vacuous-truth, silently dropped config, torn-tail resume, unavailable-treated-as-clean, dead knobs. A finding may only change source if a runnable probe demonstrates it AND ships as the regression test in the same commit — then MUTATE the fix and watch the probe fail. A probe that passes both ways proves nothing. No probe -> file it as THEORETICAL, change nothing."

@@ -1,0 +1,8 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[gate.critic]
+title = "Cross-family critic"
+description = "A second, differently-trained critic on the diff and the intent."
+evidence = true
+reviewer = "different_family"
+prompt = "Run the configured critic over the diff WITH the task's intent. It flags where the diff and the stated intent disagree. Exit 2 means UNAVAILABLE and must be recorded as such — never as a pass."
+review_checklist = true
