@@ -537,7 +537,8 @@ def main(argv: list[str] | None = None) -> int:
 
         def lease() -> tuple[int, str] | None:
             nonlocal said
-            if unread is not None:  # only the command check has built-in settings to fall back on
+            # only the command check has built-in settings to fall back on
+            if unread is not None and not isinstance(unread, FB.WrongForm):
                 raise RuntimeError(str(unread)) from unread  # a class `_FAIL_OPEN` names
             paths = paths_of(payload, cfg.locks.write_tools)
             root = Path(a.worktree) if a.worktree else None
@@ -578,7 +579,8 @@ def main(argv: list[str] | None = None) -> int:
         if found and not in_the_log:
             with GR.Attempt():  # an unkept refusal is still a refusal
                 _keep(repo, cfg, a.agent, _what(payload, cfg, cwd, a.worktree), found[1])
-        code, msg = found or (0, "\n".join(filter(None, (said, *missed))))
+        wrong = FB.built_in_note(unread).strip() if isinstance(unread, FB.WrongForm) else ""
+        code, msg = found or (0, "\n".join(filter(None, (said, *missed, wrong))))
     except _FAIL_OPEN:  # fail open, no traceback
         print(NOTE_CRASH, file=sys.stderr)
         return 0
