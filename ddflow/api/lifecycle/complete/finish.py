@@ -9,7 +9,7 @@ from typing import Any
 
 from ....core import outcome as O
 from ....core.events import parse_changelog
-from ....core.model import DONE, fold
+from ....core.model import DONE
 from ....services import completion as CM
 from ....services import gate_accept as GA
 from ....services import leases as L
@@ -20,6 +20,7 @@ from ....services import umbrella as UM
 from ....services.export import refresh as RF
 from ....services.gates import skip_followup as SF
 from ....services.lanes.chain_writes import record_terminal
+from ....services.logview import log_view, view_state
 from ..._base import _load_fresh
 from ...bug_reopen import refile_reported
 from ...report import keep_report
@@ -110,6 +111,7 @@ def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.
     return O.failed("item.checked", "\n".join(lines), **data)
 
 
+@log_view()  # one load, also for a caller that is no command
 def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion facet; the verdict is one story
     repo: Path,
     item: str,
@@ -302,7 +304,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
 
     # Two calls at once must not both record: the state is read again under the item's lock.
     with _record_lock(repo, item):
-        now = fold(log.read_all(), strict=False).items[item]
+        now = view_state(log).items[item]
         if now.state == DONE:
             _finish_cut_off(repo, log, cfg, item, agent)
             return _already_completed(now, pending, closing)
@@ -353,7 +355,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     # The item is complete and released by now: a report that cannot be built must
     # never make that look like a failed completion.
     try:
-        after = fold(log.read_all(), strict=False)
+        after = view_state(log)
         # What `next` would offer now, not the bare queue: the block names it as "Next".
         progress = PL.report(
             after,
@@ -389,7 +391,7 @@ def _complete_umbrellas_above(repo: Path, log, cfg, item: str, agent: str) -> di
     there. ``{"umbrellas_completed": [...]}``, plus ``umbrella_refused`` with the reason
     when that umbrella's own completion was refused (an open bug it was filed to fix):
     the caller's success must not hide an umbrella left open."""
-    st = fold(log.read_all(), strict=False)
+    st = view_state(log)
     parents = st.ancestors(item)
     if not parents or not _umbrella_children(st, parents[0]):
         return {"umbrellas_completed": [], "umbrella_refused": {}}

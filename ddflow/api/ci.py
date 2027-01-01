@@ -15,6 +15,7 @@ from ..services.ci import guards as GD
 from ..services.ci import outlog as OL
 from ..services.ci import owner as OW
 from ..services.ci import tree_guards as TG
+from ..services.logview import view_events
 from ._base import _load
 from ._dedupe import Answer
 from .knowledge import bug_found
@@ -183,7 +184,7 @@ def check_after_merge(
     )
     if res is None:
         return {}
-    owner = OW.owner_of(repo, log.read_all(), sha) if res.status == "failed" else ("", "")
+    owner = OW.owner_of(repo, view_events(log), sha) if res.status == "failed" else ("", "")
     if not owner[0] and item in st.items:  # the caller says whose merge this is
         owner = (item, sha)
     filed, fixes = (
