@@ -305,15 +305,18 @@ def _fold(lines: list[str]) -> str:
     """A `>` block scalar's lines, folded: a single break becomes a space, a blank line
     a break, and lines around a more-indented one keep their breaks."""
     out = lines[0] if lines else ""
+    last = lines[0] if lines else ""
     for prev, line in itertools.pairwise(lines):
         if not line:
-            out += "\n\n" if prev[:1] == " " else "\n"
-        elif line[:1] == " " or prev[:1] == " ":
+            out += "\n"
+            continue
+        if line[:1] == " " or last[:1] == " ":
             out += "\n" + line
         elif not prev:
             out += line
         else:
             out += " " + line
+        last = line
     return out
 
 

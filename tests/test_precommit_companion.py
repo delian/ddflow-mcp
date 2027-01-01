@@ -555,8 +555,8 @@ def test_a_temp_file_that_cannot_be_removed_does_not_undo_the_answer(mixed, monk
         pytest.param("x: {a:}\n", {"x": {"a": None}}, id="empty-flow-mapping-value"),
         pytest.param("x: [a: b]\n", {"x": [{"a": "b"}]}, id="mapping-in-flow-sequence"),
         pytest.param(
-            "x: >\n  a\n\n    b\n\n  c\n",
-            {"x": "a\n\n  b\n\nc\n"},
+            "x: >\n  a\n\n    b\n\n    c\n\n  d\n",
+            {"x": "a\n\n  b\n\n  c\n\nd\n"},
             id="folded-blanks-beside-indentation",
         ),
     ],
