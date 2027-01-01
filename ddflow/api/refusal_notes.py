@@ -61,15 +61,16 @@ def at_the_end(root: Path, agent: str, command: str) -> str:
 
 
 def _answered(command: str, reason: str, outcome: str) -> bool:
-    """Whether ``command`` did what was asked though its exit was not 0 (B50dcd4c8a4): a look that
-    answers "no", or an approval request that was asked for and filed. What was refused (exit 3) of
-    a look is a refusal, and so is a request that a gate files by itself."""
+    """Whether a refusal is already answered or recorded: a look that answers "no", an approval
+    request filed as asked, or a forbidden-command guard's own record."""
     try:
         first, *rest = shlex.split(command) or [""]
     except ValueError:  # over MCP the arguments are not quoted
         first, *rest = command.split() or [""]
     options = set(takewhile(lambda w: w != "--", rest))
     if outcome == RF.REFUSED:
+        if reason_in(reason).startswith("ddflow refused `"):
+            return True
         asked = ("--approval", "request") in pairwise(rest)
         asked = asked or bool(options & {"--approval=request", "approval=request"})
         return asked and _FILED.search(reason) is not None
@@ -91,8 +92,6 @@ def note(
     try:
         if ran and _answered(command, reason, outcome):
             return
-        if reason_in(reason).startswith("ddflow refused `"):
-            return  # a runner already logged the guard's refusal of the inner command
         if not (Path(root) / ".ddflow").is_dir():
             return
         cfg = Config.load(root)
