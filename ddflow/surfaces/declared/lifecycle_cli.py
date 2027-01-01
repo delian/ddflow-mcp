@@ -549,7 +549,7 @@ def complete_notes(out, a, ctx) -> Iterator[str]:
     if out.exit != OK:
         return
     src = out.data.get("model_source") or ""
-    named = {"flag": "--model", "config": "[agent].family", "item": "the item's named author"}
+    named = {"flag": "--model", "config": "[agent].family", "item": "the item"}
     where = named.get(src, "the agent's session")
     if out.data.get("author_model") and out.data.get("model_source"):
         # Say where the judged author model came from (B-complete-requires-model-even-when-recorded).
