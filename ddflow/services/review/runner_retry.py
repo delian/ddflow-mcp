@@ -82,11 +82,10 @@ def _holds_change(piece: str) -> bool:
 
 
 def _halves(piece: str) -> list[str]:
-    """``piece`` in two or three (by file, then by hunk, as `split_diff` always does), each with about
-    half of the changes: the header of a file is not counted, since every piece of it carries one, and a
-    small change was cut to shreds (Bf8933b8f09). A piece that holds context and no change is not sent:
-    there is nothing in it to review. [] when it
-    does not split into parts that together carry every file header: halves missing a file
+    """``piece`` in two or three (by file, then by hunk, as `split_diff` always does), with room for the
+    header that each piece of a file carries: without it a small change was cut to shreds (Bf8933b8f09).
+    A piece that holds context and no change is left out, since there is nothing in it to review; so one
+    piece can be the answer, smaller than the whole. [] when it does not split into parts that together carry every file header: halves missing a file
     would let the chunk count as reviewed without it (split_diff no longer drops a hunkless
     section, B779270c994; this stays as the invariant check, not as a workaround). No header at
     all is not "every header kept": there is nothing to check the halves against (roborev)."""
@@ -94,17 +93,17 @@ def _halves(piece: str) -> list[str]:
 
     heads = [len(s.split("\n@@ ")[0]) for s in unidiff.sections(piece)]
     marks = [len(m) for m in re.findall(r"(?m)^@@ .*\n", piece)]
-    half = (len(piece) - sum(heads) + 1) // 2  # of the hunks, their `@@` lines with them
-    # a hunk that is cut gets a second `@@` line: each half needs the other half of it too
-    room = half + max(heads, default=0) + max(marks, default=0) // 2 + _HUNK_SPARE
+    # Half of everything, and half a header and half an `@@` line more: what is cut in the middle of a
+    # file, or of a hunk, carries them a second time.
+    again = max(heads, default=0) // 2 + max(marks, default=0) // 2 + _HUNK_SPARE
+    room = (len(piece) + 1) // 2 + again
     pieces = _split_diff(piece, max(1, min(room, len(piece) - 1)))
-    kept = [p for p in pieces if "\n@@ " not in p or _holds_change(p)]
     headers = unidiff.headers(piece)
-    if all(any(h in p for p in kept) for h in headers):  # a file with context only keeps its piece
-        pieces = kept
     if len(pieces) <= 1 or not headers or not all(any(h in p for p in pieces) for h in headers):
         return []
-    return pieces
+    kept = [p for p in pieces if "\n@@ " not in p or _holds_change(p)]
+    # a file with context only keeps its piece
+    return kept if all(any(h in p for p in kept) for h in headers) else pieces
 
 
 def _halving(rev: Reviewer, too_few: bool, rounds: int) -> tuple[Reviewer, dict[str, int]]:

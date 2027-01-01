@@ -37,11 +37,17 @@ _ENOUGH, _PLACES, _LINE = 4, 3, 100
 
 def piece_note(sent: str, piece: int, total: int) -> str:
     """What piece ``piece`` of ``total`` of a part says that was cut again after no answer came back."""
+    if total == 1:
+        return (
+            "This part was cut again to fit: all its changes are here, lines around them that do not "
+            "change were left out. It can begin or end inside a function."
+        )
     return (
         f"This part was cut again to fit; this is piece {piece} of {total} of it, and the other "
-        f"pieces hold the rest of its changes, in {', '.join(chunk_files(sent))} too. It can begin or "
-        "end inside a function, and the manifest counts the lines of all pieces: no lines are missing "
-        "because this piece does not show them. Judge only the lines shown here."
+        "pieces hold the rest of its changes. They can go on with the same files "
+        f"({', '.join(chunk_files(sent))}). It can begin or end inside a function, and the manifest "
+        "counts the lines of all pieces: no lines are missing because this piece does not show them. "
+        "Judge only the lines shown here."
     )
 
 
@@ -92,7 +98,7 @@ def note(res: Any, chunks: list[str], pieces: Mapping[int, int]) -> None:
         said = []
         if places := _places(_named(f.detail), lines, f.location.strip()):
             said.append("what it names is in this change at " + "; ".join(places))
-        if cut:
+        if cut > 1:
             said.append("the reviewer was sent this part in pieces, one at a time")
         if said:
             f.detail = f"(ddflow: {'. '.join(said)}.) {f.detail}"

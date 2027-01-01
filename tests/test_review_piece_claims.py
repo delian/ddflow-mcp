@@ -57,12 +57,22 @@ def test_no_changed_line_is_taken_for_the_name_of_a_file(line):
     assert [ln for p in pieces for ln in _changed(p)] == ["+int x = 1;", line]
 
 
-def test_many_small_hunks_are_halved_by_their_number():
-    hunks = "".join(f"@@ -{n} +{n} @@\n-a_{n}\n+b_{n}\n" for n in range(10, 30))
-    assert [len(_changed(p)) for p in R._halves(HEAD.format("a.py") + hunks)] in (
-        [20, 20],
-        [22, 18],
+@pytest.mark.parametrize("width", [1, 30, 90], ids=lambda n: f"width {n}")
+@pytest.mark.parametrize("lines", [1, 3, 20], ids=lambda n: f"{n} lines")
+@pytest.mark.parametrize("hunks", [1, 2, 7, 20], ids=lambda n: f"{n} hunks")
+@pytest.mark.parametrize("files", [1, 2, 5, 20], ids=lambda n: f"{n} files")
+def test_a_part_of_any_shape_makes_two_or_three_pieces(files, hunks, lines, width):
+    """Three sizes were wrong in turn: small hunks, many hunks, many files."""
+    one = "".join(
+        f"@@ -{100 * h + 1},0 +{100 * h + 1},{lines} @@\n" + f"+{'x' * width}\n" * lines
+        for h in range(hunks)
     )
+    diff = "".join(HEAD.format(f"f{n}.py") + one for n in range(files))
+    pieces = R._halves(diff)
+    if files * hunks * lines == 1:
+        return  # one line: there is nothing to halve
+    assert len(pieces) in (2, 3), [len(_changed(p)) for p in pieces]
+    assert sum(len(_changed(p)) for p in pieces) == files * hunks * lines
 
 
 def test_a_very_small_part_is_halved_too():
@@ -72,12 +82,23 @@ def test_a_very_small_part_is_halved_too():
     assert [len(_changed(p)) for p in R._halves(diff)] == [2, 2]
 
 
+def test_one_changed_line_in_much_context_is_still_asked_again(monkeypatch):
+    """Only one piece holds the change: the others are left out, and the part is not given up."""
+    context = "".join(f" row_{n} = {n}\n" for n in range(60))
+    diff = HEAD.format("a.py") + f"@@ -1,60 +1,61 @@\n{context}+last = 1\n"
+    (piece,) = R._halves(diff)
+    assert _changed(piece) == ["+last = 1"] and len(piece) < len(diff)
+    asked, res = _asked(monkeypatch, lambda k, _u: ("", CUT) if k == 1 else (OK, ""), diff)
+    assert res.status == RV.REVIEWED and len(asked) == 2
+    assert "all its changes are here" in " ".join(asked[1].split())
+
+
 def test_a_file_that_is_only_renamed_is_kept():
     rename = "diff --git a/old.py b/new.py\nsimilarity index 100%\nrename from old.py\nrename to new.py\n"
     assert any("rename to new.py" in p for p in R._halves(rename + DIFF))
 
 
-def _asked(monkeypatch, replies) -> tuple[list[str], RV.ReviewResult]:
+def _asked(monkeypatch, replies, diff: str = DIFF) -> tuple[list[str], RV.ReviewResult]:
     seen: list[str] = []
 
     def chat(_rev, _system, user, *_a):
@@ -86,7 +107,7 @@ def _asked(monkeypatch, replies) -> tuple[list[str], RV.ReviewResult]:
 
     monkeypatch.setattr(RV, "_chat", chat)
     rev = RV.Reviewer(name="r", base_url="http://unused/v1", model="m", hedge=1, max_concurrency=1)
-    return seen, RV.review(rev, DIFF, "the intent", manifest="- tests/test_x.py +6 -2")
+    return seen, RV.review(rev, diff, "the intent", manifest="- tests/test_x.py +6 -2")
 
 
 def test_a_piece_says_which_one_it_is_and_where_the_rest_is(monkeypatch):
@@ -107,7 +128,7 @@ def _finding(severity: str, location: str, text: str) -> str:
 
 
 def test_a_claim_that_something_is_missing_gets_a_note_and_nothing_else(monkeypatch):
-    """Operator and coordinator: ddflow does not set a finding aside and does not lower it."""
+    """The coordinator: ddflow does not set a finding aside and does not lower it."""
     said = "`run_cli_here` is called but is never defined or imported anywhere in this change."
 
     def reply(k, user):
