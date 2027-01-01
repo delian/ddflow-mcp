@@ -48,6 +48,7 @@ from .checks import (
     _na_map,
     _others_lease,
     _phase_suite,
+    _preview_regression_closure,
     _refuted_extra,
     _umbrella_children,
 )
@@ -62,21 +63,6 @@ from .closing import (
 )
 from .dispose import _dispose
 from .sha import _invalid_sha_outcome, _validated_completion_sha
-
-
-def _preview_regression_closure(v, regression_tests: list[str]) -> None:
-    """Lift only the open-bug blocker for a check; its proof still needs a completion."""
-    named = [test.strip() for test in regression_tests if test.strip()]
-    if not named:
-        return
-    remaining = [b for b in v.blockers if not b.startswith(CM.OPEN_BUG_BLOCKER)]
-    if len(remaining) == len(v.blockers):
-        return
-    v.blockers = remaining
-    v.warnings.append(
-        f"--regression-test {', '.join(named)} lifts the open-bug blocker for this check; "
-        "the test's pre-fix failure and passing fixed run will be proven at completion."
-    )
 
 
 def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.Outcome:
