@@ -31,7 +31,7 @@ from ...core import outcome as O
 from ...core.events import SkewRefused, is_older
 from ...infra.log import running_version
 from .. import logblobs as LB
-from . import running as RUN
+from .running import clear_started, live_runs
 
 #: Set in the fresh process, which must not hand over again.
 TAKING_UP = "DDFLOW_HANDOVER"
@@ -160,9 +160,9 @@ def _newer_installed() -> str:
 def hand_over(repo: Path, item: str, gate: str, agent: str, refused: SkewRefused) -> O.Outcome:
     """Have a fresh process record the kept result, and answer what it answers."""
     kept = _kept_file(repo, item, gate, agent)
-    for marker in RUN.live_runs(repo, item):  # this run is over: its successor is no twin
+    for marker in live_runs(repo, item):  # this run is over: its successor is no twin
         if marker.gate == gate and marker.pid == proc.current_pid():
-            RUN.clear_started(marker)
+            clear_started(marker)
     again = shlex.join(["ddflow", "--repo", str(repo), "--agent", agent, "gate", "run", item, gate])
     if not _newer_installed() or ENV.get(TAKING_UP):
         why = (
