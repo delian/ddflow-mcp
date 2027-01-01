@@ -302,9 +302,10 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
 
     # Two calls at once must not both record: the state is read again under the item's lock.
     with _record_lock(repo, item):
-        if fold(log.read_all(), strict=False).items[item].state == DONE:
+        now = fold(log.read_all(), strict=False).items[item]
+        if now.state == DONE:
             _finish_cut_off(repo, log, cfg, item, agent)
-            return _already_completed(it, pending, closing)
+            return _already_completed(now, pending, closing)
         record_terminal(
             log,
             "item.completed",

@@ -47,21 +47,24 @@ def test_two_calls_that_overlap_record_one_completion(repo):
     ):
         code, out, err = run_cli(repo, *step)
         assert code == 0, f"{step}: {out}{err}"
-    codes: list[int] = []
+    said: list[tuple[int, str, str]] = []
     calls = [
         threading.Thread(
-            target=lambda: codes.append(
-                run_cli(repo, "complete", "T1", "--force", "--model", "some-model")[0]
+            target=lambda: said.append(
+                run_cli(repo, "complete", "T1", "--force", "--model", "some-model")
             )
         )
         for _ in range(4)
     ]
+
     for t in calls:
         t.start()
     for t in calls:
         t.join()
-    assert _completions(repo) == 1, codes
-    assert sorted(codes) == [0, 2, 2, 2], codes
+    codes = sorted(code for code, _out, _err in said)
+    assert _completions(repo) == 1, said
+    assert codes == [0, 2, 2, 2], said
+    assert "(None)" not in str(said), said
 
 
 def test_a_repeat_releases_the_lease_a_cut_off_completion_left(repo):
