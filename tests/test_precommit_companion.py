@@ -560,6 +560,7 @@ def test_a_temp_file_that_cannot_be_removed_does_not_undo_the_answer(mixed, monk
             id="compact-nested-flow-values",
         ),
         pytest.param("---\n# comment\n...\n", None, id="explicitly-delimited-empty-document"),
+        pytest.param("a: 1\n...\n...\n", {"a": "1"}, id="repeated-document-end-markers"),
         pytest.param(
             "x: >\n  a\n\n    b\n\n    c\n\n  d\n",
             {"x": "a\n\n  b\n\n  c\n\nd\n"},
@@ -567,8 +568,8 @@ def test_a_temp_file_that_cannot_be_removed_does_not_undo_the_answer(mixed, monk
         ),
     ],
 )
-def test_yaml_reader_matches_pyyaml_on_edge_forms(text, expected):
-    """Bug B-precommit-config-reader-four-forms: values verified against PyYAML 6."""
+def test_yaml_reader_matches_pyyaml_structure_on_edge_forms(text, expected):
+    """Bug B-precommit-config-reader-four-forms: PyYAML 6 structure; scalars stay strings."""
     if expected is UnreadableYaml:
         with pytest.raises(UnreadableYaml):
             read_precommit_yaml(text)
