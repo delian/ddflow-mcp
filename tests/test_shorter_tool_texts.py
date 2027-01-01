@@ -46,7 +46,7 @@ def test_what_a_wait_must_say_is_there():
     for words in ("Exit 0: claim now", "Exit 2:", "AT ONCE", "give `lease`"):
         assert words in wait["description"]
     said = {k: v["description"] for k, v in wait["inputSchema"]["properties"].items()}
-    assert "'' = it polls `ddflow wait`" in said["notify"]
+    assert "this waiter when its wake fires: '' = it polls `ddflow wait`" in said["notify"]
     assert "question or approval" in said["asks"] and "Resume with the token" in said["asks"]
     assert "item, phase, lease and globs given with it win" in said["token"]
     timeout = wait["inputSchema"]["properties"]["timeout"]["description"]

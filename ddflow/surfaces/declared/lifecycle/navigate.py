@@ -591,7 +591,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "notify",
-                help="How to reach you on wake: '' = it polls `ddflow wait`; `send_message:<session-id>`; `watch:<url>` = POSTed to.",
+                help="How to reach this waiter when its wake fires: '' = it polls `ddflow wait`; `send_message:<session-id>`; `watch:<url>` = POSTed to.",
                 cli_help="how to reach this waiter when its wake fires: empty (poll ddflow wait), "
                 "`send_message:<session-id>` (harness session to resume) or `watch:<url>` (inbound URL to post to)",
                 default="",
