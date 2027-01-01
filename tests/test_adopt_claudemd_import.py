@@ -176,3 +176,9 @@ def test_a_file_not_proven_untouched_is_never_replaced(repo: Path, change):
     _adopt(repo, "--refresh-docs")
     after = (repo / "CLAUDE.md").read_text()
     assert BLOCK.owns(after) and IMPORT not in after.splitlines()
+
+
+def test_the_plan_calls_a_block_adopt_just_wrote_current(repo: Path):
+    """It compared the block with text it had not stripped, so every plan said `would update`."""
+    _adopt(repo)
+    assert "AGENTS.md is current" in _adopt(repo, "--refresh-docs", "--plan")

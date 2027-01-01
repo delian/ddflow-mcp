@@ -9,7 +9,7 @@ from ...core import clock
 from ...infra import paths
 from ...infra.fsio import Managed, RegionError, atomic_write, replace_text
 from ..backups import make_backup
-from ._claude_md import AS_IS, CONVERT, CREATE, DROP, plan_claude_md, write_claude_md
+from ._claude_md import AS_IS, CONVERT, CREATE, DROP, plan_claude_md, write_rules_file
 from ._native import _write_native_rule
 from ._refused import Refused
 from ._rules import (
@@ -25,7 +25,7 @@ from ._rules import (
     rules_status,
 )
 from ._targets import AGENT_TARGETS, FORM_BLOCK, FORM_WHOLE, NATIVE_RULES
-from ._upsert import _section_body, _upsert_block, local_edits_path
+from ._upsert import _section_body, local_edits_path
 
 
 def _driver_pairs(
@@ -157,7 +157,7 @@ def _plan_driver(mine: Path, tmpl: Path, rel: str) -> str:
     return f"would rewrite {rel}{note}"
 
 
-#: The plan's words for what `write_claude_md` does; the rest is planned like any managed block.
+#: The plan's words for what `write_rules_file` does; the rest is planned like any managed block.
 _PLANNED = {
     AS_IS: "CLAUDE.md is current",
     DROP: "would remove the managed block from CLAUDE.md: it imports AGENTS.md, which holds it",
@@ -217,7 +217,7 @@ def _plan_block(path: Path, section: str, name: str) -> str:
     except UnicodeDecodeError:
         return f"would skip {label}: it is not UTF-8 text"
     try:
-        state = _block_state(existing, _section_body(section))
+        state = _block_state(existing, _section_body(section).strip())
     except RegionError:
         return f"would skip {label}: fix the markers and re-run adopt"
     if state == CURRENT:
@@ -374,8 +374,7 @@ def refresh_docs(
         path = repo / name
         if name == "CLAUDE.md" and not _wants_claude_pointer(path, agents):
             continue
-        write = write_claude_md if name == "CLAUDE.md" else _upsert_block
-        actions.append(write(path, section))
+        actions.append(write_rules_file(path, section))
     for key in agents:
         if key in skip_agents:
             continue

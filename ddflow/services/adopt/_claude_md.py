@@ -49,7 +49,7 @@ def plan_claude_md(path: Path) -> str:
     try:
         if source.exists() and path.samefile(source):
             return KEEP
-        text = path.read_text("utf-8")
+        text = path.read_text(encoding="utf-8")
         mine = _outside(text)
     except (OSError, UnicodeDecodeError, RegionError):
         return KEEP
@@ -71,7 +71,7 @@ def _untouched(path: Path, text: str, mine: str) -> bool:
 
 def _source_holds_the_block(path: Path) -> bool:
     try:
-        return BLOCK.owns(path.with_name(SOURCE).read_text("utf-8"))
+        return BLOCK.owns(path.with_name(SOURCE).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, RegionError):
         return False
 
@@ -87,10 +87,17 @@ def write_claude_md(path: Path, section: str) -> str:
     if todo in (CREATE, CONVERT):
         replace_text(path, f"{_title(path)}\n\n{IMPORT}\n")
         return f"{'created' if todo == CREATE else 'rewrote'} {NAME}: it imports {SOURCE}"
-    text, note = path.read_text("utf-8"), ""
+    text, note = path.read_text(encoding="utf-8"), ""
     if block_edited(text):  # a hand edit inside the block: kept, not lost
         aside = local_edits_path(path)
         atomic_write(aside, path.read_bytes())
         note = f" (your edits are kept in {aside.name})"
     replace_text(path, _outside(text))
     return f"removed the managed block from {NAME}: it imports {SOURCE}, which holds it{note}"
+
+
+def write_rules_file(path: Path, section: str) -> str:
+    """Bring `AGENTS.md` or `CLAUDE.md` up to date; `AGENTS.md` goes first."""
+    if path.name == NAME:
+        return write_claude_md(path, section)
+    return _upsert_block(path, section, path.name)

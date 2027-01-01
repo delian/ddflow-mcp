@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...infra import paths
-from ._claude_md import write_claude_md
+from ._claude_md import write_rules_file
 from ._commands import _install_prompt_hooks, _write_harness_files
 from ._docs import _backup_docs, _write_driver
 from ._launch import _launch_entry, _register_mcp
@@ -14,7 +14,6 @@ from ._rules import project_section
 from ._scaffold import init_files
 from ._skills import write_delegate_skill
 from ._targets import AGENT_TARGETS, NATIVE_RULES
-from ._upsert import _upsert_block
 
 
 def adopt(
@@ -80,8 +79,7 @@ def adopt(
         path = repo / name
         if name == "CLAUDE.md" and not path.exists() and "claude" not in agents:
             continue
-        write = write_claude_md if name == "CLAUDE.md" else _upsert_block
-        actions.append(write(path, section))
+        actions.append(write_rules_file(path, section))
 
     if install_hooks:
         actions.append(E.install(repo))
