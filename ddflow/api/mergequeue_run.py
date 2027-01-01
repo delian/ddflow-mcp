@@ -20,6 +20,7 @@ from ..core import outcome as O
 from ..core.globs import under_any
 from ..infra import git as G
 from ..infra import worktree as W
+from ..infra.worktree import _inway as WAY
 from ..services import drift as D
 from ..services import flakes as FL
 from ..services import flow as FS
@@ -81,6 +82,8 @@ def _bring_in_base(repo: Path, cfg, wt: W.Worktree) -> str:
     rep = D.measure(repo, wt.path, wt.base, cfg=cfg, rulebooks=rulebooks())
     if rep.behind == 0 or (rep.code_behind == 0 and not rep.rules):
         return ""
+    if (refused := WAY.refusal(wt.path, wt.base)) is not None:
+        return refused.err  # git would replace a local file it ignores and say nothing
     ident = _ident(wt.path)
     r = G.run(wt.path, *ident, "merge", "--no-edit", wt.base)
     if r.ok:

@@ -315,6 +315,9 @@ gone but still recorded only writes the record.
 A rename needs one filesystem. `[worktree].salvage_dir` (default `.ddflow/local/salvage`) names
 the directory; when the worktrees, the repository and it are not on one filesystem the tree
 stays exactly where it is and the refusal names the knob. Nothing is copied instead.
+`ddflow sync --keep-local` does copy when the directory is on another filesystem than the
+worktree, and then it can lose what another program writes to a file in the instant before the
+original is removed. With the default directory it moves the files themselves and loses nothing.
 
 **How long salvage is kept.** Every `ddflow cleanup` lists the salvage folders with their age.
 `ddflow cleanup --apply` removes a folder older than `[worktree].salvage_keep_days` (default 30)
