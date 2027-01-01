@@ -216,9 +216,14 @@ def test_a_little_more_than_the_growth_is_accepted(repo, over, fine):
     assert (size.problems(repo, size.base_commit(repo)) == []) is fine
 
 
-def test_a_change_that_does_not_grow_needs_no_raise(repo):
+@pytest.mark.parametrize("number", [500, 1])
+def test_a_change_that_shrinks_the_code_needs_no_raise(repo, number):
+    (repo / "ddflow/a.py").write_text("x = 1\n" * 1000)
+    _git(repo, "commit", "-qam", "large")
+    _git(repo, "branch", "-f", "main")
     _write(repo, "ddflow/a.py", "x = 1\n")
-    _raise(repo, "item", 500)
+    assert size.problems(repo, size.base_commit(repo)) == []
+    _raise(repo, "item", number)
     [message] = size.problems(repo, size.base_commit(repo))
     assert f"delete {size.RAISES}/item.toml" in message and "bytes =" not in message
 

@@ -180,7 +180,7 @@ def problems(repo: Path, base: str = "") -> list[str]:
     allowed, bad = raised(repo, base)
     if now - before > allowed:
         bad.append(_refusal(repo, base, before, now, allowed))
-    elif allowed > max(0, now - before) + MARGIN and not _is_batch(repo, base):
+    elif allowed and allowed > now - before + MARGIN and not _is_batch(repo, base):
         # not of a batch: one change can delete what another adds, and each was judged on its own before
         bad.append(_too_much(repo, base, allowed, now - before))
     return bad
