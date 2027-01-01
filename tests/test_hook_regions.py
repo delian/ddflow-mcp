@@ -295,6 +295,40 @@ def test_a_script_no_shell_can_check_is_given_back_as_it_was(repo, shebang):
     assert hook.read_text() == f"{shebang}\nmine\nmore\n"
 
 
+@pytest.mark.parametrize("line", OLD_LINES)
+@pytest.mark.parametrize("installs", [0, 1])
+def test_ddflows_lines_are_known_when_a_person_indented_them(repo, line, installs):
+    """Regression for B-hooks-indented-marker-half-known."""
+    hook = _hook(repo)
+    comment = E.hooks._PRE_COMMIT.splitlines()[2]
+    hook.write_text(
+        f"#!/bin/sh\nif true; then\n  make a\n  {E.HOOK_MARKER}\n\t{comment}\n    {line}\nfi\n"
+    )
+    for _ in range(installs):
+        E.install(repo)
+        assert line not in hook.read_text()
+    assert "removed the ddflow pre-commit hook" in E.uninstall(repo)
+    assert hook.read_text() == "#!/bin/sh\nif true; then\n  make a\nfi\n"
+
+
+def test_a_hook_that_only_names_the_marker_is_not_said_to_be_removed(repo):
+    hook = _hook(repo)
+    text = f"#!/bin/sh\ngrep -q '{E.HOOK_MARKER}' other && make mine\n"
+    hook.write_text(text)
+    said = E.uninstall(repo)
+    assert "REFUSED" in said and "removed the" not in said and hook.read_text() == text
+
+
+def test_what_follows_is_not_joined_to_a_bash_pipe_of_both_outputs(repo):
+    """Regression for B-hooks-uninstall-joins-after-bash-pipe-both."""
+    hook = _hook(repo)
+    hook.write_text(f"#!/bin/bash\nprintf 'mine\\n' |&\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\ncat\n")
+    E.uninstall(repo)
+    hook.chmod(0o755)
+    ran = proc.run([str(hook)], cwd=repo, input="own\n", capture_output=True, text=True)
+    assert (ran.stdout, ran.returncode) == ("own\n", 0)
+
+
 @pytest.mark.parametrize("installs", [0, 1])
 @pytest.mark.parametrize(
     ("joins", "code"),

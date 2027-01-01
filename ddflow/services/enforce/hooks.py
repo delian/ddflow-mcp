@@ -439,6 +439,9 @@ def uninstall(repo: Path) -> str:
                 continue
             shebang, before, after, _ = _around_old(text, name)
             rest = OLD.without(shebang + before, after)
+            if rest == text:
+                out.append(f"REFUSED: {hook} only names ddflow's marker; leaving it alone")
+                continue
         if rest != text and not exact and "\ufffd" in rest:
             # A byte OUTSIDE the region that is not UTF-8: writing `rest` back would turn it
             # into U+FFFD. One inside the region goes with the region.

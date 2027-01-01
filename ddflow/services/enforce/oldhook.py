@@ -75,18 +75,22 @@ def around(text: str, marker: str, comments: list[str], check: str) -> tuple[str
     shebang, rest = (first, rest) if first.startswith("#!") else ("#!/bin/sh", text)
     lines = rest.splitlines(keepends=True)
     runs_check = generated(check)
-    at = next((n for n, line in enumerate(lines) if line.rstrip() == marker), len(lines))
-    comments = [*comments] if any(runs_check.fullmatch(line) for line in lines[at:]) else []
+    at = next((n for n, line in enumerate(lines) if line.strip() == marker), len(lines))
+    comments = (
+        [*comments]
+        if any(runs_check.fullmatch(line) for line in map(str.strip, lines[at:]))
+        else []
+    )
     before: list[str] = []
     after: list[str] = []
     marked = met = False
     for line in lines:
-        bare = line.rstrip()
+        bare = line.strip()  # a person may have indented it
         if not marked and bare == marker:
             marked = True
         elif marked and not met and bare in comments:
             comments.remove(bare)  # each is ddflow's once, between its marker and its line
-        elif marked and not met and runs_check.fullmatch(line):
+        elif marked and not met and runs_check.fullmatch(bare):
             met = True
         else:
             (after if met else before).append(line)
@@ -109,7 +113,7 @@ def _parses(script: str) -> bool:
 
 
 #: The end of a line that takes the next command as its other half.
-_JOINS = re.compile(r"(?:&&|\|)\s*\\?\s*(?:#.*)?$")
+_JOINS = re.compile(r"(?:&&|\|&?)\s*\\?\s*(?:#.*)?$")
 
 
 def without(before: str, after: str) -> str:
