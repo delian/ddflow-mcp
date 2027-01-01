@@ -59,10 +59,14 @@ def due_now(
     backoff_s: float = 0.0,
 ) -> tuple[bool, str]:
     """Whether the deferred run is due, and why: the scheduling state (requests, last start, last
-    unavailable) read from the store once, for every caller."""
+    unavailable) read from the store once, for every caller. A run that ended and is not on record is
+    taken up at once: it tests nothing again."""
+    pending = store.requests() if requests is None else requests
+    if pending and interval_s > 0 and store.finished():
+        return True, "a whole-suite run has ended and its result is not recorded yet"
     return D.due(
         now=now,
-        requests=store.requests() if requests is None else requests,
+        requests=pending,
         last_start=store.last_start(),
         interval_s=interval_s,
         max_wait_s=max_wait_s,
@@ -170,26 +174,44 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     )  # fmt: skip
     ended = clock() if clock else now
     plans: list[D.BugPlan] = []
-    if verdict.flaky and file_flaky:
-        with store.filing():
-            file_flaky(verdict.flaky)
-    verdict, not_recorded = _settle(store, verdict, record, now, lambda: ended, reqs)
-    if verdict.state == D.FAILED and runner is not None:
-        suspects = verdict.culprits or verdict.suspects
-        with store.filing():  # two runs at once must not both file a file's first bug
-            failing = absorb(verdict.failing, suspects) if absorb else verdict.failing
-            plans = D.bug_plans(failing, runner, suspects=suspects, cap=bug_cap)
-            for plan in plans:
-                file_bug(plan)
-            if credit:
+    with _told(store, verdict, ended):
+        if verdict.flaky and file_flaky:
+            with store.filing():
+                file_flaky(verdict.flaky)
+        if verdict.state == D.FAILED and runner is not None:
+            suspects = verdict.culprits or verdict.suspects
+            with store.filing():  # two runs at once must not both file a file's first bug
+                failing = absorb(verdict.failing, suspects) if absorb else verdict.failing
+                plans = D.bug_plans(failing, runner, suspects=suspects, cap=bug_cap)
+                for plan in plans:
+                    file_bug(plan)
+                if credit:
+                    credit()
+        elif verdict.state == D.PASSED and credit:
+            with store.filing():
                 credit()
-    elif verdict.state == D.PASSED and credit:
-        with store.filing():
-            credit()
+        # last: a run that dies before this line is taken up again, and tells nothing twice
+        verdict, not_recorded = _settle(store, verdict, record, now, lambda: ended, reqs)
     said = "; ".join([verdict.why or why, *not_recorded])
     store.note_result(ended, _in_short(verdict))
+    store.drop_finished()
     covered = tuple(dict.fromkeys(r.item for r in reqs))
     return Tick(True, said, verdict, covered, tuple(plans), not_recorded)
+
+
+@contextmanager
+def _told(store: D.Store, verdict: D.Verdict, at: float) -> Iterator[None]:
+    """When the outcome cannot be written to the log (a newer ddflow has worked on it since the run
+    began), main's status says so; the ended run is kept (`D.Store.finished`)."""
+    try:
+        yield
+    except Exception as err:
+        why = f"{type(err).__name__}: {err}"[:160]
+        with suppress(OSError, LockTimeout):
+            store.note_result(
+                at, f"{_in_short(verdict)}; could not be recorded ({why}): the next run records it"
+            )
+        raise
 
 
 def _in_short(verdict: D.Verdict) -> str:

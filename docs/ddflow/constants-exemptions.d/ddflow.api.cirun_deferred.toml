@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/api/cirun_deferred.py:SEARCH_S" = "the least time a search for the merge that broke main gets, however short the suite is: its real limit is the measured time of the whole suite, and [ci].full_suite_probe_max is the setting that bounds or stops it"

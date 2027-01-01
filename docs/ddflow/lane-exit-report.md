@@ -42,6 +42,14 @@ first, and the file is bounded. The report lists them where that file is. The co
 gives their number only, and a report says so when they were recorded for none or a part of the run.
 Commands that the forbidden-commands hook refuses are in the log, as before.
 
+**What was refused before the claim** is listed too, marked `before the claim`: the commands of the
+same agent that name the item (`ddflow claim ITEM`) before its first lease on it, and the edits
+blocked while that agent held no item, after it gave back the last one. What names another item or
+was refused of another agent stays out. The lane is not asked about these at its end, and they are
+not listed under "Not done": a claim that was refused and later granted needs no answer. The copy in
+the log gives their number. An item that nobody holds (merged and not completed, released) is
+reported for its last holder.
+
 **A lane is asked about them when it ends.** `ddflow stop`, `ddflow session end` and
 `ddflow complete` add, after their answer, each refusal of the run that no record of the lane
 settles, with a short id, the likeliest open bug and the command that matches it to that bug or
