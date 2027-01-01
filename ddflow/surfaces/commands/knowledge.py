@@ -114,14 +114,18 @@ def cmd_job(a, c: Ctx) -> int:
             a.command,
             log_file=a.log or "",
             cwd=a.cwd or "",
+            again=a.again,
             agent=c.requested_agent,
         )
         msg = (
             out.reason
-            if out.exit
-            else f"job {out.data['id']} running as pid {out.data['pid']}; log {out.data['log']}"
+            or out.data.get("already")
+            or (f"job {out.data['id']} running as pid {out.data['pid']}; log {out.data['log']}")
         )
-        c.out(msg, out.body(("id", "pid", "log", "cwd")))
+        c.out(
+            msg,
+            out.body(("id", "pid", "log", "cwd", "already")),
+        )
         return out.exit
     if a.job_cmd == "add":
         out = AJ.job_add(
