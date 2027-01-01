@@ -155,7 +155,7 @@ def _pipeline(shown: P.Captured) -> list[str]:
 def _first_phase(repo: Path) -> str:
     st = folded_state(repo)
     for item in st.items.values():
-        if item.kind == "phase":
+        if item.kind == "phase" and not item.terminal and not item.removed:
             return item.id
     return "P1"
 
