@@ -48,8 +48,19 @@ class Decision:
 
     @property
     def name(self) -> str:
-        """Its id, and that it is superseded: wherever it is named, so nobody follows an old one."""
-        return f"{self.id} (SUPERSEDED by {self.superseded_by})" if self.superseded_by else self.id
+        """Its id and that it is superseded, so nobody follows an old one. Fit to stand outside a tag:
+        both are recorded data, so nothing but one word of each can come through."""
+        return re.sub(r"[^\w.:-]+", "_", self.id) + self.mark
+
+    @property
+    def mark(self) -> str:
+        if not self.superseded_by:
+            return ""
+        return (
+            " (SUPERSEDED)"
+            if id_problem(self.superseded_by)
+            else f" (SUPERSEDED by {self.superseded_by})"
+        )
 
 
 @dataclass
@@ -118,9 +129,7 @@ def _decisions_text(
         f"{len(decisions)} are named. Read one you touch in full: `ddflow decision show ID`; "
         f"`ddflow decision applicable {item}` lists them._",
         "\n".join(
-            "- "
-            + PV.fence("decision", d.id, f"**{d.title}** — {d.text}", d.origin)
-            + d.name.removeprefix(d.id)
+            "- " + PV.fence("decision", d.id, f"**{d.title}**{d.mark} — {d.text}", d.origin)
             for d in quoted
         ),
         _titles(titled),
