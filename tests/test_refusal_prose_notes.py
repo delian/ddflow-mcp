@@ -121,11 +121,12 @@ def test_a_note_of_bare_ids_gives_no_reason():
     "note",
     [
         "RF00000001 and RF00000002",
+        "RF00000001 or RF00000002",
         "RF00000001?",
         "* RF00000001\n* RF00000002",
         "1. RF00000001\n2. RF00000002",
     ],
-    ids=["and", "question mark", "bullets", "numbers"],
+    ids=["and", "or", "question mark", "bullets", "numbers"],
 )
 def test_ids_with_no_word_give_no_reason(note):
     assert _settled(note, ids=["RF00000001"]) == {"RF00000001": ""}
@@ -135,3 +136,10 @@ def test_a_section_keeps_an_and_of_its_own():
     got = _settled("RF00000001: read and; RF00000002: write", ids=["RF00000001"])
 
     assert got["RF00000001"] == "the lane's reason: RF00000001: read and", got
+
+
+@pytest.mark.parametrize("gap", ["\n", "\r\n", "\n\n"], ids=["newline", "crlf", "blank line"])
+def test_the_joining_and_is_dropped_before_a_heading_on_the_next_line(gap):
+    got = _settled(f"RF00000001: read and{gap}RF00000002: write", ids=["RF00000001"])
+
+    assert got["RF00000001"] == "the lane's reason: RF00000001: read", got

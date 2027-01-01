@@ -29,7 +29,7 @@ _SECTION = re.compile(
     rf"(?P<ids>{_RID.pattern}(?:(?:[ \t]+and[ \t]+|[ \t]+|[ \t]*,[ \t]*(?:\r?\n[ \t]*)?)"
     rf"{_RID.pattern})*)[ \t]*:"
 )
-_JOINS = re.compile(r"\band[ \t]*$")
+_JOINS = re.compile(r"\band\s*\Z")
 _WORD = re.compile(r"[^\W\d_]+")
 #: Where one sentence of a note ends and the next begins.
 _SENTENCE = re.compile(r"[ \t]*\n+[ \t]*|(?<=[.!?])[ \t]+(?=[A-Z])")
@@ -152,8 +152,8 @@ def names(text: str, r: Refused) -> bool:
 
 
 def _says(text: str) -> bool:
-    """Whether ``text`` holds a word besides refusal ids: not "and", a bullet or a number."""
-    return any(w.lower() != "and" for w in _WORD.findall(_RID.sub(" ", text)))
+    """Whether ``text`` holds a word besides refusal ids: not "and"/"or", a bullet or a number."""
+    return any(w.lower() not in ("and", "or") for w in _WORD.findall(_RID.sub(" ", text)))
 
 
 def _mention(text: str, rid: str) -> str:
