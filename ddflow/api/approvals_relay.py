@@ -2,11 +2,16 @@
 
 Attest what the person answered, withdraw or expire what became moot, then print every request that
 still waits, in AskUserQuestion dialogs of at most four questions. It never answers or approves: the
-attest step reads the harness-written transcript exactly as `approvals attest --all` does."""
+attest step reads the harness-written transcript exactly as `approvals attest --all` does.
+
+Ports and adapters: no new port. Who still runs or waits is read here, through the modules that own
+it (the lane registry, the wait register, the declared harnesses, the process table in
+`adapters.procscan`); `services.approvals.relay` is a function of what it is given."""
 
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
+from itertools import pairwise
 from pathlib import Path
 
 from ..adapters import procscan
@@ -58,8 +63,10 @@ def _live(repo: Path, cfg: Config, st: State) -> tuple[set[str], set[str] | None
 def _awaited(ids: Collection[str]) -> set[str]:
     """Those of ``ids`` that a process here waits for (`ddflow wait --approval ID`): it is in no
     register, and its lane often gave its lease back."""
-    waits = [p.argv for p in procscan.snapshot() if "wait" in p.argv]
-    return {i for i in ids if any(i in argv for argv in waits)}
+    waits = (p.argv for p in procscan.snapshot() if "wait" in p.argv)
+    named = {b if a == "--approval" else b.removeprefix("--approval=") for argv in waits
+             for a, b in pairwise(argv) if a == "--approval" or b.startswith("--approval=")}  # fmt: skip
+    return named.intersection(ids)
 
 
 def _held_back(

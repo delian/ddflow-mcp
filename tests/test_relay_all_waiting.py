@@ -4,7 +4,6 @@ still answer (B-relay-drops-waiting-requests, study "questions" of 2026-12-31)."
 from __future__ import annotations
 
 import json
-import os
 import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -13,6 +12,7 @@ import pytest
 from _templates import installed_project
 from conftest import run_cli
 
+from ddflow.adapters.proc import current_pid
 from ddflow.api import approvals_relay as AR
 from ddflow.api import lifecycle
 from ddflow.core import outcome
@@ -128,15 +128,18 @@ def test_an_agent_that_waits_for_its_answer_is_not_gone(repo):
     """A lane that gave its lease back and waits with `ddflow wait --approval`."""
     asked = _ask(repo, "paused", "p", age=7 * HOUR)
     now = time.time()
-    WT.register(repo, WT.Waiter("paused", since=now, until=now + HOUR, pid=os.getpid()))
+    WT.register(repo, WT.Waiter("paused", since=now, until=now + HOUR, pid=current_pid()))
     assert asked in _shown(_relay(repo)) and _state(repo, asked) == "pending"
 
 
-def test_a_request_that_a_process_waits_for_is_not_closed(repo, monkeypatch):
+@pytest.mark.parametrize("given", [("--approval", "Qp"), ("--approval=Qp",)])
+def test_a_request_that_a_process_waits_for_is_not_closed(repo, monkeypatch, given):
     """`ddflow wait --approval ID` is in no register."""
     asked, left = (_ask(repo, "paused", n, age=7 * HOUR) for n in ("p", "left"))
-    waits = SimpleNamespace(argv=("python", "ddflow", "wait", "--approval", asked))
-    monkeypatch.setattr(AR.procscan, "snapshot", lambda: [waits])
+    lines = [("python", "ddflow", "wait", *given), ("grep", "wait", left), ("sh",)]
+    monkeypatch.setattr(
+        AR.procscan, "snapshot", lambda: [SimpleNamespace(argv=line) for line in lines]
+    )
     assert _shown(_relay(repo)) == [asked]
     assert (_state(repo, asked), _state(repo, left)) == ("pending", "expired")
 
