@@ -1,0 +1,2 @@
+bytes = 1048
+reason = "A [hooks] command list in the wrong form keeps the built-in list, and the rest of the config and the lease check stay as set."
