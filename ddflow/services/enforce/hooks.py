@@ -454,6 +454,8 @@ def uninstall(repo: Path) -> str:
             out.append(f"REFUSED: {hook} is not managed by ddflow; leaving it alone")
             continue
         try:
+            begin = f"# ddflow:begin hooks/{name} "  # the guard right above it came with it
+            text = text.replace(f"{_STILL_DECIDES}\n{begin}", begin, 1)
             rest = hook_region(name).remove(text)
         except RegionError:  # broken markers: nothing here says what is ours to cut
             out.append(f"REFUSED: {hook} has broken ddflow markers; leaving it alone")
@@ -477,7 +479,6 @@ def uninstall(repo: Path) -> str:
                 f"remove ddflow's region by hand"
             )
             continue
-        rest = rest.replace(f"{_STILL_DECIDES}\n", "")
         if rest.strip() in ("", "#!/bin/sh"):  # wholly ddflow's
             hook.unlink()
             out.append(f"removed {hook}{saved}")

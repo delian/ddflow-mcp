@@ -166,6 +166,17 @@ def test_uninstall_gives_back_what_a_person_had(repo, installs):
     assert hook.read_text() == "#!/bin/sh\nmake mine\n"
 
 
+def test_a_persons_own_guard_line_is_not_taken_with_ddflows(repo):
+    hook = _hook(repo)
+    guard = E.hooks._STILL_DECIDES
+    mine = f"make check\n{guard}\nmake tidy\n"
+    hook.write_text(f"#!/bin/sh\n{E.HOOK_MARKER}\n{mine}")
+    E.install(repo)
+    assert hook.read_text().count(guard) == 2
+    E.uninstall(repo)
+    assert hook.read_text() == f"#!/bin/sh\n{mine}"
+
+
 def test_a_persons_shebang_stays_as_it_does_beside_a_region(repo):
     hook = _hook(repo)
     hook.write_text(_old_hook(OLD_LINES[0], shebang="#!/bin/bash"))
