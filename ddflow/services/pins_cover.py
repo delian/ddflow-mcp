@@ -325,19 +325,22 @@ class _History:
         return r.out if r.ok else ABSENT
 
     def _merge_file(self, ours: str, base: str, theirs: str, want: str) -> bool:
-        """Does a clean three-way merge of the blobs give exactly ``want``?"""
-        if ABSENT in (ours, base, theirs, want):
-            return False
-        got = [
-            G.run(self.repo, "cat-file", "blob", b, binary=True) for b in (ours, base, theirs, want)
-        ]
-        if not all(r.ok for r in got):
-            return False  # a blob git no longer has vouches for nothing
-        with fsio.scratch_dir("ddflow-pins-") as d:
-            for name, r in zip(("ours", "base", "theirs"), got, strict=False):
-                (d / name).write_bytes(r.out_bytes or b"")
-            made = G.run(d, "merge-file", "-p", "ours", "base", "theirs", binary=True)
-        return made.ok and made.out_bytes == got[3].out_bytes
+        return merges_to(self.repo, ours, base, theirs, want)
+
+
+def merges_to(repo: Path, ours: str, base: str, theirs: str, want: str) -> bool:
+    """Does a clean three-way merge of the blobs give exactly ``want``: is it the change from
+    ``base`` to ``theirs``, made on ``ours``?"""
+    if ABSENT in (ours, base, theirs, want):
+        return False
+    got = [G.run(repo, "cat-file", "blob", b, binary=True) for b in (ours, base, theirs, want)]
+    if not all(r.ok for r in got):
+        return False  # a blob git no longer has vouches for nothing
+    with fsio.scratch_dir("ddflow-pins-") as d:
+        for name, r in zip(("ours", "base", "theirs"), got, strict=False):
+            (d / name).write_bytes(r.out_bytes or b"")
+        made = G.run(d, "merge-file", "-p", "ours", "base", "theirs", binary=True)
+    return made.ok and made.out_bytes == got[3].out_bytes
 
 
 def unapproved(
