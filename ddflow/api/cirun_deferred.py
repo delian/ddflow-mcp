@@ -88,6 +88,8 @@ class SuiteRun:
     held: dict[str, str] = field(default_factory=dict)
     #: The run that ended before and is recorded now (`D.Store.finished`), {} for a new one.
     saved: dict[str, Any] = field(default_factory=dict)
+    #: Where the result is kept as soon as the suite ends (`kept`); None: nowhere.
+    store: D.Store | None = None
     #: Seconds the whole suite took: the search may take as long, no longer.
     took_s: float = 0.0
     #: Failing tests that pass on today's main: repaired since, so nobody is asked about them.
@@ -111,31 +113,30 @@ class SuiteRun:
         self.took_s = float(row["took_s"])
         return row["outcome"], dict(row["evidence"]), self.output
 
-    def ended(self, store: D.Store, got: tuple[str, dict, str], took_s: float) -> None:
-        """Keep how the whole suite ended at once (`D.Store.keep_finished`), and say so in main's
-        status, before the search for the merges begins."""
-        outcome, evidence, output = got
-        self.took_s = took_s
-        if outcome not in (D.PASSED, D.FAILED):
+    def ended(self, outcome: str, evidence: dict, output: str) -> None:
+        """Keep how the whole suite ended (`D.Store.keep_finished`), so that whatever this process
+        does next can fail and the next run still records it."""
+        if self.store is None or outcome not in (D.PASSED, D.FAILED):
             return  # nothing to record later: the suite is to run again
         plain = {k: v for k, v in evidence.items() if isinstance(v, str | int | float | bool)}
-        store.keep_finished(
+        self.store.keep_finished(
             {
-                "head": self.head, "at": CLOCK.wall(), "took_s": took_s, "outcome": outcome,
+                "head": self.head, "at": CLOCK.wall(), "took_s": self.took_s, "outcome": outcome,
                 "run_id": self.run_id, "before": self.before, "evidence": plain, "output": output, "report": self.report, "log": self.log,
             }
         )  # fmt: skip
-        self.say(store, "its result is being recorded")
 
     def kept(self, store: D.Store, run: D.Execute) -> D.Execute:
-        """``run``, with its outcome kept as soon as it is there; the ``saved`` one instead."""
+        """``run``, which calls `execute`, with its outcome kept as soon as the suite ends and said
+        in main's status before the search for the merges begins; the ``saved`` one instead."""
 
         def execute(command: str, env: Any) -> tuple[str, dict, str]:
             if self.saved:
                 return self.take_up(store)
-            began = CLOCK.monotonic()
+            self.store = store
             got = run(command, env)
-            self.ended(store, got, CLOCK.monotonic() - began)
+            if got[0] in (D.PASSED, D.FAILED):
+                self.say(store, "its result is being recorded")
             return got
 
         return execute
@@ -147,20 +148,27 @@ class SuiteRun:
         store.note_result(CLOCK.wall(), f"{f'failed, {n} failing' if n else 'ended'}; {doing}")
 
     def execute(self, gate: GateDef, tree: Path) -> tuple[str, dict, str]:
-        """Run the suite once in ``tree``, keeping its output and the runner's per-test report."""
+        """Run the suite once in ``tree``, keeping its output and the runner's per-test report. The
+        result is kept before anything is cleaned up or logged: those steps can fail, at the latest
+        when ddflow's own files were replaced while the suite ran (B02399d6b5e)."""
         outputs: list[str] = []  # of this run of the command alone
         with fsio.TemporaryDirectory(prefix="ddflow-deferred-") as tmp:
             report = Path(tmp) / "report"  # outside the tree: the suite must not see it
             extra = self.runner.report_env(gate.env, report) if self.runner else {}
+            began = CLOCK.monotonic()
             outcome, ev = GR.run_command_gate(
                 replace(gate, env={**gate.env, **extra}),
                 tree,
                 cfg=self.cfg,
                 keep_output=lambda out: outputs.append(out) or "",
             )
+            self.took_s = CLOCK.monotonic() - began
+            self.ended(outcome, ev, "".join(outputs))
             if report.is_file():
                 self.report = report.read_text(encoding="utf-8", errors="replace")
+                self.ended(outcome, ev, "".join(outputs))  # again, with its report
         self.keep(outcome, ev, "".join(outputs))
+        self.ended(outcome, ev, self.output)  # and with its log
         return outcome, ev, self.output
 
     def _evidence(self, ids: Sequence[str]) -> str:
