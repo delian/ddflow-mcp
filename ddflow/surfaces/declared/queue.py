@@ -463,7 +463,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "needs",
-                help="Comma-separated ids it depends on. Pass an EMPTY string to clear them.",
+                help="Comma-separated ids it depends on. Pass an EMPTY string to clear them — that is how you break a dependency cycle the loop detector found.",
                 cli_help="",
             ),
             Param(
@@ -552,7 +552,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "parent",
-                help="Move the task under this phase or task; empty makes it top level.",
+                help="Move the task under this phase (or task); empty makes it top level. Refused for a finished item, a missing parent, or a dependency cycle.",
                 cli_help="move the task under this phase or task ('' = top level)",
             ),
             Param(

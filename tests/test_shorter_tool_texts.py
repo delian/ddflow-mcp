@@ -10,7 +10,7 @@ import pytest
 from ddflow.surfaces import mcp
 
 #: Bytes of the compact entry: what each was cut from, 3306 and 3225, with a little room.
-MOST = {"ddflow_update": 2400, "ddflow_wait": 2200}
+MOST = {"ddflow_update": 2550, "ddflow_wait": 2200}
 
 
 def _entry(name: str) -> dict:
@@ -45,3 +45,19 @@ def test_what_a_wait_must_say_is_there():
         assert words in wait["description"]
     timeout = wait["inputSchema"]["properties"]["timeout"]["description"]
     assert "300" in timeout and "1800" in timeout and "0 asks without waiting" in timeout
+
+
+@pytest.mark.parametrize(
+    ("arg", "begins"),
+    [("needs", "Comma-separated ids it depends on."), ("parent", "Move the task under this phase")],
+)
+def test_the_family_tool_still_says_what_an_argument_means_for_an_update(
+    monkeypatch, tmp_path, arg, begins
+):
+    """A family lists the longest text among its members: a shorter one here would show another
+    member's, such as `split`'s "for the FIRST child", to whoever updates an item."""
+    monkeypatch.setenv("DDFLOW_MCP_TOOLS", "lean")
+    listed = mcp.Server(tmp_path, "x").handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    tools = {t["name"]: t for t in listed["result"]["tools"]}
+    family = tools["ddflow_task"]["inputSchema"]["properties"]
+    assert family[arg]["description"].startswith(begins)
