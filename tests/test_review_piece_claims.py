@@ -4,6 +4,8 @@ findings called the lines of the other pieces missing, two of them HIGH."""
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from ddflow.services import review as RV
@@ -29,7 +31,7 @@ OK = "STATUS: NO FINDINGS"
 
 def _changed(text: str) -> list[str]:
     """Every line a hunk of ``text`` adds or removes: what stands above the first ``@@`` is no line."""
-    hunks = [part.partition("\n@@")[2] for part in text.split("diff --git ")[1:]]
+    hunks = [part.partition("\n@@")[2] for part in re.split(r"(?m)^diff --git ", text)[1:]]
     return [ln for h in hunks for ln in h.splitlines()[1:] if ln[:1] in ("+", "-")]
 
 
@@ -47,13 +49,20 @@ def test_a_small_part_is_cut_in_halves_and_not_to_shreds():
 def test_no_changed_line_is_taken_for_the_name_of_a_file(line):
     """A hunk whose only change reads like `+++ b/x` was taken for context and not sent."""
     context = "".join(f" row_{n} = {n};\n" for n in range(6))
-    diff = (
-        HEAD.format("a.c")
-        + f"@@ -1,7 +1,7 @@\n{context}+int x = 1;\n@@ -40,7 +41,7 @@\n{context}{line}\n"
-    )
+    old, new = (6, 7) if line[0] == "+" else (7, 6)
+    first = f"@@ -1,6 +1,7 @@\n{context}+int x = 1;\n"
+    diff = HEAD.format("a.c") + first + f"@@ -40,{old} +41,{new} @@\n{context}{line}\n"
     pieces = R._halves(diff)
     assert len(pieces) > 1
     assert [ln for p in pieces for ln in _changed(p)] == ["+int x = 1;", line]
+
+
+def test_many_small_hunks_are_halved_by_their_number():
+    hunks = "".join(f"@@ -{n} +{n} @@\n-a_{n}\n+b_{n}\n" for n in range(10, 30))
+    assert [len(_changed(p)) for p in R._halves(HEAD.format("a.py") + hunks)] in (
+        [20, 20],
+        [22, 18],
+    )
 
 
 def test_a_very_small_part_is_halved_too():

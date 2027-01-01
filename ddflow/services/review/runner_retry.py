@@ -94,8 +94,9 @@ def _halves(piece: str) -> list[str]:
 
     heads = [len(s.split("\n@@ ")[0]) for s in unidiff.sections(piece)]
     marks = [len(m) for m in re.findall(r"(?m)^@@ .*\n", piece)]
-    text = len(piece) - sum(heads) - sum(marks)
-    room = (text + 1) // 2 + max(heads, default=0) + max(marks, default=0) + _HUNK_SPARE
+    half = (len(piece) - sum(heads) + 1) // 2  # of the hunks, their `@@` lines with them
+    # a hunk that is cut gets a second `@@` line: each half needs the other half of it too
+    room = half + max(heads, default=0) + max(marks, default=0) // 2 + _HUNK_SPARE
     pieces = _split_diff(piece, max(1, min(room, len(piece) - 1)))
     kept = [p for p in pieces if "\n@@ " not in p or _holds_change(p)]
     headers = unidiff.headers(piece)
