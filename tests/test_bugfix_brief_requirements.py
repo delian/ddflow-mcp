@@ -30,7 +30,13 @@ def filed(tmp_path_factory) -> tuple[Path, str]:
     """A project with one bug filed, and the body of the fix task filed for it."""
     repo = installed_project(tmp_path_factory.mktemp("p") / "p")
     code, out, err = run_cli(
-        repo, "bug", "found", "--id", "B1", "--summary", "parse('') returns [] where [['']] is meant"
+        repo,
+        "bug",
+        "found",
+        "--id",
+        "B1",
+        "--summary",
+        "parse('') returns [] where [['']] is meant",
     )
     assert code == 0, out + err
     _code, out, _err = run_cli(repo, "--json", "show", "fix-B1")
