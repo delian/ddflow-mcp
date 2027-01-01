@@ -466,20 +466,32 @@ def test_cross_references_are_not_mistaken_for_reason_sections(repo):
     first = _refuse(repo)
     second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
     note = (
-        f"{first}: same cause as {second}\n"
-        f"{second}: the cap was reached\n"
-        f"{first}: the job refusal was expected too"
+        f"{first}: same cause as {second}: a cross-reference, not a new section. "
+        f"{second}: the cap was reached; {first}: the job refusal was expected too"
     )
     assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
 
     lines = _report(repo).splitlines()
     first_line = next(x for x in lines if f"[{first}, the lane's reason:" in x)
     second_line = next(x for x in lines if f"[{second}, the lane's reason:" in x)
-    assert f"{first}: same cause as {second}" in first_line
+    assert f"{first}: same cause as {second}: a cross-reference, not a new section" in first_line
     assert f"{first}: the job refusal was expected too" in first_line
     assert "the cap was reached" not in first_line
     assert f"the lane's reason: {second}: the cap was reached" in second_line
-    assert "same cause as" not in second_line
+    assert "same cause as" not in second_line and second_line.count("the cap was reached") == 1
+
+
+def test_a_shared_reason_names_each_refusal_with_its_own_id(repo):
+    first = _refuse(repo)
+    second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
+    note = f"{first} {second} : both refusals were expected for the same reason"
+    assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
+
+    lines = _report(repo).splitlines()
+    for rid, other in ((first, second), (second, first)):
+        line = next(x for x in lines if f"[{rid}, the lane's reason:" in x)
+        assert f"the lane's reason: {rid}: both refusals were expected" in line
+        assert other not in line
 
 
 def test_an_id_without_a_reason_settles_nothing(repo):
