@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from _templates import installed_project
+from conftest import run_cli
 from upgrade_dry_run_support import (
     clean_fixture,  # noqa: F401  (registered as the module fixture `clean`)
     git,
@@ -22,7 +23,7 @@ from ddflow.config import Config
 from ddflow.infra.log import EventLog
 from ddflow.services import upgrade_dryrun as DR
 from ddflow.services.upgrade_dryrun import _read as _DR_READ
-from ddflow.services.upgrade_dryrun._support import _first_phase, require_no_check
+from ddflow.services.upgrade_dryrun._support import _open_phase, require_no_check
 
 # -- the lines the mutation sample found surviving (U4, 2026-10-10) --------------------
 
@@ -282,4 +283,9 @@ def test_the_rehearsal_files_its_task_in_a_phase_that_is_open(repo):
         log.append("phase.added", phase, {"title": phase})
     log.append("item.completed", "P-closed", {"forced": True})
     log.append("phase.removed", "P-gone", {"reason": "test"})
-    assert _first_phase(repo) == "P-open"
+    never = lambda *argv: pytest.fail(f"made one: {argv}")  # noqa: E731
+    assert _open_phase(repo, never) == "P-open"
+    log.append("item.completed", "P-open", {"forced": True})
+    own = _open_phase(repo, lambda *argv: run_cli(repo, *argv))
+    assert run_cli(repo, "task", "add", "DRY-1", "--title", "t", "--phase", own)[0] == 0
+    assert _open_phase(repo, never) == own

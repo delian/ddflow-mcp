@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +44,9 @@ _HELLO = (
     },
     {"jsonrpc": "2.0", "method": "notifications/initialized"},
 )
+#: The phase a rehearsal makes in its copy when the project has none open.
+OWN_PHASE = "DRY-P"
+
 _TOOLS_LIST = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
 
 
@@ -152,12 +155,14 @@ def _pipeline(shown: P.Captured) -> list[str]:
         return []
 
 
-def _first_phase(repo: Path) -> str:
-    st = folded_state(repo)
-    for item in st.items.values():
+def _open_phase(repo: Path, ddflow: Callable[..., object]) -> str:
+    """The first phase of the project that takes a new task; with none, one that ``ddflow`` (a run of
+    it in the copy) makes."""
+    for item in folded_state(repo).items.values():
         if item.kind == "phase" and not item.terminal and not item.removed:
             return item.id
-    return "P1"
+    ddflow("phase", "add", OWN_PHASE, "--title", "dry run")
+    return OWN_PHASE
 
 
 def state_part_digest(repo: Path) -> str:
