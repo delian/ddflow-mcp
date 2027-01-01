@@ -137,6 +137,12 @@ _ENDS = {"do": "break", "while": "false"}
 _WANTS = re.compile(r"(?:[(){&|!\\]|(?:^|[\s;])(?:then|do|else|elif|if|while|until))\s*(?:#.*)?$")
 
 
+def goes_on(text: str) -> bool:
+    """Whether the last line ends in a backslash that joins the next one to it."""
+    line = text.removesuffix("\n")
+    return (len(line) - len(line.rstrip("\\"))) % 2 == 1
+
+
 def without(before: str, after: str) -> str:
     """The hook once ddflow's lines between ``before`` and ``after`` are gone, and never one that the
     shell refuses. Where a person's line waited for ddflow's as its other half, `(exit $?)` takes the
@@ -147,11 +153,10 @@ def without(before: str, after: str) -> str:
     code, rest = _code(before), before + after
     if not code or not (_code(after) or _WANTS.search(code[-1])):
         return rest
-    line = before.removesuffix("\n")
     loop = _LOOPS.search(code[-1])
     if _JOINS.search(code[-1]) and not _parses(before):
         fills = ["(exit $?)"]
-    elif (len(line) - len(line.rstrip("\\"))) % 2 == 1:
+    elif goes_on(before):
         fills = [" #"]
     elif _parses(rest):
         return rest

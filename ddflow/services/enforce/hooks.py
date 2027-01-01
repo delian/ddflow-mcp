@@ -24,7 +24,7 @@ from ...infra.paths import (
 )
 from ..backups import make_backup
 from ..install_info import running_from_source
-from .oldhook import CannotCheck, around, guard, unguarded, without
+from .oldhook import CannotCheck, around, goes_on, guard, unguarded, without
 from .precommit import (
     UnreadableYaml,
     _generated_args,
@@ -251,6 +251,11 @@ def _unsaved(hook: Path, exc: OSError) -> str:
     return f"REFUSED: {hook} could not be copied to .ddflow/backups/ first ({exc}); it is as it was"
 
 
+def _marked(text: str) -> bool:
+    """Whether ddflow's marker is a line of the hook; one that only names it is a person's."""
+    return any(line.strip() == HOOK_MARKER for line in text.splitlines())
+
+
 def _replace_old(repo: Path, hook: Path, name: str, region: str, existing: str, exact: bool) -> str:
     """Put the region where a hook written before it has ddflow's lines."""
     if not exact:
@@ -263,6 +268,11 @@ def _replace_old(repo: Path, hook: Path, name: str, region: str, existing: str, 
     if before and not before.endswith("\n"):
         before += "\n"
     decides = guard(shebang + before) if before.strip() and not met else ""
+    if not met and goes_on(before):
+        return (
+            f"REFUSED: the last line of {hook} ends in a backslash, so the shell would read ddflow's "
+            f"line as more of that command; end it, then run this again"
+        )
     try:
         saved = _save_old(repo, hook)
     except OSError as exc:
@@ -295,7 +305,7 @@ def _install_one(
             )
         if state not in ("absent", "broken") and not trouble:
             return _refresh(repo, hook, name, region, existing, state, body)
-        if not trouble and HOOK_MARKER in existing:  # written before the region
+        if not trouble and _marked(existing):  # written before the region
             return _replace_old(repo, hook, name, region.render(body), existing, exact)
         if not trouble and PRECOMMIT_HEADER in existing and not force:
             return _over_framework(repo, hook, name)
@@ -422,8 +432,6 @@ def _without_old(repo: Path, hook: Path, text: str, name: str, exact: bool) -> t
         raise _LeaveAlone(f"REFUSED: {hook} has bytes that are not UTF-8; remove it by hand")
     shebang, before, after, _ = _around_old(text, name)
     rest = without(shebang + before, after)
-    if rest == text:
-        raise _LeaveAlone(f"REFUSED: {hook} only names ddflow's marker; leaving it alone")
     try:
         return rest, _save_old(repo, hook)
     except OSError as exc:
@@ -439,7 +447,7 @@ def uninstall(repo: Path) -> str:
             continue
         text, exact = _read_hook(hook)
         saved = ""
-        if HOOK_MARKER not in text:
+        if not _marked(text):
             out.append(f"REFUSED: {hook} is not managed by ddflow; leaving it alone")
             continue
         try:
@@ -521,7 +529,7 @@ def armed(repo: Path, name: str = "pre-commit") -> Armed:
     if not hook.is_file():
         return Armed("")
     text = hook.read_text("utf-8", errors="replace")
-    if HOOK_MARKER in text:
+    if _marked(text):
         return Armed("ddflow")
     if PRECOMMIT_HEADER not in text or name not in _CHECK_FOR:
         return Armed("")

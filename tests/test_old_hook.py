@@ -558,3 +558,25 @@ def test_uninstall_never_writes_a_script_the_shell_refuses(repo):
     hook.write_text(was)
     said = E.uninstall(repo)
     assert "REFUSED" in said and "does not parse" in said and hook.read_text() == was
+
+
+@pytest.mark.parametrize("act", ["install", "uninstall"])
+@pytest.mark.parametrize("mine", ["grep -q '{}' other && make mine\n", "make mine  {}\n"])
+def test_a_hook_that_only_names_the_marker_is_not_ddflows(repo, act, mine):
+    hook = _hook(repo)
+    was = f"#!/bin/sh\n{mine.format(E.HOOK_MARKER)}"
+    hook.write_text(was)
+    said = getattr(E, act)(repo)
+    assert "REFUSED" in said and "not managed by ddflow" in said and hook.read_text() == was
+    assert E.armed(repo).via == ""
+
+
+@pytest.mark.parametrize(("end", "taken"), [("\\", False), ("\\\\", True), ("", True)])
+def test_a_last_line_that_goes_on_is_not_given_ddflows_guard(repo, end, taken):
+    """The shell would read the guard as more words of that command."""
+    hook = _hook(repo)
+    was = f"#!/bin/sh\n{E.HOOK_MARKER}\necho mine {end}\n"
+    hook.write_text(was)
+    said = E.install(repo)
+    assert ("REFUSED" not in said) is taken and (hook.read_text() != was) is taken
+    assert taken or "backslash" in said
