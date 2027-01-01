@@ -35,6 +35,17 @@ def _phase_end_self_assessment(repo: Path, text: str, agent: str, extra: dict[st
         }
 
 
+def _already_completed(it, pending, closing) -> O.Outcome:
+    """The answer to `complete` on a done item: nothing is written, so history holds one
+    completion of it. A wanted change has its own command, named here."""
+    why = f"{it.id} is already completed ({it.completed_at}): nothing was written."
+    if closing and pending:
+        why += " To close its bug: `ddflow bug fixed <id> --regression-test <test>`."
+    else:
+        why += f" A wrong commit on record: `ddflow correct {it.id} --field sha`."
+    return O.nothing("item.completed", why, id=it.id)
+
+
 def _close_arg_refusal(
     repo,
     item,

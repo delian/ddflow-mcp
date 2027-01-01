@@ -1,0 +1,64 @@
+"""`complete` repeated on a done item writes nothing and says so (B-complete-repeat-writes-again).
+
+Ports and adapters: none new. Each test works in pytest's disposable repository.
+"""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+import pytest
+from conftest import run_cli
+
+from ddflow.infra.log import EventLog
+
+
+def _done(repo: Path) -> None:
+    for step in (
+        ["init"],
+        ["task", "add", "T1", "--title", "work"],
+        ["claim", "T1", "--no-worktree"],
+    ):
+        code, out, err = run_cli(repo, *step)
+        assert code == 0, f"{step}: {out}{err}"
+    code, out, err = run_cli(repo, "complete", "T1", "--force", "--model", "some-model")
+    assert code == 0, out + err
+
+
+def _completions(repo: Path) -> int:
+    return sum(e.kind == "item.completed" and e.subject == "T1" for e in EventLog(repo).read_all())
+
+
+@pytest.mark.parametrize("extra", [(), ("--force",), ("--sha", "HEAD")])
+def test_a_repeat_writes_no_second_completion(repo, extra):
+    _done(repo)
+    code, out, err = run_cli(repo, "complete", "T1", "--model", "some-model", *extra)
+    assert code == 2, out + err
+    assert "already completed" in out + err, out + err
+    assert _completions(repo) == 1
+
+
+def test_two_calls_that_overlap_record_one_completion(repo):
+    for step in (
+        ["init"],
+        ["task", "add", "T1", "--title", "work"],
+        ["claim", "T1", "--no-worktree"],
+    ):
+        code, out, err = run_cli(repo, *step)
+        assert code == 0, f"{step}: {out}{err}"
+    codes: list[int] = []
+    calls = [
+        threading.Thread(
+            target=lambda: codes.append(
+                run_cli(repo, "complete", "T1", "--force", "--model", "some-model")[0]
+            )
+        )
+        for _ in range(4)
+    ]
+    for t in calls:
+        t.start()
+    for t in calls:
+        t.join()
+    assert _completions(repo) == 1, codes
+    assert sorted(codes) == [0, 2, 2, 2], codes

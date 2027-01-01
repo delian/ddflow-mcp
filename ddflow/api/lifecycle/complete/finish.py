@@ -7,9 +7,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ....adapters import digest, fsio
 from ....core import outcome as O
 from ....core.events import parse_changelog
-from ....core.model import fold
+from ....core.model import DONE, fold
 from ....services import completion as CM
 from ....services import gate_accept as GA
 from ....services import leases as L
@@ -43,7 +44,12 @@ from .approval import (
     _spend_deferred,
 )
 from .checks import _failed_review, _na_map, _phase_suite, _refuted_extra, _umbrella_children
-from .closing import _close_arg_refusal, _close_bugs, _phase_end_self_assessment
+from .closing import (
+    _already_completed,
+    _close_arg_refusal,
+    _close_bugs,
+    _phase_end_self_assessment,
+)
 from .dispose import _dispose
 from .sha import _invalid_sha_outcome, _validated_completion_sha
 
@@ -100,6 +106,10 @@ def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.
     else:
         lines.append(_closing_tail(False, agent, it, list(v.unmet_gates), cfg))
     return O.failed("item.checked", "\n".join(lines), **data)
+
+
+#: How long one `complete` waits for another's recording of the same item (one append).
+_RECORD_LOCK_WAIT_S = 60
 
 
 def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion facet; the verdict is one story
@@ -174,6 +184,8 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     tests = [regression_test] if isinstance(regression_test, str) else list(regression_test)
     closing = [t for t in tests if t.strip()] or [lint_exempt.strip()] * bool(lint_exempt.strip())
     pending = CM.open_bugs_of(st, item, cfg)
+    if it.state == DONE and not check:
+        return _already_completed(it, pending, closing)
     bad = _close_arg_refusal(
         repo, item, closing, pending, tests, lint_exempt, regression_test, st=st, cfg=cfg
     )
@@ -290,39 +302,44 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     refiled = refile_reported(log, cfg, item, CM.reported_against(st, item, cfg))
     waiting = _waiters(repo, item)  # before the release: see `release`
 
-    record_terminal(
-        log,
-        "item.completed",
-        item,
-        {
-            "ledger": LG.git_facts(repo, sha, it),
-            "sha": sha,
-            "kind": it.kind,
-            "forced": forced,
-            "overridden": v.blockers if force else [],
-            **who,
-            **stamp,
-            # Optional: gates only the scheduled whole-suite run settles; not `forced`.
-            **CM.deferred_fields(v),
-            # Optional, like `changelog`: the sub-tasks a settled umbrella completed with.
-            **({"umbrella": umbrella} if umbrella else {}),
-            # Optional (B-complete-requires-model-even-when-recorded): the author model
-            # this judged against, and where it came from. The flag path has no session
-            # record to carry the id, so the event names both for any known source. A
-            # family-only author ([agent].family, a bare family after --model) records
-            # `author_family` instead: the family only, never a model id (DX-author-family).
-            **author_identity,
-            # Optional (D-export (4)): an absent key is the old shape, so an older ddflow
-            # folds this event exactly as before.
-            **({"changelog": entry} if entry else {}),
-            **_chore_event(v, st, cfg, it, repo),
-            # Optional, additive (no new event kind): the gates the ACTUAL diff excused,
-            # {gate: why}, so a required gate that did not run is accounted for on the
-            # durable record (B-na-required-gate). Absent = none excused.
-            **({"not_applicable": _na_map(v.na_evidence)} if v.na_evidence else {}),
-        },
-        chain_ledger=cfg.lanes.chain_ledger,
-    )
+    # Two calls at once must not both record: the state is read again under the item's lock.
+    name = digest.hasher(item.encode()).hexdigest()[:16]
+    with fsio.file_lock(repo / ".ddflow" / "local" / f"complete-{name}.lock", _RECORD_LOCK_WAIT_S):
+        if fold(log.read_all(), strict=False).items[item].state == DONE:
+            return _already_completed(it, pending, closing)
+        record_terminal(
+            log,
+            "item.completed",
+            item,
+            {
+                "ledger": LG.git_facts(repo, sha, it),
+                "sha": sha,
+                "kind": it.kind,
+                "forced": forced,
+                "overridden": v.blockers if force else [],
+                **who,
+                **stamp,
+                # Optional: gates only the scheduled whole-suite run settles; not `forced`.
+                **CM.deferred_fields(v),
+                # Optional, like `changelog`: the sub-tasks a settled umbrella completed with.
+                **({"umbrella": umbrella} if umbrella else {}),
+                # Optional (B-complete-requires-model-even-when-recorded): the author model
+                # this judged against, and where it came from. The flag path has no session
+                # record to carry the id, so the event names both for any known source. A
+                # family-only author ([agent].family, a bare family after --model) records
+                # `author_family` instead: the family only, never a model id (DX-author-family).
+                **author_identity,
+                # Optional (D-export (4)): an absent key is the old shape, so an older ddflow
+                # folds this event exactly as before.
+                **({"changelog": entry} if entry else {}),
+                **_chore_event(v, st, cfg, it, repo),
+                # Optional, additive (no new event kind): the gates the ACTUAL diff excused,
+                # {gate: why}, so a required gate that did not run is accounted for on the
+                # durable record (B-na-required-gate). Absent = none excused.
+                **({"not_applicable": _na_map(v.na_evidence)} if v.na_evidence else {}),
+            },
+            chain_ledger=cfg.lanes.chain_ledger,
+        )
     L.release(log, item, note="completed")
     SF.settle_completed(log, st, cfg, item)
     said = keep_report(repo, item, agent=agent)
