@@ -130,9 +130,14 @@ def _code(text: str) -> list[str]:
 _JOINS = re.compile(r"(?:&&|\|&?)\s*\\?\s*(?:#.*)?$")
 
 
+#: What an emptied block gets where `:` would go on for ever: ddflow's line ended the script.
+_LOOPS = re.compile(r"(?:^|[\s;])(do|while)\s*(?:#.*)?$")
+_ENDS = {"do": "break", "while": "false"}
+
+
 def without(before: str, after: str) -> str:
     """The hook once ddflow's lines between ``before`` and ``after`` are gone. A block of a person's
-    that held nothing else gets a `:`, so the rest still parses. What follows is not joined to what was
+    that held nothing else gets a `:` (a loop a `break`), so the rest still parses. What follows is not joined to what was
     before: where a person's line waited for ddflow's as its other half, `(exit $?)` takes the place and
     changes no answer; where it ended in a backslash, an empty comment ends it, as ddflow's did. Raises
     `CannotCheck`; the shell is asked only where a person has commands that could be joined or emptied."""
@@ -143,7 +148,8 @@ def without(before: str, after: str) -> str:
     joins = waits and not _parses(before)
     line = before.removesuffix("\n")
     goes_on = (len(line) - len(line.rstrip("\\"))) % 2 == 1
-    fill = "(exit $?)" if joins else " #" if goes_on else ":"
+    loop = _LOOPS.search(code[-1])
+    fill = "(exit $?)" if joins else " #" if goes_on else _ENDS[loop[1]] if loop else ":"
     filled = f"{before}{fill}\n{after}"
     wanted = joins or goes_on or not _parses(before + after)
     return filled if wanted and _parses(filled) else before + after

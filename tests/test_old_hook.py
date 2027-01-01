@@ -190,6 +190,10 @@ def test_ddflows_line_above_the_marker_is_a_persons_and_their_last_line_decides(
         ("if", "then :; fi"),
         ("if false; then :; elif", "then :; fi"),
         ("until", "do :; done"),
+        ("while true; do", "done"),
+        ("until false; do  # again", "done"),
+        ("while true\ndo", "done"),
+        ("while", "do :; done"),
         ("#!/bin/bash\nfunction check {", "}"),
         ("check() {", "}"),
         ("(", ")"),
@@ -206,7 +210,7 @@ def test_a_block_that_held_only_ddflows_line_still_parses(repo, opens, closes, i
         E.install(repo)
     E.uninstall(repo)
     hook.chmod(0o755)
-    ran = proc.run([str(hook)], cwd=repo, capture_output=True, text=True)
+    ran = proc.run([str(hook)], cwd=repo, capture_output=True, text=True, timeout=20)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, "reached\n", "")
     assert "ddflow" not in hook.read_text()
 
