@@ -8,6 +8,7 @@ was right. Pure: a function of the log and of what the store kept."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -22,6 +23,12 @@ Inside = Callable[[str, str], bool]
 _FILED = {"bug.found": "filed as", "task.added": "filed as", "record.extended": "matched to"}
 #: So many words of a reason in a row are no coincidence.
 WORDS = 8
+_RID = re.compile(r"\bRF[0-9a-fA-F]{8}\b")
+_SECTION = re.compile(
+    rf"(?m)(?:^|(?<=[\n;.,:]))[ \t]*(?:[-*][ \t]+)?"
+    rf"(?P<ids>{_RID.pattern}(?:(?:[ \t]+|[ \t]*,[ \t]*(?:\r?\n[ \t]*)?)"
+    rf"{_RID.pattern})*)[ \t]*:"
+)
 _HOOK = "the forbidden-commands hook"
 #: Who wrote a guard's note, when it is not the hook of a harness.
 _GUARDS = {"lane-plugin": "the lane's plugin", "runner": "the test-runner guard"}
@@ -135,4 +142,16 @@ def names(text: str, r: Refused) -> bool:
 
 
 def _reason(text: str, rid: str) -> str:
-    return " ".join(text.replace(rid, " ").split()).strip(" :-,.")
+    """Every section addressed to ``rid``, with its id intact; mentions are not sections."""
+    marks = list(_SECTION.finditer(text))
+    parts = []
+    for i, own in enumerate(marks):
+        heading = " ".join(own.group("ids").split())
+        if rid not in _RID.findall(heading):
+            continue
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        segment = " ".join(text[own.start("ids") : end].split())
+        reason = segment[len(heading) :].strip(" ;:-,.")
+        if reason:
+            parts.append(f"{rid}: {reason}")
+    return "; ".join(parts)

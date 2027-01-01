@@ -441,7 +441,82 @@ def test_a_written_reason_settles_a_refusal_and_the_report_shows_it(repo):
     )
     assert run_cli(repo, *shlex.split(line)[1:])[0] == 0
     assert ASK.ask(repo, LANE) == ""
-    assert f"{rid}, the lane's reason: it was right, the item was finished already" in _report(repo)
+    assert f"{rid}, the lane's reason: {rid}: it was right, the item was finished already" in (
+        _report(repo)
+    )
+
+
+def test_one_note_gives_each_refusal_only_its_own_reason(repo):
+    first = _refuse(repo)
+    second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
+    note = f"{first}: the job refusal was expected\n{second}: the merge refusal was expected"
+    assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
+
+    lines = _report(repo).splitlines()
+    for rid, other, reason, other_reason in (
+        (first, second, "the job refusal was expected", "the merge refusal was expected"),
+        (second, first, "the merge refusal was expected", "the job refusal was expected"),
+    ):
+        line = next(x for x in lines if f"[{rid}, the lane's reason:" in x)
+        assert f"the lane's reason: {rid}: {reason}" in line
+        assert other not in line and other_reason not in line
+
+
+def test_cross_references_are_not_mistaken_for_reason_sections(repo):
+    first = _refuse(repo)
+    second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
+    note = (
+        f"{first}: same cause as {second}: a cross-reference, not a new section, "
+        f"{second}: the cap was reached; {first}: the job refusal was expected too"
+    )
+    assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
+
+    lines = _report(repo).splitlines()
+    first_line = next(x for x in lines if f"[{first}, the lane's reason:" in x)
+    second_line = next(x for x in lines if f"[{second}, the lane's reason:" in x)
+    assert f"{first}: same cause as {second}: a cross-reference, not a new section" in first_line
+    assert f"{first}: the job refusal was expected too" in first_line
+    assert "the cap was reached" not in first_line
+    assert f"the lane's reason: {second}: the cap was reached" in second_line
+    assert "same cause as" not in second_line and second_line.count("the cap was reached") == 1
+
+
+@pytest.mark.parametrize("joiner", [" ", ", "], ids=["spaces", "commas"])
+def test_a_shared_reason_names_each_refusal_with_its_own_id(repo, joiner):
+    first = _refuse(repo)
+    second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
+    note = f"{first}{joiner}{second}: both refusals were expected for the same reason"
+    assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
+
+    lines = _report(repo).splitlines()
+    for rid, other in ((first, second), (second, first)):
+        line = next(x for x in lines if f"[{rid}, the lane's reason:" in x)
+        assert f"the lane's reason: {rid}: both refusals were expected" in line
+        assert other not in line
+
+
+def test_a_prefixed_shared_reason_keeps_the_whole_id_list(repo):
+    first = _refuse(repo)
+    second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
+    note = f"hook denied: {first},\n{second}: both refusals had the same cause"
+    assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
+
+    lines = _report(repo).splitlines()
+    for rid, other in ((first, second), (second, first)):
+        line = next(x for x in lines if f"[{rid}, the lane's reason:" in x)
+        assert f"the lane's reason: {rid}: both refusals had the same cause" in line
+        assert other not in line
+
+
+def test_a_bare_id_does_not_share_the_next_lines_reason(repo):
+    first = _refuse(repo)
+    second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
+    note = f"{first}\n{second}: only the merge refusal was expected"
+    assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
+
+    report = _report(repo)
+    assert f"{first}, not settled" in report
+    assert f"{second}, the lane's reason: {second}: only the merge refusal was expected" in report
 
 
 def test_an_id_without_a_reason_settles_nothing(repo):
