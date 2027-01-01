@@ -495,6 +495,19 @@ def test_a_shared_reason_names_each_refusal_with_its_own_id(repo, joiner):
         assert other not in line
 
 
+def test_a_prefixed_shared_reason_keeps_the_whole_id_list(repo):
+    first = _refuse(repo)
+    second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
+    note = f"hook denied: {first},\n{second}: both refusals had the same cause"
+    assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
+
+    lines = _report(repo).splitlines()
+    for rid, other in ((first, second), (second, first)):
+        line = next(x for x in lines if f"[{rid}, the lane's reason:" in x)
+        assert f"the lane's reason: {rid}: both refusals had the same cause" in line
+        assert other not in line
+
+
 def test_an_id_without_a_reason_settles_nothing(repo):
     rid = _refuse(repo)
     assert run_cli(repo, "session", "note", "--text", f"{rid}:", agent=LANE)[0] == 0

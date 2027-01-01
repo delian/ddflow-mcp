@@ -25,8 +25,8 @@ _FILED = {"bug.found": "filed as", "task.added": "filed as", "record.extended": 
 WORDS = 8
 _RID = re.compile(r"\bRF[0-9a-fA-F]{8}\b")
 _SECTION = re.compile(
-    rf"(?m)(?:^|(?<=[\n;.,]))[ \t]*(?:[-*][ \t]+)?"
-    rf"(?P<ids>{_RID.pattern}(?:(?:[ \t]+|[ \t]*,[ \t]*){_RID.pattern})*)[ \t]*:"
+    rf"(?m)(?:^|(?<=[\n;.,:]))[ \t]*(?:[-*][ \t]+)?"
+    rf"(?P<ids>{_RID.pattern}(?:\s*(?:,\s*)?{_RID.pattern})*)[ \t]*:"
 )
 _HOOK = "the forbidden-commands hook"
 #: Who wrote a guard's note, when it is not the hook of a harness.
