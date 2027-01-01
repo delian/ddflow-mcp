@@ -13,6 +13,7 @@ Every function here returns one. The human renderings live in
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -107,7 +108,7 @@ def _spent(events, shown: Decision) -> frozenset[str]:
 
 
 def _trust_fields(
-    st, cfg: Config, events, did: str, draft: Draft, written: dict[str, Any]
+    st, cfg: Config, events: Callable[[], list], did: str, draft: Draft, written: dict[str, Any]
 ) -> dict[str, Any]:
     """Who decided, as far as the log can show. `by="operator"` is only the recorder's
     claim: it holds when ``draft.ask`` is an ask a person answered, and is otherwise stored
@@ -118,7 +119,9 @@ def _trust_fields(
     ``written`` is the record as the log will hold it. Over the operator's own decision it stays
     theirs, however old the answer, while it says and reaches no more than that did; else it is
     the recorder's, and the answer that vouched for the old words vouches for no others
-    (B-decision-rewrite-keeps-operators-word)."""
+    (B-decision-rewrite-keeps-operators-word). The record an answer vouches for holds every text
+    on show, also one the recorder left out. ``events`` is asked only for an answer: the caller
+    holds the log's lock."""
     by, held = (draft.by or "").strip().lower(), st.decisions.get(did)
     theirs = held is not None and held.decided_by.strip().lower() == PV.OPERATOR
     shown = _as_shown(held or Decision(did), written)
@@ -127,9 +130,9 @@ def _trust_fields(
     if by != PV.OPERATOR:
         return {"decided_by": draft.by or (PV.AGENT if theirs else "")}
     if draft.ask and AV.answered_by_person(
-        st, draft.ask, max_age_s=cfg.approvals.use_ttl_s, spent_on=_spent(events, shown)
+        st, draft.ask, max_age_s=cfg.approvals.use_ttl_s, spent_on=_spent(events(), shown)
     ):
-        return {"decided_by": draft.by, "attested_by": draft.ask}
+        return {"decided_by": draft.by, "attested_by": draft.ask, **shown.words()}
     return {"decided_by": PV.AGENT, "claimed_by": draft.by}
 
 
@@ -244,7 +247,7 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
             hash_parts=(draft.title, draft.decision),
         )
         # under the lock: whose word it is depends on what the id says at this moment
-        fields |= _trust_fields(now, cfg, view_events(log), did, draft, written)
+        fields |= _trust_fields(now, cfg, lambda: view_events(log), did, draft, written)
         log.append("decision.recorded", did, fields | IDS.key_field(minted) | chk.fields)
         DD.after_add(log, cfg, did, chk)
     return O.ok(

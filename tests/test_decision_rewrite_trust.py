@@ -158,6 +158,29 @@ def test_a_reach_that_was_narrowed_may_go_back_as_far_as_the_answer_went(repo, b
     assert _now(repo).decided_by == PV.AGENT
 
 
+def test_an_answer_covers_the_texts_that_were_on_show_when_it_was_given(repo):
+    """The record it vouches for left the context out, so the one before stayed: both are covered."""
+    _add(repo, by="", decision="An agent's first idea.")
+    ask = _answered_ask(repo)
+    _add(repo, ask=ask, context="")
+    assert _now(repo).context == WORDS["context"] and _now(repo).decided_by == PV.OPERATOR
+    _add(repo, by="", decision="Deploy every Friday night.")
+    _add(repo, ask=ask, context="")
+    assert _now(repo).decided_by == PV.OPERATOR
+    _add(repo, ask=ask, context="another one")
+    assert _now(repo).decided_by == PV.AGENT
+
+
+@pytest.mark.parametrize("by", ["", "alice", "operator"])
+def test_the_history_is_searched_only_for_an_answer(repo, asked, by, monkeypatch):
+    searched = []
+    monkeypatch.setattr(DEC, "view_events", lambda log: searched.append(1) or log.read_all())
+    _add(repo, by=by, decision="Else.")
+    assert searched == []
+    _add(repo, by="operator", ask=asked, decision="Other.")
+    assert searched == [1]
+
+
 def test_another_answer_stands_behind_the_new_words(repo, asked):
     _add(repo, ask=_answered_ask(repo, text="fridays"), decision="Deploy every Friday night.")
     d = _now(repo)
