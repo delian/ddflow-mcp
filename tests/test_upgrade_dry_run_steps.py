@@ -10,6 +10,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _templates import installed_project
+from conftest import run_cli
 from upgrade_dry_run_support import (
     clean_fixture,  # noqa: F401  (registered as the module fixture `clean`)
     git,
@@ -17,10 +19,13 @@ from upgrade_dry_run_support import (
     project,
 )
 
+from ddflow.adapters import proc as P
 from ddflow.config import Config
+from ddflow.infra.log import EventLog
 from ddflow.services import upgrade_dryrun as DR
 from ddflow.services.upgrade_dryrun import _read as _DR_READ
-from ddflow.services.upgrade_dryrun._support import require_no_check
+from ddflow.services.upgrade_dryrun._model import CouldNotRun
+from ddflow.services.upgrade_dryrun._support import _open_phase, require_no_check
 
 # -- the lines the mutation sample found surviving (U4, 2026-10-10) --------------------
 
@@ -269,3 +274,29 @@ def test_the_fixture_git_isolates_a_commit_from_a_global_gpgsign(
     git(repo, "commit", "--quiet", "--no-verify", "-m", "fixture")
     history = subprocess.check_output(["git", "-C", str(repo), "log", "--format=%s"], text=True)
     assert "fixture" in history
+
+
+def test_the_rehearsal_files_its_task_in_a_phase_that_is_open(repo):
+    """A closed phase refuses a new task, and the first one of an old project is closed
+    (B-upgrade-rehearsal-picks-closed-phase)."""
+    installed_project(repo)
+    log = EventLog(repo, "me")
+    for phase in ("P-closed", "P-gone", "P-open"):
+        log.append("phase.added", phase, {"title": phase})
+    log.append("item.completed", "P-closed", {"forced": True})
+    log.append("phase.removed", "P-gone", {"reason": "test"})
+    never = lambda *argv: pytest.fail(f"made one: {argv}")  # noqa: E731
+    assert _open_phase(repo, never) == "P-open"
+    log.append("item.completed", "P-open", {"forced": True})
+    log.append("phase.added", "DRY-P0", {"title": "of an earlier project"})
+    log.append("item.completed", "DRY-P0", {"forced": True})
+    with pytest.raises(CouldNotRun, match="the disk is full"):
+        _open_phase(repo, lambda *_argv: P.Captured(1, "", "the disk is full"))
+
+    def ddflow(*argv):
+        return P.Captured(*run_cli(repo, *argv))
+
+    own = _open_phase(repo, ddflow)
+    assert own == "DRY-P1", "the first name that is free"
+    assert ddflow("task", "add", "DRY-1", "--title", "t", "--phase", own).returncode == 0
+    assert _open_phase(repo, never) == own

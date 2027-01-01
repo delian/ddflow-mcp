@@ -70,7 +70,7 @@ def test_question_text_is_the_canonical_text_unchanged(repo, cfg):
     assert "AskUserQuestion" in out.data["text"]
 
 
-def test_a_batch_holds_four_questions_grouped_by_agent(repo, cfg):
+def test_a_dialog_holds_four_questions_the_oldest_first(repo, cfg):
     mine, other = EventLog(repo, "zed"), EventLog(repo, "ann")
     for i in range(3):
         _ask(mine, cfg, f"m{i}", f"m{i}")
@@ -78,7 +78,7 @@ def test_a_batch_holds_four_questions_grouped_by_agent(repo, cfg):
         _ask(other, cfg, f"o{i}", f"o{i}")
     out = AR.approvals_relay(repo, agent="bot")
     assert len(out.data["ids"]) == 4 and out.data["more"] == 2
-    assert [g["agent"] for g in out.data["groups"]] == ["ann"] * 3 + ["zed"]
+    assert [g["agent"] for g in out.data["groups"]] == ["zed"] * 3 + ["ann"]
     assert AR.approvals_relay(repo, limit=5, agent="bot").exit == outcome.REFUSED
     assert len(AR.approvals_relay(repo, limit=1, agent="bot").data["ids"]) == 1
 
@@ -223,8 +223,8 @@ def test_a_request_answered_meanwhile_is_not_withdrawn(repo, cfg, monkeypatch):
     seen = {}
     real = RL._reason
 
-    def racing(row, rows, c, now):  # a person closes the older request after the first check
-        got = real(row, rows, c, now)
+    def racing(row, rows, c, now, live):  # a person closes the older request after the first check
+        got = real(row, rows, c, now, live)
         if not seen:
             seen["x"] = 1
             log.append("ask.withdrawn", row["id"], {"id": row["id"], "by": "person"})

@@ -105,8 +105,10 @@ def _sync_item(
         "dirty": r.dirty,
         "detail": r.detail,
         "aborted": r.aborted,
-        "kept_stash": r.kept_stash,
-        "stash_note": r.stash_note,
+        "kept_copy": r.kept_copy,
+        "kept_files": r.kept_files,
+        "merged_files": r.merged_files,
+        "left_over": r.left_over,
         "merge_back": r.merge_back,
     }
     if r.status in ("merged", "rebased"):
@@ -136,21 +138,46 @@ def _sync_item(
     text = _text(r, data)
     if "ci" in data.get("gates_valid", ()) and _unit_tests_need_ci(repo, cfg, st, it, tree):
         text += f" Run `ddflow gate run {it.id} ci` before `unit_tests` to check the synced head."
-    if r.kept_stash:
-        text += (
-            f"\nYour uncommitted work could not be put back cleanly; a copy is kept in stash "
-            f"{r.kept_stash[:12]} (`git stash show -p {r.kept_stash}` shows it). The tree holds "
-            "whatever was applied: resolve it there, then `git stash drop` that entry."
-        )
-    if r.stash_note:  # merged and restored, but the stash is not as it should be: not a clean exit
-        # A git failure (stash list/drop/store), not a coordination refusal: exit 1, and the
-        # warning leads the prose, ahead of the merge summary.
-        return O.failed("sync", f"STASH NOT CLEANED UP: {r.stash_note}\n{text}", **data)
+    if r.left_over:
+        text += f"\nYour uncommitted work is back, but {r.left_over}."
+    if r.kept_copy:
+        text += _kept(r, cfg.worktree.salvage_keep_days)
     if r.status in ("refused", "conflict"):
         return O.refused("sync", text, **data)
     if r.status in ("unknown", "current"):
         return O.nothing("sync", text, **data)
     return O.ok("sync", text=text, **data)
+
+
+#: the files an answer names before it only counts them
+_SHOWN = 20
+
+
+def _named(files: list[str]) -> str:
+    more = f"\n  and {len(files) - _SHOWN} more" if len(files) > _SHOWN else ""
+    return "".join(f"\n  {p}" for p in files[:_SHOWN]) + more
+
+
+def _kept(r: BS.SyncResult, days: int) -> str:
+    """Where the uncommitted work is that did not go back as it was, and what to do with it."""
+    text = ""
+    if r.kept_files:
+        text += (
+            "\nNOT PUT BACK: your uncommitted work on these files, which changed here meanwhile, do "
+            "not merge, or could not be staged again. The tree has the other version, or yours "
+            f"without what was staged:{_named(r.kept_files)}\nTake over from "
+            f"{r.kept_copy} what is still needed: `files/` as it was in the tree, `staged/` what "
+            "was staged, `met/` what was written to the tree's version meanwhile; one that is in "
+            "none of them you had deleted."
+        )
+    if r.merged_files:
+        text += (
+            f"\nYour uncommitted work on these files was merged with `{r.base}`'s change without a "
+            f"conflict, so check them:{_named(r.merged_files)}\nAs they were: "
+            f"{r.kept_copy}/files/, and what was staged of them in staged/."
+        )
+    rule = f"; `ddflow cleanup --apply` does it after {days} days" if days else ""
+    return f"{text}\nRemove that folder when you need it no more{rule}."
 
 
 def _unit_tests_need_ci(repo: Path, cfg, st, it, tree: Path) -> bool:
