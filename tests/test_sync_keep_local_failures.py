@@ -440,3 +440,30 @@ def test_an_abort_that_failed_leaves_the_work_in_the_folder(repo, monkeypatch):
     (folder,) = _folders(repo)
     assert out.data["status"] == "conflict" and str(folder) in out.reason
     assert (folder / "files/README.md").read_text() == "mine\n"
+
+
+def test_what_an_open_handle_writes_to_the_version_that_makes_room_is_kept(repo, monkeypatch):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    target, move, place = wt / "README.md", SA._move, SA._place
+    was = target.read_text()
+    target.write_text("mine\n")
+    handles = []
+
+    def moved(src, dst):
+        if "met" in dst.parts:
+            handles.append(src.open("a"))
+        move(src, dst)
+
+    def placed(source, at):
+        place(source, at)
+        if handles and at == target:
+            handles[0].write("newer\n")
+            handles[0].close()
+
+    monkeypatch.setattr(SA, "_move", moved)
+    monkeypatch.setattr(SA, "_place", placed)
+    out = _keep(repo)
+    assert out.data["status"] == "merged" and out.data["kept_files"] == ["README.md"]
+    assert target.read_text() == "mine\n" and "met/" in out.data["text"]
+    assert (_folders(repo)[0] / "met/README.md").read_text() == was + "newer\n"

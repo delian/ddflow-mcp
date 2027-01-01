@@ -527,10 +527,15 @@ def _put(folder: Path, tree: Path, path: str, source: Path | None, expected: Blo
                 raise _Conflict
         if source is not None:
             _place(source, at)
+        # a program that had it open may have written to it since: then it stays in `met/`. What is
+        # written between this look and the removal is lost, as when git itself replaces a file
+        late = expected is not None and _on_disk(met, tree, path) != expected
     except (OSError, G.GitError) as exc:
         if _is_there(met) and not _is_there(at):
             _place(met, at)
         raise _Conflict from exc
+    if late:
+        raise _Conflict
     _discard(folder / "met", path)
     _drop_empty(at.parent, tree)
 

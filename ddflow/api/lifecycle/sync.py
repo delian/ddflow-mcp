@@ -167,7 +167,8 @@ def _kept(r: BS.SyncResult, days: int) -> str:
             "not merge, or could not be staged again. The tree has the other version, or yours "
             f"without what was staged:{_named(r.kept_files)}\nTake over from "
             f"{r.kept_copy} what is still needed: `files/` as it was in the tree, `staged/` what "
-            "was staged; one that is in neither you had deleted."
+            "was staged, `met/` what was written to the tree's version meanwhile; one that is in "
+            "none of them you had deleted."
         )
     if r.merged_files:
         text += (
