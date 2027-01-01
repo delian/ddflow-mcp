@@ -3,8 +3,8 @@
 
 A refusal has a short id made of what was refused and why, so equal ones are one. It is settled when
 the lane files or matches a bug that names it (by the id, or in its own words: the refused command,
-or a stretch of the reason), files a task with the id, or writes a note with the id that says why it
-was right. Pure: a function of the log and of what the store kept."""
+or a stretch of the reason), files a task with the id, or writes a note that names the id, which says why
+it was right. Pure: a function of the log and of what the store kept."""
 
 from __future__ import annotations
 
@@ -25,10 +25,14 @@ _FILED = {"bug.found": "filed as", "task.added": "filed as", "record.extended": 
 WORDS = 8
 _RID = re.compile(r"\bRF[0-9a-fA-F]{8}\b")
 _SECTION = re.compile(
-    rf"(?m)(?:^|(?<=[\n;.,:]))[ \t]*(?:[-*][ \t]+)?"
-    rf"(?P<ids>{_RID.pattern}(?:(?:[ \t]+|[ \t]*,[ \t]*(?:\r?\n[ \t]*)?)"
+    rf"(?m)(?:^|(?<=[\n;.,:])|(?<=and ))[ \t]*(?:[-*][ \t]+)?"
+    rf"(?P<ids>{_RID.pattern}(?:(?:[ \t]+and[ \t]+|[ \t]+|[ \t]*,[ \t]*(?:\r?\n[ \t]*)?)"
     rf"{_RID.pattern})*)[ \t]*:"
 )
+_JOINS = re.compile(r"\band\s*\Z")
+_WORD = re.compile(r"[^\W\d_]+")
+#: Where one sentence of a note ends and the next begins.
+_SENTENCE = re.compile(r"[ \t]*\n+[ \t]*|(?<=[.!?])[ \t]+(?=[A-Z])")
 _HOOK = "the forbidden-commands hook"
 #: Who wrote a guard's note, when it is not the hook of a harness.
 _GUARDS = {"lane-plugin": "the lane's plugin", "runner": "the test-runner guard"}
@@ -92,8 +96,12 @@ class _Record:
     def settles(self, r: Refused) -> str:
         """How it settles ``r``, "" when it does not."""
         if self.kind == "session.note":
-            why = _reason(self.text, r.id) if r.id in self.text else ""
-            return f"the lane's reason: {why}" if why else ""
+            if r.id not in self.text or not _says(self.text):
+                return ""  # a note of bare ids gives no reason
+            if why := _reason(self.text, r.id):
+                return f"the lane's reason: {why}"
+            said = _mention(self.text, r.id)
+            return f"the lane's reason: {said}" if _says(said) else "named in a note of the lane"
         own_words = self.kind != "task.added" and names(self.text, r)
         return f"{_FILED[self.kind]} {self.id}" if own_words or r.id in self.text else ""
 
@@ -123,7 +131,9 @@ def settled(found: list[Refused], events: Iterable[Any], inside: Inside) -> list
             one[r.id] = r
     records = _records(events, inside) if one else []
     for r in one.values():
-        r.settled = next((how for x in records if (how := x.settles(r))), "")
+        # a note with a section for it says more than one that only names it
+        told = [x for x in records if x.kind != "session.note" or _reason(x.text, r.id)]
+        r.settled = next((how for x in (*told, *records) if (how := x.settles(r))), "")
     return list(one.values())
 
 
@@ -141,6 +151,16 @@ def names(text: str, r: Refused) -> bool:
     return any(" ".join(why[i : i + WORDS]) in said for i in range(len(why) - WORDS + 1))
 
 
+def _says(text: str) -> bool:
+    """Whether ``text`` holds a word besides refusal ids: not "and"/"or", a bullet or a number."""
+    return any(w.lower() not in ("and", "or") for w in _WORD.findall(_RID.sub(" ", text)))
+
+
+def _mention(text: str, rid: str) -> str:
+    """The sentences that name ``rid``, as written."""
+    return " ".join(" ".join(s.split()) for s in _SENTENCE.split(text) if rid in s)
+
+
 def _reason(text: str, rid: str) -> str:
     """Every section addressed to ``rid``, with its id intact; mentions are not sections."""
     marks = list(_SECTION.finditer(text))
@@ -152,6 +172,9 @@ def _reason(text: str, rid: str) -> str:
         end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
         segment = " ".join(text[own.start("ids") : end].split())
         reason = segment[len(heading) :].strip(" ;:-,.")
+        # "A: x and B: y": an "and" right before the next heading belongs to neither
+        if i + 1 < len(marks) and _JOINS.search(text, 0, end):
+            reason = reason.removesuffix(" and").rstrip(" ;:-,.")
         if reason:
             parts.append(f"{rid}: {reason}")
     return "; ".join(parts)
