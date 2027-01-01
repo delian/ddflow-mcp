@@ -63,6 +63,12 @@ def _files(report: D.DriftReport, spec: Iterable[str]) -> list[str]:
     return list(seen)
 
 
+def _commits_of(report: D.DriftReport, spec: Iterable[str]) -> int:
+    """How many of the relevant commits touch a file of ``spec``, what `ddflow sync` counts too."""
+    spec = list(spec)
+    return sum(any(inside(p, g) for p in c.paths for g in spec) for c in report.relevant)
+
+
 def text_of(
     report: D.DriftReport, spec: Iterable[str], *, notify: str, relevant_commits: int
 ) -> str:
@@ -70,17 +76,20 @@ def text_of(
     if notify == "off" or not report.behind or not (report.code_behind or report.rules):
         return ""  # nothing behind, or only the event log moved
     rel = len(report.relevant)
+    mine = _commits_of(report, spec)
     if notify == "relevant" and not report.rules and rel < max(1, relevant_commits):
         return ""
     n = len(report.commits) or report.behind  # since the last notice, when it was measured so
     base = report.base
     head = f"{base} moved: {n} commit{'s' if n != 1 else ''}"
-    if rel:
+    if mine:
         names = _files(report, spec)
         shown = ", ".join(names[:NAMED]) + (f" +{len(names) - NAMED}" if len(names) > NAMED else "")
-        head += f", {rel} touch{'' if rel != 1 else 'es'} your files" + (
+        head += f", {mine} touch{'' if mine != 1 else 'es'} your files" + (
             f" ({shown})" if shown else ""
         )
+    elif rel:  # the pin files every item shares: `ddflow sync` settles them itself
+        head += f", none of your files; {rel} re-record{'' if rel != 1 else 's'} generated files"
     elif report.code_behind:
         head += f", {report.code_behind} touch code, none of your files"
     if report.rules:
@@ -124,9 +133,14 @@ def line(
         told = state.get(_key(surface, tree), "")
         if once and tip and tip == told:
             return ""
-        report = _measure(repo, tree, base, cfg, item_globs, since=told or None)
+        changed = CH.changed_paths(tree, base, tip="HEAD", include=("committed",)) or []
+        shared = set(pin_files(repo, cfg))  # re-recorded by every item: nobody's own
+        report = _measure(repo, tree, base, cfg, item_globs, changed, since=told or None)
         text = text_of(
-            report, item_globs, notify=cfg.sync.notify, relevant_commits=cfg.sync.relevant_commits
+            report,
+            [*item_globs, *(p for p in changed if p not in shared)],
+            notify=cfg.sync.notify,
+            relevant_commits=cfg.sync.relevant_commits,
         )
         said, remember = decide(text, tip, told) if once else (text, False)
         if remember:
@@ -150,9 +164,8 @@ def for_tree(repo: Path, here: Path, surface: str, *, cfg: Config | None = None)
 
 
 def _measure(
-    repo: Path, tree: Path, base: str, cfg: Config, globs: Iterable[str], since
+    repo: Path, tree: Path, base: str, cfg: Config, globs: Iterable[str], diff: list[str], since
 ) -> D.DriftReport:
-    diff = CH.changed_paths(tree, base, tip="HEAD", include=("committed",)) or []
     return D.measure(
         repo, tree, base, since=since, cfg=cfg, rulebooks=rulebooks(), globs=list(globs),
         pin_files=pin_files(repo, cfg), diff_paths=diff,

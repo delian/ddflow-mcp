@@ -6,6 +6,9 @@ and no word of it comes from the model."""
 
 from __future__ import annotations
 
+import contextlib
+import re
+import shlex
 from collections import Counter
 from collections.abc import Callable, Iterable
 from itertools import groupby
@@ -16,6 +19,7 @@ from ..core.outcome import NOTHING
 from . import refusals as RF
 from . import refusals_open as RO
 from .approvals.question import record_of
+from .swarm.write_place import TREES
 
 #: What the log cannot hold, whatever was recorded: said in every report, so its silence on them is
 #: not read as "none".
@@ -27,6 +31,11 @@ NOT_KEPT = (
     "commands that ddflow itself refused {since}: they are kept in a file of the lane's machine, and "
     "those of the forbidden-commands hook in the log"
 )
+
+BEFORE = "before the claim"
+#: The events after which an item is no longer its holder's.
+_GIVEN_BACK = ("lease.released", "item.completed", "item.abandoned")
+_IN_WORKTREE = re.compile(re.escape(TREES) + r"/([^/\s]+)")
 
 ON_THE_MACHINE = "`ddflow report` on the lane's machine lists them"
 
@@ -127,6 +136,72 @@ def refused(repo: Any, events: Any, start: str, inside: RO.Inside) -> tuple[list
     return rows, NOT_KEPT.format(since=" and ".join(gaps)) if gaps else ""
 
 
+def _words(line: str) -> list[str]:
+    """The words of a line that may have been cut inside a quote: that one stays one word."""
+    for end in ("", "'", '"'):
+        with contextlib.suppress(ValueError):
+            return shlex.split(line + end)
+    return []
+
+
+def _about(command: str, known: dict[str, str]) -> str:
+    """The item a refused line is about, "" when it names none: the first word that is an item, or a
+    bug with a fix task (``known``: id -> item); the `id` or `item` of a tool call; the worktree of
+    a blocked edit. A text that mentions an item is not about it."""
+    if not command.startswith("ddflow"):
+        words = _IN_WORKTREE.findall(command)
+    elif command.startswith("ddflow_"):  # its arguments are not quoted
+        words = [w.partition("=")[2] for w in command.split() if w.startswith(("id=", "item="))]
+    else:
+        words = _words(command)
+    return next((known[w] for w in words if w in known), "")
+
+
+def _free_since(events: Iterable[Any], who: str, start: str) -> str | None:
+    """Since when ``who`` held no item at ``start``: "" for ever, None when it held one."""
+    held: set[str] = set()
+    since = ""
+    for ev in events:
+        if ev.ts >= start:
+            continue
+        if ev.kind == "lease.acquired" and ev.data.get("holder") == who:
+            held.add(ev.subject)
+        elif ev.kind in _GIVEN_BACK and ev.subject in held:
+            if ev.data.get("holder", who) == who:
+                held.remove(ev.subject)
+                since = ev.ts
+    return None if held else since
+
+
+def refused_before(
+    repo: Any, events: Any, st: Any, item_id: str, who: str, inside: RO.Inside
+) -> list[RO.Refused]:
+    """What was refused of ``who`` before its first claim of the item, and is of no other item: the
+    commands that name it, and the edits that were blocked while ``who`` held nothing. A record of
+    that time or of the run (``inside``) settles one."""
+    claims = (ev for ev in events if ev.kind == "lease.acquired" and ev.subject == item_id)
+    start = next((ev.ts for ev in claims if ev.data.get("holder") == who), "")
+    if not start:
+        return []
+    known = {b.id: b.fix_task for b in st.bugs.values() if b.fix_task} | {i: i for i in st.items}
+    free = _free_since(events, who, start)
+
+    def early(ts: str, agent: str) -> bool:
+        return agent == who and ts < start
+
+    def mine(r: RF.Refusal) -> bool:
+        if r.outcome == RF.DRAFTED:
+            return False
+        about = _about(r.command, known)
+        edit = not r.command.startswith("ddflow")
+        return about == item_id or (not about and edit and free is not None and r.at > free)
+
+    kept = RF.store(repo).read()
+    rows = [r for r in RO.of_guards(events, early) if _about(r.command, known) == item_id]
+    rows += RO.of_ddflow(filter(mine, kept.rows if kept else ()), early)
+    return RO.settled(rows, events, lambda ts, agent: early(ts, agent) or inside(ts, agent))
+
+
 def tell(rows: Iterable[RO.Refused]) -> list[str]:
     """Each refusal with its id, what settled it and how often it came."""
     out = []
@@ -149,8 +224,9 @@ def commands(rows: Iterable[RO.Refused]) -> int:
     return sum(r.times for r in rows if not r.draft)
 
 
-def number(rows: list[RO.Refused]) -> str:
-    """What a report that goes into the log says of the refusals kept on the machine."""
+def number(rows: list[RO.Refused], before: Iterable[RO.Refused] = ()) -> str:
+    """What a report that goes into the log says of the refusals kept on the machine: those of the
+    run, and those ``before`` the claim."""
     here = [r for r in rows if r.kept_here and not r.draft]
     drafts = sum(r.times for r in rows if r.kept_here and r.draft and not r.settled)
     said = []
@@ -158,6 +234,8 @@ def number(rows: list[RO.Refused]) -> str:
         many, still = sum(r.times for r in here), sum(r.times for r in here if not r.settled)
         ends = f", {still} not settled" if still else ""
         said.append(f"{many} command(s) that ddflow refused{ends}")
+    if early := commands(r for r in before if r.kept_here):
+        said.append(f"{early} command(s) that ddflow refused {BEFORE}")
     if drafts:
         said.append(f"{drafts} draft(s) of a bug never filed")
     return f"{' and '.join(said)}: {ON_THE_MACHINE}" if said else ""
