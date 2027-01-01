@@ -349,3 +349,62 @@ def test_dockerfile_base_images_carry_a_digest() -> None:
         if m.group(2):  # a stage name counts only AFTER its own FROM line is judged
             stages.add(m.group(2).lower())
     assert not bad, "\n".join(bad)
+
+
+PUBLISH = yaml.safe_load((ROOT / ".github" / "workflows" / "publish.yml").read_text("utf-8"))
+#: Every test run of the release job, as it stands there. A new one is added here on purpose: the
+#: whole suite, however it is written, takes far longer there than the 6 hours GitHub gives a job.
+RELEASE_TESTS = [
+    "uv run pytest tests/test_registry_ownership.py tests/test_registry_manifest_rules.py -q",
+    "uv run pytest tests/test_scenarios.py -m slow -q --timeout=1800",
+    "uv run pytest tests/compat -m slow -q --timeout=1800",
+]
+
+
+def _scripts(job: str) -> str:
+    """What a job of the publish workflow runs, without the comments."""
+    lines = [
+        ln for step in PUBLISH["jobs"][job]["steps"] for ln in step.get("run", "").splitlines()
+    ]
+    return "\n".join(ln.strip() for ln in lines if not ln.strip().startswith("#"))
+
+
+def test_the_release_job_ends_within_githubs_limit():
+    """B-github-runs-whole-suite-beyond-job-limit."""
+    assert [ln for ln in _scripts("verify").splitlines() if "pytest" in ln] == RELEASE_TESTS
+    assert not re.search(
+        r"\b(unittest|tox|nox|pre-commit)\b|ddflow (ci|gate) run", _scripts("verify")
+    )
+    limit = PUBLISH["jobs"]["verify"]["timeout-minutes"]
+    assert limit < 360, "a hang must fail by name, before GitHub's own limit"
+
+
+@pytest.mark.parametrize(
+    ("job", "check"),
+    [
+        ("gate", "scripts/render_server_json.py --check"),
+        ("gate", "scripts/release_impact.py check"),
+        ("verify", "uv run ddflow version lint"),
+        ("verify", "scripts/ci/build-probe.sh"),
+        ("verify", "scripts/ci/upgrade-dry-run --previous-release --build-old"),
+        ("pypi", 'test "$tag" = "$decl"'),
+        ("pypi", "OCI identifiers not tagged"),
+        ("docker", '"serverInfo"'),
+    ],
+)
+def test_every_other_release_check_stays(job, check):
+    assert check in _scripts(job)
+
+
+def test_no_step_of_the_release_job_can_be_skipped_or_fail_unheard():
+    for step in PUBLISH["jobs"]["verify"]["steps"]:
+        assert not {"if", "continue-on-error"} & set(step), step
+
+
+def test_the_suite_that_left_the_release_job_runs_before_a_push():
+    """With the probe that installs the wheel, which the suite did there too."""
+    hooks = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text("utf-8"))
+    found = {hook["id"]: hook for repo in hooks["repos"] for hook in repo["hooks"]}
+    assert hooks["default_stages"] == ["pre-push"]
+    for hook, runs in (("tests", "uv run pytest tests/"), ("build-probe", "build-probe.sh")):
+        assert runs in found[hook]["entry"] and "stages" not in found[hook], hook
