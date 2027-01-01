@@ -974,4 +974,3 @@ files = [
 # main while this ratchet was on its way there: "path" = "reason".
 [about_installing]
 "tests/test_agent_brief_suite_rule.py" = "Reached main (68801c8cc4, fix-B35539e4ce2) while this ratchet was in review; not about installing: move it to the shared helper and delete this line."
-"tests/test_adopt_mcp_setup_launch.py" = "About what ddflow_setup writes: the tests call the tool itself."
