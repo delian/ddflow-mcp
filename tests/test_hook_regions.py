@@ -56,7 +56,7 @@ OLD_LINES = [
     'exec "/usr/bin/python3" -m ddflow hooks check-commit "$@"',
     'exec "/opt/ddflow" hooks check-commit "$@"',
     'PYTHONPATH="/src" exec "/usr/bin/python3" -m ddflow hooks check-commit "$@"',
-    'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo no >&2; exit 0; fi',
+    'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo \'ddflow: not found (the launcher recorded in this hook no longer exists and none is on PATH), so this check was skipped. Install ddflow, then run: ddflow hooks install\' >&2; exit 0; fi',
 ]
 
 
@@ -118,6 +118,9 @@ def test_a_persons_own_call_of_the_check_still_runs_what_follows_it(repo):
         'if [ -x "/opt/ddflow" ] && make mine; then exec "/opt/ddflow" hooks check-commit "$@"; else echo no >&2; exit 0; fi',
         'if [ -x "/opt/ddflow" ]; then A=$(make mine) exec "/opt/ddflow" hooks check-commit "$@"; else echo no >&2; exit 0; fi',
         'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo $(make mine) >&2; exit 0; fi',
+        'PYTHONWARNINGS=error exec "/opt/ddflow" hooks check-commit "$@"',
+        'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo gone >&2; exit 0; fi',
+        'if [ -x "/opt/ddflow" ]; then exec "/opt/ddflow" hooks check-commit "$@"; else echo \'call Ann\' >&2; exit 0; fi',
         'PYTHONPATH="$(make mine)" exec "/opt/ddflow" hooks check-commit "$@"',
     ],
 )
