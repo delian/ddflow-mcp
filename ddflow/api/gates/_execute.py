@@ -15,6 +15,7 @@ from ...services import gates as G
 from ...services import leasekeep as LK
 from ...services import testselect as TS
 from ...services.gates import deferred_outcome as DO
+from ...services.gates import handover as HO
 from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
 from ...services.gates.branch_held import off_branch
@@ -324,7 +325,8 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     started_at,
 ):
     """The started run: the command, its flake accounting and its recorded outcome.
-    ``(outcome, evidence, reason)``, or the refusal when the run was superseded."""
+    ``(outcome, evidence, reason)``, or the refusal when the run was superseded. A result a
+    newer ddflow must record is handed to it (`services.gates.handover`)."""
     keeper = _lease_keeper(log, cfg, it)
     ran_in = ran_in_evidence(repo, it, cwd)  # taken before the run: a branch moving meanwhile
     edited = _refresh_local_files(repo, cfg, cwd)
@@ -344,19 +346,40 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
             env=_nested_ci_caller_env(g, agent, caller),
         )
 
-    with tmp_scope.scope_for(repo, caller):
-        result, ev = run_watching_git(
-            gdef,
-            cwd,
-            lambda: run_resolved(gdef, keep_output=G.run_log_writer(repo, item, gate)),
+    if (held := HO.taken_up(log, repo, item, gate)) is None:
+        with tmp_scope.scope_for(repo, caller):
+            result, ev = run_watching_git(
+                gdef,
+                cwd,
+                lambda: run_resolved(gdef, keep_output=G.run_log_writer(repo, item, gate)),
+            )
+        if scope is not None:
+            ev.update(scope.evidence())
+        if edited:  # the run read a tool config that no longer matches the primary's
+            ev["local_files_differ"] = edited
+        ev["started_tree_sha"] = started_on
+        ev["ran_in"] = ran_in
+        ev.update(KF.child_kill_evidence(cfg, ev))
+        HO.keep(repo, item, gate, log.agent_id, HO.Kept(result, ev, started_on, started_at))
+    else:
+        result, ev, started_on, started_at = held
+        ran_in = ev.get("ran_in") or {}
+    finished = (log, cfg, repo, agent, it, item, gate, gdef, gates, cwd, scope, forced)
+    try:
+        done = _record_run(
+            *finished, rerun_failed, run_resolved, started_on, started_at, result, ev, ran_in
         )
-    if scope is not None:
-        ev.update(scope.evidence())
-    if edited:  # the run read a tool config that no longer matches the primary's
-        ev["local_files_differ"] = edited
-    ev["started_tree_sha"] = started_on
-    ev["ran_in"] = ran_in
-    ev.update(KF.child_kill_evidence(cfg, ev))
+    except HO.SkewRefused as refused:
+        return HO.hand_over(repo, item, gate, log.agent_id, refused)
+    HO.drop(repo, item, gate, log.agent_id)
+    return done
+
+
+def _record_run(  # noqa: PLR0913, PLR0917 -- what `_execute` holds when the command has ended
+    log, cfg, repo, agent, it, item, gate, gdef, gates, cwd, scope, forced, rerun_failed,
+    run_resolved, started_on, started_at, result, ev, ran_in,
+):  # fmt: skip
+    """Judge a finished run and record it."""
     stale = _superseded_run(repo, agent, item, gate, started_on, started_at, cwd, result, ev)
     if stale:
         return O.refused("gate.run", stale, id=item, gate=gate, outcome="", evidence=ev)
