@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 
+from _templates import installed_project
 from conftest import pass_pipeline, run_cli
 
 from ddflow.core.model import fold
@@ -19,7 +20,7 @@ def _commit(tree: Path, message: str) -> None:
 
 
 def _merged_fix(repo: Path) -> str:
-    run_cli(repo, "init")
+    installed_project(repo)
     (repo / "src.py").write_text("def f():\n    return 1\n")
     run_cli(repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest -q")
     _commit(repo, "unfixed source")

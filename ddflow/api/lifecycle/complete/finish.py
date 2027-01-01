@@ -64,6 +64,21 @@ from .dispose import _dispose
 from .sha import _invalid_sha_outcome, _validated_completion_sha
 
 
+def _preview_regression_closure(v, regression_tests: list[str]) -> None:
+    """Lift only the open-bug blocker for a check; its proof still needs a completion."""
+    named = [test.strip() for test in regression_tests if test.strip()]
+    if not named:
+        return
+    remaining = [b for b in v.blockers if not b.startswith(CM.OPEN_BUG_BLOCKER)]
+    if len(remaining) == len(v.blockers):
+        return
+    v.blockers = remaining
+    v.warnings.append(
+        f"--regression-test {', '.join(named)} lifts the open-bug blocker for this check; "
+        "the test's pre-fix failure and passing fixed run will be proven at completion."
+    )
+
+
 def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.Outcome:
     """The `--check` answer (B7372065218): the completion's verdict, read-only.
 
@@ -226,7 +241,7 @@ def complete(  # noqa: PLR0911, PLR0912, PLR0913, C901 -- one keyword per comple
     hard = _failed_review(repo, cfg, st, item, v, umbrella)
     hard += CM._own_branch_unmerged(st, cfg, it, repo)
     if check:
-        CM.preview_regression_closure(v, tests)
+        _preview_regression_closure(v, tests)
         return _check_report(
             item, v, hard + [_held_refusal(item, held)] * bool(held), it, agent, cfg
         )
