@@ -25,8 +25,7 @@ from ...adapters import toml as TOML
 SOURCE = "ddflow"
 #: One file per raise, so parallel changes never conflict.
 RAISES = "tests/code_size_raises"
-#: Bytes a raise may be above the growth: a line taken out later needs no new number. A constant, as the
-#: two above: this guard is a check of ddflow's own repository, which no other project runs.
+#: Bytes a raise may be above the growth; a constant, since only this repository runs the guard.
 MARGIN = 200
 
 
