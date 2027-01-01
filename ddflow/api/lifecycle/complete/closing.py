@@ -61,16 +61,22 @@ def _already_completed(it, pending, closing) -> O.Outcome:
     return O.nothing("item.completed", why, id=it.id)
 
 
+def _finish_cut_off(repo: Path, log, cfg, item: str, agent: str) -> None:
+    """Under `_record_lock`: what a completion cut off after its record left undone (its
+    lease, its follow-ups, its report); each does nothing when already done."""
+    st = fold(log.read_all(), strict=False)
+    it = st.items[item]
+    if it.lease is not None and it.lease.holder == log.agent_id:
+        L.release(log, item, note="completed")
+    SF.settle_completed(log, st, cfg, item)
+    keep_report(repo, item, agent=agent)
+
+
 def _repeat_completion(repo: Path, log, cfg, item: str, agent: str, pending, closing) -> O.Outcome:
-    """A repeat finishes what a completion cut off after its record left undone (its lease,
-    its follow-ups, its report); each does nothing when already done."""
+    """A repeat finds the item done: finish what was left undone and say so."""
     with _record_lock(repo, item):
-        st = fold(log.read_all(), strict=False)
-        it = st.items[item]
-        if it.lease is not None and it.lease.holder == log.agent_id:
-            L.release(log, item, note="completed")
-        SF.settle_completed(log, st, cfg, item)
-        keep_report(repo, item, agent=agent)
+        _finish_cut_off(repo, log, cfg, item, agent)
+        it = fold(log.read_all(), strict=False).items[item]
     return _already_completed(it, pending, closing)
 
 

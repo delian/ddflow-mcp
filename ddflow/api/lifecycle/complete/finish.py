@@ -47,6 +47,7 @@ from .closing import (
     _already_completed,
     _close_arg_refusal,
     _close_bugs,
+    _finish_cut_off,
     _phase_end_self_assessment,
     _record_lock,
     _repeat_completion,
@@ -302,6 +303,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     # Two calls at once must not both record: the state is read again under the item's lock.
     with _record_lock(repo, item):
         if fold(log.read_all(), strict=False).items[item].state == DONE:
+            _finish_cut_off(repo, log, cfg, item, agent)
             return _already_completed(it, pending, closing)
         record_terminal(
             log,
