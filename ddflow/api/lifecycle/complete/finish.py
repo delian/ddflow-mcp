@@ -11,8 +11,6 @@ from ....core import outcome as O
 from ....core.events import parse_changelog
 from ....core.model import DONE
 from ....services import completion as CM
-from ....services import gate_accept as GA
-from ....services import identity as ID
 from ....services import leases as L
 from ....services import ledger as LG
 from ....services import phase_release as PR
@@ -37,14 +35,22 @@ from ..heartbeat import _commit_events, _inbox, _waiters
 from ..merge_pins import landed_unapproved
 from ..planning import plan_for
 from .approval import (
-    _ask_hint,
     _auto_complete_unavailable,
     _only_unavailable,
     _override_by_approval,
     _person_force,
     _spend_deferred,
 )
-from .checks import _failed_review, _na_map, _phase_suite, _refuted_extra, _umbrella_children
+from .checks import (
+    _closing_tail,
+    _failed_review,
+    _held_refusal,
+    _na_map,
+    _others_lease,
+    _phase_suite,
+    _refuted_extra,
+    _umbrella_children,
+)
 from .closing import (
     _already_completed,
     _close_arg_refusal,
@@ -56,34 +62,6 @@ from .closing import (
 )
 from .dispose import _dispose
 from .sha import _invalid_sha_outcome, _validated_completion_sha
-
-
-def _closing_tail(hard: bool, agent: str, it, gates: list[str], cfg=None) -> str:
-    """The close after the blockers: what lifts them. `gate_accept.person_only` names the route
-    for a person-only baseline-red partial ("Do NOT request an approval: ... `ddflow approve`"),
-    so the agent `_ask_hint` tail ("ask the operator to override these in chat") is dropped when
-    one of the unmet gates is that one (B-complete-refusal-contradicts-approval-advice)."""
-    if hard:
-        return "--force does not lift the review-gate blocker above."
-    if any(GA.person_only(it, g, cfg) for g in gates):
-        return "--force overrides, and the override is recorded."
-    return "--force overrides, and the override is recorded." + _ask_hint(agent)
-
-
-def _held_refusal(item: str, holder: str) -> str:
-    return (
-        f"cannot complete {item}: it is leased by {holder} and the lease is live; completing "
-        "releases their lease. Ask them, wait for the lease to lapse, or release it first."
-    )
-
-
-def _others_lease(log, cfg, item: str, agent: str) -> str:
-    """The holder of a live lease on ``item`` that completing would end and that is not the
-    caller's to end: another clone's, or, for an agent, a peer's of this clone. "" otherwise."""
-    held = L.foreign_live_lease(log, cfg, item)
-    if held is None and ID.is_agent(agent):
-        held = L.peer_live_lease(log, cfg, item, caller=log.agent_id)
-    return held.holder if held else ""
 
 
 def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.Outcome:
