@@ -13,7 +13,7 @@ from test_stop_protocol import AGENT, OTHER, _as, _item, _kinds
 from test_stop_protocol_stop import _ready_to_land
 from test_write_single_load import Cost
 
-from ddflow.api import refusal_ask
+from ddflow.api import lifecycle, refusal_ask
 from ddflow.core.model import fold
 from ddflow.services import ledger
 
@@ -103,3 +103,15 @@ def test_an_item_completed_since_the_load_is_not_completed_twice(repo, ready, mo
     code, _data, text = _here(repo, "complete", "T1", "--model", "claude-opus-4")
     assert done == [0] and code == 2 and "already completed" in text, text
     assert _kinds(repo).count("item.completed") == 1
+
+
+def test_a_caller_that_is_no_command_has_one_load_too(repo, ready, monkeypatch):
+    """The merge queue and the MCP server call the functions themselves."""
+    cost = Cost(repo, monkeypatch)
+    out = lifecycle.merge(repo, "T1", agent=AGENT)
+    assert out.exit == 0, out.reason
+    assert (cost.reads, cost.folds, cost.locked) == (1, 1, 0)
+    monkeypatch.setattr(ledger, "fold", fold)  # of the item's own events, not of the log
+    out = lifecycle.complete(repo, "T1", agent=AGENT, model="claude-opus-4")
+    assert out.exit == 0, out.reason
+    assert (cost.reads, cost.folds, cost.locked) == (2, 2, 0)
