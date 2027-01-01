@@ -27,7 +27,7 @@ from ...schedule_tick import lazy as _schedule_tick
 from .._common import _chore_base, _chore_event, _require
 from ..author import (
     _author_event_identity,
-    _author_model,
+    _item_author,
     _recorded_identity,
     _remember_declared_model,
 )
@@ -188,7 +188,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     # The author is whoever completes; the model it declared at `session start` is its
     # model unless it says otherwise here (B7a5c63e3d2). Both surfaces arrive here, so
     # CLI and MCP default alike -- MCP's `clientInfo` names the harness, not a model.
-    model, model_source = _author_model(st, log.agent_id, model, cfg)
+    model, model_source = _item_author(st, it, log.agent_id, model, cfg)
     recorded, family_only = _recorded_identity(model, model_source, cfg)
     # ONE builder for both outlets -- the caller-facing `base` dict and the durable
     # event spread the SAME dict, so the two cannot drift apart (they once re-derived

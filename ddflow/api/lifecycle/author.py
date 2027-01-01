@@ -46,6 +46,24 @@ def _author_model(st: State, agent: str, model: str, cfg) -> tuple[str, str]:
     return ("", "")
 
 
+def _item_author(st: State, it: Item, agent: str, model: str, cfg) -> tuple[str, str]:
+    """(model, source) `complete` judges ``it`` against. `--model` wins. Else the author the item
+    names (`merge`/`complete --model` recorded it) stands when nothing else says one; when it and
+    the completer's own declaration are of different families, neither is taken by guess and the
+    author is unknown: judged by the completer's, a review of the author's own family would read
+    as independent."""
+    found, source = _author_model(st, agent, model, cfg)
+    if source == "flag" or not it.author_model:
+        return found, source
+    if not found:
+        return it.author_model, "item"
+
+    def family(name: str) -> str:
+        return (G.family_name_of(name, cfg.agent.families) or G.family_of(name, cfg)).lower()
+
+    return (found, source) if family(found) == family(it.author_model) else ("", "")
+
+
 def _recorded_identity(model: str, model_source: str, cfg) -> tuple[str, bool]:
     """(recorded, family_only) for the completion event's author key: the family spelled
     CANONICALLY when the author IS a family (family_only=True), else the model as given.

@@ -65,3 +65,23 @@ def test_a_completer_with_no_session_gets_none_from_the_flag(repo):
     _api(repo)
     state = fold(EventLog(repo, "scanner").read_all(), strict=False)
     assert not [s for s in state.sessions.values() if s.agent == "closer"]
+
+
+UNKNOWN = "the author's model is unknown"
+
+
+def test_a_retry_without_the_flag_judges_the_author_the_item_names(repo):
+    _merged(repo, "T1", "src/T1/a.py")
+    _api(repo)
+    again = LC.complete(repo, "T1", agent="closer")
+    assert again.exit != 0 and UNKNOWN not in again.reason, again.reason
+
+
+def test_a_retry_by_a_lane_of_another_family_is_asked_for_the_author(repo):
+    """Neither the item's named author nor the completer's own model is taken by guess: judged
+    by the completer's, a review of the author's own family would read as independent."""
+    _merged(repo, "T1", "src/T1/a.py")
+    _api(repo)
+    EventLog(repo, "closer").append("session.started", "s1", {"model": OWN})
+    again = LC.complete(repo, "T1", agent="closer")
+    assert again.exit != 0 and UNKNOWN in again.reason, again.reason
