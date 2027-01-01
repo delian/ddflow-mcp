@@ -13,6 +13,7 @@ from helpers import checks_have_commands, git, run_checks
 from test_stop_protocol import AGENT, _as, _claimed, _item
 
 import ddflow.api.review as api
+from ddflow.api.review import delta
 from ddflow.services.gates.rounds import rounds_used
 
 BODY = [f"line_{n} = {n}\n" for n in range(40)]
@@ -148,4 +149,39 @@ def test_a_chunk_of_such_a_round_can_be_run_again(reviewed):
     for _ in range(2):  # the record of the re-run is still one of main's change
         out = reviewed.review(chunks=[1])
         assert "nothing changed" not in out.reason, out.reason
+        assert "came in from the base branch" in reviewed._seen.read_text()
         assert "+line_0 = 100" in reviewed.sent() and reviewed.used() == 1
+
+
+def test_a_change_of_the_items_own_after_such_a_round_is_shown_alone_and_counts(reviewed):
+    config = reviewed.repo / ".ddflow" / "config.toml"
+    config.write_text(config.read_text().replace("max_rounds = 1", "max_rounds = 2"))
+    reviewed.main_changes("line_0 = 100\n")
+    reviewed.review(delta=True)
+    assert reviewed.used() == 1
+    reviewed.main_changes("line_0 = 200\n")
+    with (reviewed.tree / "a.py").open("a") as file:
+        file.write("more = 1\n")
+    git(reviewed.tree, "commit", "-qam", "one more line of the item")
+    reviewed.sent()
+    assert reviewed.review(delta=True).exit == 0
+    sent = reviewed.sent()
+    assert "+more = 1" in sent and "line_0 = 200" not in sent
+    assert (
+        reviewed.used() == 2 and "base_round" not in _item(reviewed.repo).gates["critic"].evidence
+    )
+
+
+def test_a_diff_git_cannot_produce_is_said_and_is_not_nothing_changed(reviewed, monkeypatch):
+    reviewed.main_changes("line_0 = 100\n")
+    real = delta.W.git
+
+    def broken(where, *args, **kw):
+        if args[0] == "diff" and ":(literal)a.py" in args:
+            return real(where, "diff", "no-such-commit", "--")
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(delta.W, "git", broken)
+    out = reviewed.review(delta=True)
+    assert out.exit == 3 and "could not be produced" in out.reason, out.reason
+    assert "nothing changed" not in out.reason and not reviewed.sent()
