@@ -17,7 +17,7 @@ from ddflow.services import claudehooks as CH
 from ddflow.services import enforce as E
 from ddflow.services import legacy as L
 from ddflow.services.adopt import Refused
-from ddflow.services.enforce import command_line
+from ddflow.services.enforce import command_line, oldhook
 
 
 def _hook(repo: Path, name: str = "pre-commit") -> Path:
@@ -295,6 +295,30 @@ def test_a_script_no_shell_can_check_is_given_back_as_it_was(repo, shebang):
     assert hook.read_text() == f"{shebang}\nmine\nmore\n"
 
 
+@pytest.mark.parametrize("installs", [0, 1])
+@pytest.mark.parametrize(
+    ("joins", "code"),
+    [
+        ("true ||", 1),
+        ("false &&", 1),
+        ("true || # why", 1),
+        ("if true; then true ||", 1),
+        ("if true; then false ||\n\n", 1),
+    ],
+)
+def test_what_follows_ddflows_line_is_not_joined_to_what_was_before_it(repo, joins, code, installs):
+    """`lint || <ddflow>` and then a check: without ddflow's line the check must not hang on lint."""
+    hook = _hook(repo)
+    end = "\nfi" if joins.startswith("if") else ""
+    hook.write_text(f"#!/bin/sh\n{joins}\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\necho ran; false{end}\n")
+    for _ in range(installs):
+        E.install(repo)
+    E.uninstall(repo)
+    hook.chmod(0o755)
+    ran = proc.run([str(hook)], cwd=repo, capture_output=True, text=True)
+    assert (ran.stdout, ran.returncode, ran.stderr) == ("ran\n", code, "")
+
+
 def test_ddflows_guard_goes_when_a_person_wrote_below_it(repo):
     """Regression for B-hooks-uninstall-leaves-guard-after-edit."""
     hook = _hook(repo)
@@ -313,8 +337,8 @@ def test_ddflows_guard_goes_when_a_person_wrote_below_it(repo):
 def test_a_persons_own_guard_line_is_not_taken_with_ddflows(repo, whose, below):
     guard = {
         "their own": lambda: "[ $? -eq 0 ] || exit 1\n",
-        "a copy that fits": lambda: E.hooks._guard("#!/bin/sh\nmake check\n"),
-        "a copy from elsewhere": lambda: E.hooks._guard("other"),
+        "a copy that fits": lambda: oldhook.guard("#!/bin/sh\nmake check\n"),
+        "a copy from elsewhere": lambda: oldhook.guard("other"),
     }[whose]()
     mine = f"make check\n{guard}make tidy\n"
     hook = _unmarked(repo, mine)
@@ -325,7 +349,7 @@ def test_a_persons_own_guard_line_is_not_taken_with_ddflows(repo, whose, below):
 
 def test_of_two_guards_the_one_that_fits_goes(repo):
     hook = _unmarked(repo, "false\n")
-    mine = E.hooks._guard("other")
+    mine = oldhook.guard("other")
     hook.write_text(hook.read_text().replace("# ddflow:begin", f"{mine}# ddflow:begin", 1))
     E.uninstall(repo)
     assert hook.read_text() == f"#!/bin/sh\nfalse\n{mine}"
@@ -338,6 +362,7 @@ def test_a_guard_that_cannot_be_shown_to_be_ddflows_stays_and_is_named(repo, bel
     hook.write_text(text.replace("# ddflow:begin", f"{below}# ddflow:begin", 1))
     said = E.uninstall(repo)
     assert "# ddflow:guard " in hook.read_text() and "ddflow:guard" in said
+    assert hook.read_text().endswith(below) and "make other\n" in hook.read_text()
 
 
 def test_a_persons_shebang_stays_as_it_does_beside_a_region(repo):

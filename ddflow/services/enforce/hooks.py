@@ -10,8 +10,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...adapters import proc
-from ...adapters.digest import content_digest
 from ...core import clock
 from ...infra import git as G
 from ...infra import proc as P
@@ -26,6 +24,7 @@ from ...infra.paths import (
 )
 from ..backups import make_backup
 from ..install_info import running_from_source
+from . import oldhook as OLD
 from .precommit import (
     UnreadableYaml,
     _generated_args,
@@ -223,59 +222,6 @@ def _read_hook(hook: Path) -> tuple[str, bool]:
         return raw.decode("utf-8", errors="replace"), False
 
 
-def _generated(name: str) -> re.Pattern[str]:
-    """The line of hook ``name`` that runs its check, for `fullmatch`: each form ddflow wrote before it
-    marked a region, and no later one, which always stands in a region. Each ends the script. All of it
-    is fixed but the paths: a line with anything else in it is a person's."""
-    check = rf'hooks {_CHECK_FOR[name]} "\$@"'
-    path = r'(?:[^"$`]|\$(?![\w({@*#?!$-]))+'  # as it was written in: a `$` that opens nothing is a letter
-
-    def script(at: str) -> str:
-        return rf'exec "{at}" {check}'
-
-    def source(root: str, python: str) -> str:
-        kept = r"\$\{PYTHONPATH:\+:\$PYTHONPATH\}"
-        return rf'PYTHONPATH="{root}{kept}" exec "{python}" -m ddflow {check}'
-
-    notice = re.escape(
-        "'ddflow: not found (the launcher recorded in this hook no longer exists and none is on PATH), "
-        "so this check was skipped. Install ddflow, then run: ddflow hooks install'"
-    )
-    probed = (  # what is run is what was looked for
-        rf'(?:\[ -x "(?P<at>{path}/ddflow)" \]; then {script("(?P=at)")}'
-        rf'|\[ -x "(?P<py>{path})" \] && \[ -f "(?P<root>{path})/ddflow/__init__\.py" \]; '
-        rf"then {source('(?P=root)', '(?P=py)')})"
-    )
-    on_path = f"elif command -v ddflow >/dev/null 2>&1; then exec ddflow {check}"
-    return re.compile(
-        rf"(?:{script(f'{path}/ddflow')}|{source(path, path)}"
-        rf"|if {probed}; {on_path}; else echo {notice} >&2; exit 0; fi)\s*"
-    )
-
-
-_GUARD = "[ $? -eq 0 ] || exit 1  # ddflow:guard "
-
-
-def _guard(above: str) -> str:
-    """Put below a person's last line where that line was the end of the script: ddflow's line comes
-    after it now, and a commit it refused must stay refused. It names what it was put under, so that
-    `_unguarded` can show ddflow wrote it."""
-    sha = content_digest(above, "sha256", length=16)
-    return f"{_GUARD}{sha} (the lines above ended this hook: their answer counts)\n"
-
-
-def _unguarded(head: str) -> tuple[str, str]:
-    """``head``, the lines above the region, without the guard ddflow put there, and what to say of one
-    that stays: only a line that fits what is above it is shown to be ddflow's."""
-    lines = head.splitlines(keepends=True)
-    guards = [n for n, line in enumerate(lines) if line.startswith(_GUARD)]
-    ours = [n for n in guards if lines[n] == _guard("".join(lines[:n]))]
-    if ours:
-        del lines[ours[-1]]
-    stays = "; a `# ddflow:guard` line stays, take it out if you did not write it"
-    return "".join(lines), stays if guards and not ours else ""
-
-
 def _without_region(text: str, name: str) -> tuple[str, str]:
     """(the hook without its region and the guard above it, what to say of a guard that stays); the
     text itself when it has no region. Raises `RegionError` when the markers are broken."""
@@ -283,58 +229,15 @@ def _without_region(text: str, name: str) -> tuple[str, str]:
     head, mark, _ = text.partition(f"# ddflow:begin hooks/{name} ")
     if rest == text or not mark or not rest.startswith(head):
         return rest, ""
-    above, stays = _unguarded(head)
-    return _without(above, rest[len(head) :]), stays
+    above, stays = OLD.unguarded(head)
+    return OLD.without(above, rest[len(head) :]), stays
 
 
 def _around_old(text: str, name: str) -> tuple[str, str, str, bool]:
-    """(shebang, the lines before ddflow's, the lines after, whether ddflow's line that runs the check
-    is there) of a hook written before the region; each line has its line end. Only what ddflow generated is ddflow's, the rest is a person's. Without a generated line the
-    person runs the check, and all goes before: ddflow's line ends the script."""
-    first, _, rest = text.partition("\n")
-    shebang, rest = (first, rest) if first.startswith("#!") else ("#!/bin/sh", text)
-    lines = rest.splitlines(keepends=True)
-    runs_check = _generated(name)
-    at = next((n for n, line in enumerate(lines) if line.rstrip() == HOOK_MARKER), len(lines))
-    generated = any(runs_check.fullmatch(line) for line in lines[at:])
-    template = _hooks()[name][0].splitlines()[2:] if generated else []
-    comments = [x for x in template if x.startswith("#")]
-    before: list[str] = []
-    after: list[str] = []
-    marked = met = False
-    for line in lines:
-        bare = line.rstrip()
-        if not marked and bare == HOOK_MARKER:
-            marked = True
-        elif marked and not met and bare in comments:
-            comments.remove(bare)  # each is ddflow's once, between its marker and its line
-        elif marked and not met and runs_check.fullmatch(line):
-            met = True
-        else:
-            (after if met else before).append(line)
-    return shebang + "\n", *("".join(part) for part in (before, after)), met
-
-
-def _parses(script: str) -> bool:
-    """Whether the shell a hook names takes it, asked with `-n`: nothing of it is run. True as well
-    when there is no such shell to ask."""
-    words = script.partition("\n")[0].removeprefix("#!").split()
-    shell = next((w for w in words if Path(w).name in ("sh", "bash", "dash", "ksh", "zsh")), "")
-    found = shutil.which(shell) if shell else None
-    if not found:
-        return True
-    try:
-        ran = proc.run([found, "-n"], input=script.encode(), capture_output=True, timeout=10)
-    except (OSError, proc.SubprocessError):
-        return True
-    return ran.returncode == 0
-
-
-def _without(before: str, after: str) -> str:
-    """The hook once ddflow's lines between ``before`` and ``after`` are gone. A block of a person's
-    that held nothing else gets a `:`, so the rest still parses and runs."""
-    filled = f"{before}:\n{after}"
-    return filled if not _parses(before + after) and _parses(filled) else before + after
+    template = _hooks()[name][0].splitlines()[2:]
+    return OLD.around(
+        text, HOOK_MARKER, [x for x in template if x.startswith("#")], _CHECK_FOR[name]
+    )
 
 
 def _save_old(repo: Path, hook: Path) -> str:
@@ -359,7 +262,7 @@ def _replace_old(repo: Path, hook: Path, name: str, region: str, existing: str, 
     shebang, before, after, met = _around_old(existing, name)
     if before and not before.endswith("\n"):
         before += "\n"
-    decides = _guard(shebang + before) if before.strip() and not met else ""
+    decides = OLD.guard(shebang + before) if before.strip() and not met else ""
     try:
         saved = _save_old(repo, hook)
     except OSError as exc:
@@ -535,7 +438,7 @@ def uninstall(repo: Path) -> str:
                 out.append(_unsaved(hook, exc))
                 continue
             shebang, before, after, _ = _around_old(text, name)
-            rest = _without(shebang + before, after)
+            rest = OLD.without(shebang + before, after)
         if rest != text and not exact and "\ufffd" in rest:
             # A byte OUTSIDE the region that is not UTF-8: writing `rest` back would turn it
             # into U+FFFD. One inside the region goes with the region.
