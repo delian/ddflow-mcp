@@ -65,7 +65,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "model",
                 help="The AUTHOR's model.",
-                cli_help="the AUTHOR's model, for independence check",
+                cli_help="the model that AUTHORED this item, for the independence check; your own declared model is not changed",
                 default="",
             ),
             Param(

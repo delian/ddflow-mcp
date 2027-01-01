@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ....core.model import ABANDONED, DONE, State, fold
+from ....core.schedule import OPERATOR_GATED
 from ....infra import worktree as W
 from ....services import ci as CI
 from ....services import gates as G
@@ -82,7 +83,7 @@ def _umbrella_children(st: State, it) -> list[str]:
 
     Its work is its sub-tasks', each of which ran its own pipeline (B651a63e574). All of
     them abandoned is not the work finished, and a phase keeps its own close."""
-    if not it.is_work or it.state in (DONE, ABANDONED):
+    if not it.is_work or it.state in (DONE, ABANDONED) or OPERATOR_GATED in it.tags:
         return []
     below = sorted(st.descendants(it.id))
     if not below or st.open_descendants(it.id):

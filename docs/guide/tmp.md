@@ -81,7 +81,9 @@ A lane cleans its own folder. What an ended lane left stays until someone asks:
 
 * **What may go** is what `ddflow work tmp --clean` would remove in the lane's own folder: a pytest run whose
   owner process is gone, a ci scratch tree whose owner is gone, and a run without an owner marker in which
-  nothing changed for `keep_failed_hours`. Every other file of the lane stays.
+  nothing changed for `keep_failed_hours`; such a run stays, too, when the look through it meets a file of another
+  user, which the list names. A run whose owner is gone is not looked through, so there it is not noticed. Every other
+  file of the lane stays.
 * **Only ended lanes.** A lane counts as live while it holds a lease, runs, has a process working in its folder,
   is named in the command of one, or wrote to the event log within `keep_failed_hours`; so does your own. This is
   asked again right before each removal. When it cannot be told, nothing more is removed, the list says why and the

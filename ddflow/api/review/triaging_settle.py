@@ -64,7 +64,9 @@ def _settle_mark(counts: dict[str, int], used: int, cap: int) -> dict[str, Any]:
 
 
 def _record_settled(log, cfg, it, gate: str, evidence: dict[str, Any], by: str) -> None:
-    """Record ``gate`` passed on its settled triage, credited to ``by``, the round's reviewer."""
+    """Record ``gate`` passed on its settled triage, credited to ``by``, the round's reviewer.
+    The tree is the one held now, which triage has compared with the round's content."""
+    evidence = {k: v for k, v in evidence.items() if k != "reviewed_tree"}
     GD.record(log, cfg, it.id, gate, "passed", reason="", evidence=evidence, by=by)
 
 

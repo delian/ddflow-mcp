@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "away-digest"
+why = "After a night away the operator had to put together from several commands what was shipped, what agents were allowed without asking, and what is left (AWY-digest)."
+effect = "`ddflow digest --away` reports on the last away window, or with `--since` on any time: what was shipped and which checks prove nothing, what waits for you, what was decided without you by which rule and how to undo it, health, and what is not done and why."
+impact = "additive"
