@@ -152,15 +152,18 @@ def _words(r: G.GitResult) -> list[str]:
 
 
 def _moved(words: list[str]) -> list[tuple[str, str]]:
-    """The folders that git's list of renames leads from and to, the highest that fit."""
+    """The folders that git's list of renames may lead from and to, each level that fits. More than git
+    itself follows: it asks for the whole folder to be gone."""
     found = []
     for old, new in zip(words[1::3], words[2::3], strict=True):
-        a, b = Path(old).parent, Path(new).parent
-        while a.name and a.name == b.name:
+        a, b, fits = Path(old).parent, Path(new).parent, True
+        while a.name and fits:
+            pair = (f"{a}/", "" if b == Path() else f"{b}/")
+            if pair not in found:
+                found.append(pair)
+            fits = a.name == b.name
             a, b = a.parent, b.parent
-        if a.name and (a, b) not in found:
-            found.append((a, b))
-    return [(f"{a}/", "" if b == Path() else f"{b}/") for a, b in found]
+    return found
 
 
 def _followed(paths: set[str], moved: list[tuple[str, str]]) -> set[str]:

@@ -286,6 +286,36 @@ def test_a_rebase_replays_a_file_that_a_later_commit_takes_back(
     assert at.exists() and at.read_text() == MINE
 
 
+@pytest.mark.parametrize(("old", "new"), [("b", "local/b"), ("local/b", "b"), ("b/c", "local/c")])
+@pytest.mark.parametrize("how", ["merge", "rebase"])
+def test_a_folder_moved_deeper_or_higher_is_followed_too(repo, old, new, how, monkeypatch):
+    for n in range(4):
+        _base_adds(repo, f"{old}/f{n}.txt", f"file {n}\n" * 5)
+    wt = _ignoring(repo)
+    (repo / ".gitignore").write_text("local*\nx.txt\n")
+    _git(repo, "commit", "-qam", "ignore x.txt")
+    here, there = (repo, wt) if how == "merge" else (wt, repo)
+    (here / new).parent.mkdir(exist_ok=True)
+    _git(here, "mv", old, new)
+    _git(here, "commit", "-qm", "moved")
+    _base_adds(there, f"{old}/x.txt")
+    _put(here, f"{new}/x.txt")
+    _git_answers(monkeypatch, 129, "usage: git merge-tree")
+    rev = "ddflow/T1" if how == "merge" else _git(repo, "rev-parse", "HEAD")
+    assert f"{new}/x.txt" in WAY.lost_to(here, rev, rebase=how == "rebase")
+
+
+def test_a_file_renamed_alone_is_found_by_its_new_name(repo, monkeypatch):
+    _base_adds(repo, "a/f.txt", "one\n" * 9)
+    wt = _ignoring(repo)
+    (wt / "local").mkdir()
+    _git(wt, "mv", "a/f.txt", "local/g.txt")
+    _git(wt, "commit", "-qm", "renamed")
+    _put(repo, "local/g.txt")
+    _git_answers(monkeypatch, 129, "usage: git merge-tree")
+    assert WAY.lost_to(repo, "ddflow/T1") == ["local/g.txt"]
+
+
 @pytest.mark.parametrize("how", ["merge", "sync"])
 def test_a_trial_merge_that_fails_is_no_answer(repo, how, monkeypatch):
     wt, at = _renamed_folder(repo, how)
