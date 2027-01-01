@@ -399,6 +399,11 @@ def _is_umbrella(state: State, it: Item) -> bool:
     return bool(state.open_descendants(it.id))
 
 
+#: An item with this tag runs only on the operator's go-ahead, and its run is its own work: its
+#: sub-tasks being done says nothing about it.
+OPERATOR_GATED = "operator-gated"
+
+
 def _settled_umbrella_detail(state: State, it: Item) -> str:
     """Why a task whose sub-tasks are ALL settled is not ready work, or "" when it is not
     one -- nor for a task that is itself done or abandoned. Self-contained (it does not lean
@@ -413,6 +418,12 @@ def _settled_umbrella_detail(state: State, it: Item) -> str:
     below = state.descendants(it.id)
     if not below or state.open_descendants(it.id):
         return ""
+    if OPERATOR_GATED in it.tags:
+        return (
+            "it is operator-gated: its sub-tasks are settled, its own run is not. Once the "
+            f"operator gives the go-ahead: `ddflow claim {it.id} --approval request`, run it "
+            "and record its gates. Do not complete it on its sub-tasks."
+        )
     if any(state.items[i].state == DONE for i in below):
         return (
             f"its sub-tasks are all settled: `ddflow complete {it.id}` records it with them "

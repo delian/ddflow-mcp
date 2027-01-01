@@ -82,6 +82,7 @@ from ._plan import blocking_dependencies as blocking_dependencies
 from ._plan import plan as plan
 from ._plan import plan_context as plan_context
 from ._plan import with_tags as with_tags
+from ._readiness import OPERATOR_GATED as OPERATOR_GATED
 from ._readiness import Blocked as Blocked
 from ._readiness import Plan as Plan
 from ._readiness import Unpickable as Unpickable
