@@ -34,8 +34,8 @@ def _decisions(cfg, st, item: str) -> list[AB.Decision]:
     found = []
     for did in AB.decision_order(applied, pins, operator):
         if (d := st.decisions.get(did)) is not None:
-            old = f"SUPERSEDED by {d.superseded_by}: " if d.superseded_by else ""
-            found.append(AB.Decision(d.id, old + d.title, d.decision, PV.decision_origin(d)))
+            origin = PV.decision_origin(d)
+            found.append(AB.Decision(d.id, d.title, d.decision, origin, d.superseded_by or ""))
     return found
 
 

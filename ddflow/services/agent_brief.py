@@ -44,6 +44,12 @@ class Decision:
     title: str
     text: str
     origin: PV.Origin
+    superseded_by: str = ""
+
+    @property
+    def name(self) -> str:
+        """Its id, and that it is superseded: wherever it is named, so nobody follows an old one."""
+        return f"{self.id} (SUPERSEDED by {self.superseded_by})" if self.superseded_by else self.id
 
 
 @dataclass
@@ -96,7 +102,7 @@ def _titles(decisions: list[Decision]) -> str:
     out = []
     for trust in dict.fromkeys(d.origin.trust for d in decisions):
         lines = "\n".join(
-            f"- {d.id}: {' '.join(d.title.split())}" for d in decisions if d.origin.trust == trust
+            f"- {d.name}: {' '.join(d.title.split())}" for d in decisions if d.origin.trust == trust
         )
         out.append(PV.fence("decision-titles", "", lines, PV.Origin(trust), inline=False))
     return "\n".join(out)
@@ -112,18 +118,22 @@ def _decisions_text(
         f"{len(decisions)} are named. Read one you touch in full: `ddflow decision show ID`; "
         f"`ddflow decision applicable {item}` lists them._",
         "\n".join(
-            "- " + PV.fence("decision", d.id, f"**{d.title}** — {d.text}", d.origin) for d in quoted
+            "- "
+            + PV.fence("decision", d.id, f"**{d.title}** — {d.text}", d.origin)
+            + d.name.removeprefix(d.id)
+            for d in quoted
         ),
         _titles(titled),
-        ", ".join(d.id for d in decisions if d.id not in shown),
+        ", ".join(d.name for d in decisions if d.id not in shown),
     ]
     return "\n\n".join(filter(None, parts))
 
 
 def decisions_block(item: str, decisions: list[Decision], *, room: int, quotes: int) -> str:
     """Every one of ``decisions`` (ranked) by its id at least, "" for none. In ``room`` bytes, as far
-    as it goes: the first ``quotes`` whole, in up to half of it, then the titles of the others. One
-    is quoted whole or not at all; the ids alone may take more than the room."""
+    as it goes: of the first ``quotes`` each that fits whole, in up to half of it, then the titles of
+    the others. One too long is not cut and does not keep the next from being quoted: it has its
+    title. The ids alone may take more than the room."""
     if not decisions:
         return ""
     quoted: list[Decision] = []
