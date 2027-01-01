@@ -206,3 +206,316 @@ def test_dot_root_still_splits_subagents(proj, monkeypatch):
     monkeypatch.chdir(proj)
     rep = TR.build_report(".")
     assert rep["subagents"]["calls"] == 5 and rep["lead"]["calls"] == 2
+
+
+# --- code navigation (NAV-baseline) ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "command, kind",
+    [
+        ("grep -n foo ddflow/a.py", "code"),
+        ("cd /x && sed -n 1,20p ddflow/a.py | head -5", "code"),
+        ("git -C /x show abc:ddflow/a.py", "code"),
+        ("ls ddflow; find . -name '*.py'", "code"),
+        ("timeout 20 rg 'a|b; c' src", "code"),
+        ("for f in a.py b.py; do cat $f; done", "code"),
+        ("cat docs/guide/ci.md", "docs"),
+        ("tail -5 /tmp/run/x.output", "output"),
+        ("grep FAILED .ddflow/local/jobs/a.log", "output"),
+        ("grep -n foo a.py 2>&1 | head -3", "code"),
+        ("command ls src; env X=1 cat a.py >&2", "code"),
+        ("mkdir -p d && n=$(wc -l $(git ls-files)) ; cat a.py || exit 1", "code"),
+        ("x=$(grep foo a.py)", ""),
+        ("cat a.py; pytest -q", "mixed"),
+        ("pytest -q | tail -3", ""),
+        ("ddflow show X | grep state", ""),
+        ("sed -i s/a/b/ a.py", ""),
+        ("cat > a.py <<'E'\ngrep foo a.py\nE", ""),
+        ("python3 - <<'E'\nimport os\nE", ""),
+        ("echo done", ""),
+        ("echo 'it", ""),
+        ("cat 'a.py", "mixed"),
+    ],
+)
+def test_a_shell_command_is_navigation_by_what_it_reads(command, kind):
+    """The first stage of a pipeline decides: `ddflow show X | grep` reads no file."""
+    assert TR.look("Bash", {"command": command}).kind == kind
+
+
+@pytest.mark.parametrize(
+    "name, given, kind, whole",
+    [
+        ("Read", {"file_path": "/x/a.py"}, "code", True),
+        ("Read", {"file_path": "/x/a.py", "offset": 5, "limit": 9}, "code", False),
+        ("Read", {"file_path": "/x/a.md"}, "docs", False),
+        ("Read", {"file_path": "/tmp/x/tasks/b.output"}, "output", False),
+        ("Grep", {"pattern": "x", "path": "src"}, "code", False),
+        ("Glob", {"pattern": "**/*.py"}, "code", False),
+        ("Bash", {"command": "cat a.py"}, "code", True),
+        ("Bash", {"command": "cat a.py | head"}, "code", False),
+        ("Edit", {"file_path": "/x/a.py"}, "", False),
+    ],
+)
+def test_the_tools_of_the_harness_too(name, given, kind, whole):
+    got = TR.look(name, given)
+    assert (got.kind, got.whole) == (kind, whole)
+
+
+def test_a_mixed_command_counts_by_the_part_of_it_that_looks_at_code():
+    given = {"command": "cd /x; cat a.py; grep foo b.py; pytest -q; cat notes.md"}
+    got = TR.look("Bash", given)
+    assert got.kind == "mixed" and got.part == 0.5
+    assert TR.look("Bash", {"command": "cat a.py"}).part == 1
+
+
+def _call(mid, minute, *, name="", given=None, new=0, read=0, out=0):
+    content = (
+        [{"type": "tool_use", "id": "tu_" + mid, "name": name, "input": given}] if name else []
+    )
+    usage = {"input_tokens": 0, "cache_read_input_tokens": read, "output_tokens": out}
+    usage["cache_creation"] = {"ephemeral_5m_input_tokens": new, "ephemeral_1h_input_tokens": 0}
+    message = {"id": mid, "content": content, "usage": usage}
+    return {"type": "assistant", "timestamp": _ts(minute), "message": message}
+
+
+def _nav_file(path, *, first="m", summary=False, day=None):
+    """One code read of 400 tokens, paid once as new (1.25) and twice as old (0.1); then 1000 tokens of
+    a test run, paid once as new."""
+    read = {"file_path": "/x/a.py"}
+    rows = [
+        _call(first + "1", 0, name="Read", given=read, new=1000, out=10),
+        _result(first + "1", 1, "x" * 1600),
+        _call(first + "2", 2, name="Bash", given={"command": "pytest"}, new=500, read=1000),
+        _result(first + "2", 3, "y" * 4000),
+        _call(first + "3", 4, new=1006, read=1500),  # the 1000 tokens of the run and 6 of the call
+        _call(first + "4", 5, new=0, read=2506),
+    ]
+    if summary:
+        rows.insert(
+            4,
+            {
+                "type": "user",
+                "isCompactSummary": True,
+                "timestamp": _ts(3),
+                "message": {"content": "s"},
+            },
+        )
+    _write(path, rows)
+
+
+def _nav(root, **kw):
+    return TR.build_report(root, **kw)["navigation"]
+
+
+def test_navigation_is_charged_what_the_calls_paid_for_it(tmp_path):
+    _nav_file(tmp_path / "lead.jsonl")
+    lead = _nav(tmp_path)["lead"]
+    code = lead["classes"]["code"]
+    assert code["added"] == 400 and code["reads"] == 1
+    asked = len(json.dumps({"file_path": "/x/a.py"})) / 4
+    carried = (400 + asked) * (
+        1.25 + 0.1 + 0.1
+    ) + asked * 5  # new, old, old; and its words as output
+    assert code["units"] == pytest.approx(carried, rel=0.02)
+    total = TR.build_report(tmp_path)["lead"]["units"]
+    assert code["share"] == pytest.approx(code["units"] / total)
+    assert lead["share"] == code["share"], "the one number the stop rule asks for"
+    assert lead["classes"]["code"]["whole"]["added"] == 400
+
+
+def test_a_compaction_ends_what_was_carried(tmp_path):
+    _nav_file(tmp_path / "a.jsonl", summary=True)
+    kept, ended = tmp_path / "k", tmp_path / "e"
+    kept.mkdir(), ended.mkdir()
+    _nav_file(kept / "a.jsonl")
+    (tmp_path / "a.jsonl").rename(ended / "a.jsonl")
+    units = [_nav(d)["lead"]["classes"]["code"]["units"] for d in (kept, ended)]
+    assert units[0] - units[1] == pytest.approx(400 * 0.2, rel=0.05)
+
+
+def test_a_rewritten_cache_is_charged_to_what_it_holds(tmp_path):
+    """After a long wait the whole context is written again: the old content pays for it too."""
+    rows = [
+        _call("m1", 0, name="Read", given={"file_path": "/x/a.py"}, new=1000),
+        _result("m1", 1, "x" * 1600),
+        _call("m2", 2, new=500, read=1000),
+        _call("m3", 30, new=1500, read=0),
+    ]
+    _write(tmp_path / "lead.jsonl", rows)
+    code = _nav(tmp_path)["lead"]["classes"]["code"]
+    assert code["units"] == pytest.approx(400 * 2.5, rel=0.15)
+
+
+def test_lead_and_subagents_are_apart_and_never_more_than_all(tmp_path):
+    _nav_file(tmp_path / "lead.jsonl")
+    sub = tmp_path / "lead" / "subagents"
+    sub.mkdir(parents=True)
+    _nav_file(sub / "agent-1.jsonl", first="s")
+    (sub / "agent-1.meta.json").write_text(json.dumps({"agentType": "x-researcher"}))
+    nav = _nav(tmp_path)
+    assert nav["subagents"]["classes"]["code"]["added"] == 400
+    for side in ("lead", "subagents"):
+        parts = [c["share"] for c in nav[side]["classes"].values()]
+        assert 0 < sum(parts) <= 1
+    assert nav["share"] == pytest.approx(nav["lead"]["share"])
+    assert nav["agent_types"]["x-researcher"]["agents"] == 1
+
+
+def test_an_unchanged_file_read_again_is_counted_within_and_across_agents(tmp_path):
+    def reads(first, *texts):
+        rows = []
+        for n, text in enumerate(texts):
+            mid = f"{first}{n}"
+            rows += [
+                _call(mid, 2 * n, name="Read", given={"file_path": "/x/a.py"}, new=500),
+                _result(mid, 2 * n + 1, text),
+            ]
+        return [*rows, _call(first + "z", 50, read=2000)]
+
+    _write(tmp_path / "a.jsonl", reads("a", "x" * 400, "x" * 400, "changed" * 100))
+    late = reads("b", "x" * 400)
+    for row in late:
+        row["timestamp"] = row["timestamp"].replace("T10", "T12")
+    _write(tmp_path / "b.jsonl", late)
+    again = _nav(tmp_path)["repeats"]
+    assert again["same_agent"]["reads"] == 1 and again["same_agent"]["added"] == 100
+    assert again["other_agent"]["reads"] == 1 and again["after_compaction"]["reads"] == 0
+
+
+def test_what_is_read_again_after_a_compaction_is_counted_apart(tmp_path):
+    read = {"file_path": "/x/a.py"}
+    rows = [
+        _call("m1", 0, name="Read", given=read, new=500),
+        _result("m1", 1, "x" * 400),
+        {
+            "type": "user",
+            "isCompactSummary": True,
+            "timestamp": _ts(2),
+            "message": {"content": "s"},
+        },
+        _call("m2", 3, name="Read", given=read, new=500),
+        _result("m2", 4, "x" * 400),
+        _call("m3", 5, new=500),
+    ]
+    _write(tmp_path / "a.jsonl", rows)
+    again = _nav(tmp_path)["repeats"]
+    assert again["after_compaction"]["reads"] == again["same_agent"]["reads"] == 1
+
+
+def test_a_picture_is_not_counted_by_its_letters(tmp_path):
+    shot = [{"type": "image", "source": {"type": "base64", "data": "A" * 400_000}}]
+    rows = [
+        _call("m1", 0, name="Read", given={"file_path": "/x/a.png"}, new=500),
+        {"type": "user", "timestamp": _ts(1), "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "tu_m1", "content": shot}]}},
+        _call("m2", 2, new=2000, read=500),
+    ]  # fmt: skip
+    _write(tmp_path / "a.jsonl", rows)
+    assert sum(c["added"] for c in _nav(tmp_path)["lead"]["classes"].values()) == TR.IMAGE_TOKENS
+
+
+def test_navigation_prints_no_text_name_or_path(proj, tmp_path):
+    d = tmp_path / "n"
+    d.mkdir()
+    _nav_file(d / "secret-stem.jsonl")
+    for text in (TR.render_text(TR.build_report(d)), json.dumps(_nav(d))):
+        assert "a.py" not in text and "/x/" not in text
+    assert "a.py" not in json.dumps(_nav(d)) and "secret-stem" not in json.dumps(_nav(d))
+
+
+def test_an_unread_harness_and_an_unread_file_are_unavailable_and_never_zero(tmp_path):
+    _nav_file(tmp_path / "lead.jsonl")
+    (tmp_path / "bad.jsonl").write_text("not json\n")
+    nav = _nav(tmp_path, harnesses={"other": tmp_path / "nowhere"})
+    assert nav["lead"]["status"] == "PARTIAL"
+    assert nav["harnesses"] == {"other": "UNAVAILABLE"}
+    empty = tmp_path / "none"
+    empty.mkdir()
+    nav = _nav(empty)
+    assert nav["lead"]["status"] == nav["subagents"]["status"] == "UNAVAILABLE"
+    assert nav["share"] is None and nav["lead"]["share"] is None
+    assert "UNAVAILABLE" in TR.render_text(TR.build_report(empty)).split("navigation")[1]
+
+
+def test_the_estimate_lies_between_the_two_bounds(tmp_path):
+    given = {"command": "cat a.py; pytest -q"}
+    rows = [
+        _call("m1", 0, name="Bash", given=given, new=1000),
+        _result("m1", 1, "x" * 4000),
+        _call("m2", 2, name="Read", given={"file_path": "/x/a.py"}, new=1010, read=1000),
+        _result("m2", 3, "x" * 4000),
+        _call("m3", 4, new=1010, read=2010),
+    ]
+    _write(tmp_path / "a.jsonl", rows)
+    nav = _nav(tmp_path)
+    low, high = nav["share"], nav["share_with_mixed"]
+    assert 0 < low < nav["share_estimate"] < high < 1
+    assert nav["share_estimate"] == pytest.approx((low + high) / 2)
+
+
+def test_a_call_that_paid_nothing_is_charged_nothing_and_loses_nothing(tmp_path):
+    """A failed request leaves a message with no tokens: what was read waits for the next call."""
+    _nav_file(tmp_path / "a.jsonl")
+    before = _nav(tmp_path)["lead"]["classes"]["code"]["units"]
+    rows = [json.loads(line) for line in (tmp_path / "a.jsonl").read_text().splitlines()]
+    rows.insert(2, _call("failed", 1))
+    _write(tmp_path / "a.jsonl", rows)
+    after = _nav(tmp_path)["lead"]["classes"]["code"]
+    assert after["added"] == 400 and after["units"] == pytest.approx(before, rel=0.01)
+
+
+def test_a_copy_of_a_transcript_counts_once(tmp_path):
+    """The harness can keep an agent's transcript in two folders: half of the 2059 files of this project
+    were such copies, and every sum was twice what was spent."""
+    sub = tmp_path / "s" / "subagents"
+    sub.mkdir(parents=True)
+    _nav_file(sub / "agent-1.jsonl")
+    once = TR.build_report(tmp_path)
+    copy = tmp_path / "another" / "s" / "subagents"
+    copy.mkdir(parents=True)
+    _nav_file(copy / "agent-1.jsonl")
+    (copy / "agent-1.meta.json").write_text(json.dumps({"agentType": "x-explorer"}))
+    _nav_file(copy / "agent-2.jsonl", first="z")
+    twice = TR.build_report(tmp_path)
+    assert twice["copies"] == 1 and once["copies"] == 0
+    assert twice["subagents"]["agents"] == 2
+    assert twice["total_units"] == pytest.approx(2 * once["total_units"])
+    assert twice["navigation"]["agent_types"]["x-explorer"]["agents"] == 1, (
+        "the copy that says more"
+    )
+    assert "1 file(s)" in TR.render_text(twice)
+
+
+def _growing(path, results: int, bytes_each: int, tokens_each: int):
+    """An agent whose context grows by ``tokens_each`` for every result of ``bytes_each``."""
+    rows, held = [], 1000
+    for n in range(results):
+        mid = f"g{n}"
+        rows += [
+            _call(
+                mid,
+                0,
+                name="Read",
+                given={"file_path": "/x/a.py"},
+                new=tokens_each,
+                read=held,
+                out=7,
+            ),
+            _result(mid, 0, "x" * bytes_each),
+        ]
+        held += tokens_each + 7
+    _write(path, [*rows, _call("end", 1, new=tokens_each, read=held)])
+
+
+def test_the_size_of_a_token_is_measured_from_what_the_context_grew(tmp_path):
+    """4 bytes was the guess; on this project's transcripts it is 2.4, and every share was too low."""
+    _growing(tmp_path / "a.jsonl", TR.MIN_SAMPLES, 5000, 2000)
+    nav = _nav(tmp_path)
+    assert nav["bytes_per_token"] == pytest.approx(2.5) and nav["measured"] is True
+    assert nav["classes"]["code"]["added"] == pytest.approx(TR.MIN_SAMPLES * 2000, rel=0.01)
+    few = tmp_path / "few"
+    few.mkdir()
+    _growing(few / "a.jsonl", TR.MIN_SAMPLES - 1, 5000, 2000)
+    nav = _nav(few)
+    assert nav["bytes_per_token"] == TR.BYTES_PER_TOKEN and nav["measured"] is False

@@ -1,0 +1,419 @@
+"""How much of the agents' spend carries what they read to find their way around code (NAV-baseline);
+the navigation part of token_report.py.
+
+Code navigation (NAV-baseline): how much of the spend carries what an agent read to find its way around
+code. Each call's price is laid on what its context holds: what is new since the last call at the price
+of a cache write, the rest at what the call paid for the rest (mostly cache reads, and a write again after
+a long wait). What was read stays in the context, and is paid for, until a compaction. A shell command is
+navigation when every pipeline of it begins with a command that only looks at files. One that does other
+things as well is `mixed`: left out of the low figure, whole in the high one, and in the estimate by the
+part of its commands that look at code. How many bytes make a token is measured: what the context grew
+by when one large result came in; with fewer than MIN_SAMPLES of those it is BYTES_PER_TOKEN."""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from collections import defaultdict
+from pathlib import Path
+
+BYTES_PER_TOKEN = 4  # content size estimate, research s2
+OTHER = "other"  # what is no navigation
+# Navigation. Tools of the harness that look at files; commands that do; words that do nothing.
+LOOK_TOOLS = ("Read", "Grep", "Glob", "LS", "NotebookRead", "LSP")
+LOOK_COMMANDS = tuple(
+    "cat head tail less more nl sed awk grep egrep fgrep zgrep rg ag ack ls find fd tree wc bat".split()
+)
+LOOK_GIT = ("grep", "show", "ls-files", "ls-tree", "blame", "cat-file")
+QUIET = tuple(
+    "cd echo printf export set unset true false : test [ [[ pwd date wait read sleep break continue exit"
+    " return local source . mkdir rm cp mv touch chmod kill trap shift disown".split()
+)
+WRAPPERS = (
+    "command",
+    "env",
+    "nohup",
+    "nice",
+    "stdbuf",
+    "sudo",
+    "exec",
+    "builtin",
+    "time",
+)
+LOOPS = tuple("for do done if then else elif fi while until { } ( ) !".split())
+PATTERN_FIRST = ("grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "sed", "awk")
+OUTPUT_PATH = re.compile(
+    r"\.(?:output|log|jsonl|out)$|^/tmp/|/tasks/|\.ddflow/(?:local|events|runs|blobs)/"
+)
+DOCS_PATH = re.compile(r"\.(?:md|rst|txt|adoc)$|^docs/|/docs/")
+CODE_PATH = re.compile(
+    r"\.(?:py|pyi|js|jsx|ts|tsx|go|rs|c|h|cc|cpp|hpp|java|kt|rb|sh|bash|zsh|sql|toml|ya?ml|json|j2|html|css)$"
+)
+MIN_SAMPLES = 30  # results from which the size of a token is measured
+SAMPLE_BYTES = 4_000  # a result at least this large, so that what comes with it does not matter
+IMAGE_TOKENS = 1_500  # what a picture costs, about; its base64 letters are not read as text
+NAV_KINDS = ("code", "docs", "output", "mixed")
+EXPLORER = re.compile(r"research|explor", re.I)  # the agent types whose reports are measured
+
+
+def _size(value) -> int:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return len(text.encode("utf-8", "replace"))
+
+
+def _units(u: dict, w: dict) -> float:
+    return sum(u[k] * w[k] for k in w)
+
+
+class Look:
+    """What a tool call looks at: ``kind`` ("" for no navigation), whether it is a ``whole`` file of
+    code, a ``key`` that is equal for the same look at the same place, and which ``part`` of its
+    commands looks at code."""
+
+    def __init__(self, kind: str = "", whole: bool = False, key: str = "", part: float = 0.0):
+        self.kind, self.whole, self.key = kind, whole, key
+        self.part = part or float(kind == "code")
+
+
+def _kind_of(paths) -> str:
+    """The kind of what is read: code unless every path is output of a run, or else documentation."""
+    kinds = [
+        "output" if OUTPUT_PATH.search(p) else "docs" if DOCS_PATH.search(p) else "code"
+        for p in paths
+    ]
+    return next((k for k in ("code", "docs", "output") if k in kinds), "code")
+
+
+def _tokens(command: str) -> list[str] | None:
+    """The words of a shell command, its operators and line ends apart; None when a quote is open."""
+    command = re.sub(r"<<-?\s*(['\"]?)(\w+)\1(.*)\n(?:.*\n)*?\s*\2(?=\n|$)", r" <<HERE \3", command)
+    command = re.sub(r"\d*[<>]&[\d-]|&>>?", " ", command)  # not an `&` between two commands
+    inner = 1
+    while inner:  # what a `$(...)` prints goes to the shell, not to the agent
+        command, inner = re.subn(r"\$\([^()]*\)", "X", command)
+    lexer = shlex.shlex(command.replace("\\\n", " "), posix=True, punctuation_chars=";&|()\n")
+    lexer.whitespace, lexer.commenters = " \t\r", ""
+    try:
+        return list(lexer)
+    except ValueError:
+        return None
+
+
+def _stages(words: list[str]):
+    """The first command of each pipeline, as words, with whether something follows it in the pipe."""
+    now: list[str] = []
+    piped = False
+    for word in [*words, ";"]:
+        if set(word) <= set(";&|()\n"):
+            pipe = word in ("|", "|&")
+            if now and not piped:
+                yield now, pipe
+            now, piped = [], pipe
+        else:
+            now.append(word)
+
+
+def _one(words: list[str], piped: bool) -> Look | None:
+    """What one command looks at; None for a word that does nothing."""
+    while words and (words[0] in (*LOOPS, *WRAPPERS) or re.match(r"\w+=", words[0])):
+        if words[0] == "for":
+            return None
+        words = words[1:]
+    if words[:1] == ["timeout"]:
+        words = words[2:]
+    if not words or words[0] in QUIET:
+        return None
+    name, rest = words[0].rsplit("/", 1)[-1], words[1:]
+    if name == "git":
+        while len(rest) > 1 and rest[0] in ("-C", "-c"):
+            rest = rest[2:]
+        if not rest or rest[0] not in LOOK_GIT:
+            return Look()
+        rest = rest[1:]
+    elif name not in LOOK_COMMANDS or any(w.startswith((">", "<<HERE")) for w in rest):
+        return Look()
+    elif name == "sed" and any(re.match(r"-\w*i|--in-place", w) for w in rest):
+        return Look()
+    paths = [
+        w
+        for w in rest
+        if not w.startswith("-") and not re.fullmatch(r"\d*(?:[<>]&?\d*)?|/dev/null|\d*>.*", w)
+    ]
+    if name in PATTERN_FIRST:
+        paths = paths[1:]
+    whole = (
+        name in ("cat", "bat") and not piped and bool(paths) and all(map(CODE_PATH.search, paths))
+    )
+    return Look(_kind_of(paths), whole, " ".join(words))
+
+
+def look(name: str, given) -> Look:
+    """What a tool call looks at (`Look`)."""
+    given = given if isinstance(given, dict) else {}
+    if name in LOOK_TOOLS:
+        path = str(given.get("file_path") or given.get("path") or given.get("notebook_path") or "")
+        whole = name == "Read" and not (given.get("offset") or given.get("limit"))
+        key = json.dumps([name, given], sort_keys=True)
+        return Look(_kind_of([path]), whole and bool(CODE_PATH.search(path)), key)
+    if name != "Bash":
+        return Look()
+    command = str(given.get("command") or "")
+    words = _tokens(command)
+    if words is None:  # cannot be read: at most mixed
+        known = any(re.search(rf"(?:^|[;&|\n(]\s*){c}\b", command) for c in LOOK_COMMANDS)
+        return Look("mixed" if known else "")
+    found = [got for stage, piped in _stages(words) if (got := _one(stage, piped)) is not None]
+    kinds = {got.kind for got in found}
+    if not kinds - {""}:
+        return Look()
+    if "" in kinds:
+        return Look("mixed", part=sum(got.kind == "code" for got in found) / len(found))
+    kind = next(k for k in NAV_KINDS if k in kinds)
+    return Look(kind, all(got.whole for got in found), command)
+
+
+def _text_size(content) -> tuple[int, int]:
+    """(bytes of text, pictures) of a tool result as the model reads it."""
+    if not isinstance(content, list):
+        return _size(content or ""), 0
+    pictures = sum(isinstance(b, dict) and b.get("type") == "image" for b in content)
+    texts = [b.get("text", "") if isinstance(b, dict) else str(b) for b in content]
+    return sum(map(_size, texts)), pictures
+
+
+def _nav_adds(entry, blocks, looks):
+    """Yield (`Look`, bytes, pictures, is it the words of the call, digest of a result) for what an
+    entry adds."""
+    for b in blocks:
+        if b.get("type") == "tool_use":
+            got = looks[b.get("id")] = look(b.get("name", ""), b.get("input"))
+            yield got, _size(b.get("input", "")), 0, True, 0
+        elif b.get("type") == "tool_result":
+            content = b.get("content", "")
+            got = looks.get(b.get("tool_use_id"), Look())
+            yield got, *_text_size(content), False, hash(str(content)) or 1
+        else:
+            yield Look(), _size(b.get("text", "")), 0, False, 0
+
+
+class Repeats:
+    """Whether a look showed what the same look showed before: in this agent, in another one, or
+    before the last compaction of this one. Only hashes are kept."""
+
+    def __init__(self):
+        self.before: set = set()  # of the agents read so far
+
+    def agent(self, rows, resets):
+        """Yield for each row the names of what it repeats."""
+        mine: dict[tuple, int] = {}
+        for got, _bytes, _pictures, words, digest, at in rows:
+            if words or got.kind not in ("code", "docs") or not got.key:
+                yield ()
+                continue
+            key = (hash(got.key), digest)
+            if key in mine:
+                lost = any(mine[key] <= cut <= at for cut in resets)
+                yield ("same_agent", "after_compaction") if lost else ("same_agent",)
+            else:
+                yield ("other_agent",) if key in self.before else ()
+            mine[key] = at
+        self.before |= set(mine)
+
+
+def _token_size(found) -> tuple[float, bool]:
+    """(bytes per token, was it measured): over the calls that had one large result and nothing else
+    new, its bytes by what the context grew beside the output of the call before."""
+    size = grew = samples = 0
+    for *_rest, res in found:
+        came = defaultdict(list)
+        for _look, bytes_, pictures, words, digest, at in res["nav"]:
+            if not words:
+                came[at].append(bytes_ if digest and not pictures else 0)
+        context = [sum(c["usage"].values()) - c["usage"]["output"] for c in res["calls"]]
+        for n in range(1, len(context)):
+            more = context[n] - context[n - 1] - res["calls"][n - 1]["usage"]["output"]
+            large = len(came[n]) == 1 and came[n][0] >= SAMPLE_BYTES
+            if large and more > 0 and n not in res["resets"]:
+                size, grew, samples = size + came[n][0], grew + more, samples + 1
+    return (size / grew, True) if samples >= MIN_SAMPLES else (BYTES_PER_TOKEN, False)
+
+
+def _charge(res, w, repeats, token_size) -> dict:
+    """What a file's calls paid for each kind of navigation: {name: [tokens, units, reads]}, where a
+    name is a kind, `whole` or one of `Repeats`. All prices of a call are laid on its context."""
+    got: dict[str, list] = defaultdict(lambda: [0.0, 0.0, 0])
+    due: dict[int, list] = defaultdict(list)
+    marks = repeats.agent(res["nav"], res["resets"])
+    for (row, size, pictures, words, _digest, at), again in zip(res["nav"], marks, strict=True):
+        names = dict.fromkeys([row.kind or OTHER, *again], 1.0)
+        if row.whole and not words:
+            names["whole"] = 1.0
+        if row.kind in ("code", "mixed"):
+            names["estimate"] = row.part
+        tokens = size / token_size + pictures * IMAGE_TOKENS
+        due[at].append((names, tokens, words))
+        if not words:
+            for name, part in names.items():
+                got[name][0] += tokens * part
+                got[name][2] += 1
+    held: dict[str, float] = defaultdict(float)  # tokens in the context, by name
+    total = 0.0  # of the kinds alone: the other names lie over them
+    for n, call in enumerate(res["calls"]):
+        if n in res["resets"]:
+            held.clear()
+            total = 0.0
+        u = call["usage"]
+        wrote = u["input"] + u["write_5m"] + u["write_1h"]
+        context = wrote + u["read"]
+        if (
+            not context
+        ):  # a failed request: nothing was paid, and the next call reads what was added
+            due[n + 1] = due[n] + due[n + 1]
+            continue
+        paid = _units(u, w) - u["output"] * w["output"]
+        new = sum(tokens for _names, tokens, _words in due[n])
+        fits = (
+            min(1.0, context / (total + new)) if total + new else 1.0
+        )  # an estimate over the truth
+        fresh = min(new * fits, wrote)
+        per_new = (paid - u["read"] * w["read"]) / wrote if wrote else w["read"]
+        per_old = (paid - fresh * per_new) / (context - fresh) if context > fresh else 0.0
+        for name, tokens in held.items():
+            got[name][1] += tokens * fits * per_old
+        part = fresh / (new * fits) if new else 0.0
+        for names, tokens, _words in due[n]:
+            price = tokens * fits * (part * per_new + (1 - part) * per_old)
+            for name, weight in names.items():
+                got[name][1] += price * weight
+                held[name] += tokens * weight
+            total += tokens
+        for names, tokens, words in due[n + 1]:  # what this call wrote: the words of its tool calls
+            if words:
+                for name, weight in names.items():
+                    got[name][1] += min(tokens, u["output"]) * w["output"] * weight
+    return got
+
+
+def _agent_type(path: Path) -> str:
+    try:
+        kind = json.loads(path.with_suffix(".meta.json").read_text("utf-8")).get("agentType")
+    except (OSError, ValueError, AttributeError):
+        kind = ""
+    return str(kind or "unknown")[:40]
+
+
+def _report_size(res) -> int:
+    """Bytes of what the agent said last: its report."""
+    last = [row[1] for row in res["nav"] if not (row[0].kind or row[3] or row[4])]
+    return last[-1] if last else 0
+
+
+def _nav_side(sums, units, status) -> dict:
+    share = lambda v: v / units if units else None  # noqa: E731
+    row = lambda name: {  # noqa: E731
+        "reads": sums[name][2], "added": round(sums[name][0]), "units": sums[name][1],
+        "share": share(sums[name][1]),
+    }  # fmt: skip
+    classes = {kind: row(kind) for kind in NAV_KINDS}
+    classes["code"]["whole"] = row("whole")
+    out = {
+        "status": status,
+        "units": units,
+        "classes": classes,
+        "share": classes["code"]["share"],
+    }
+    out["share_estimate"] = share(sums["estimate"][1])
+    out["share_with_mixed"] = share(sums["code"][1] + sums["mixed"][1])
+    return out
+
+
+def _navigation(files, rep, w, harnesses) -> dict:
+    """The navigation part of the report. ``files``: (side, path, analysed) of every readable one."""
+    total = lambda: defaultdict(lambda: [0.0, 0.0, 0])  # noqa: E731
+    sums = {"lead": total(), "subagents": total(), "all": total()}
+    types: dict[str, dict] = {}
+    start = lambda f: str(next((c["first"] for c in f[2]["calls"] if c["first"]), ""))  # noqa: E731
+    repeats = Repeats()
+    token_size, measured = _token_size(files)
+    for side, path, res in sorted(
+        files, key=start
+    ):  # in time, so that a repeat comes after the first
+        mine = _charge(res, w, repeats, token_size)
+        for name, values in mine.items():
+            for into in (sums[side], sums["all"]):
+                into[name] = [a + b for a, b in zip(into[name], values, strict=True)]
+        if side == "subagents" and res["calls"]:
+            t = types.setdefault(
+                _agent_type(path),
+                {
+                    "agents": 0,
+                    "units": 0.0,
+                    "code_units": 0.0,
+                    "estimate": 0.0,
+                    "report_tokens": 0.0,
+                },
+            )
+            t["agents"] += 1
+            t["units"] += sum(_units(c["usage"], w) for c in res["calls"])
+            t["code_units"] += mine["code"][1]
+            t["estimate"] += mine["estimate"][1]
+            t["report_tokens"] += _report_size(res) / token_size
+    for t in types.values():
+        t["share"] = t["code_units"] / t["units"] if t["units"] else None
+        t["share_estimate"] = t["estimate"] / t["units"] if t["units"] else None
+        t["report_tokens"] = round(t["report_tokens"] / t["agents"])
+    out = {}
+    for side, count in (("lead", "files"), ("subagents", "agents")):
+        none = not rep[side][count]
+        out[side] = _nav_side(
+            sums[side],
+            rep[side]["units"],
+            "UNAVAILABLE" if none else rep[side]["status"],
+        )
+    units = rep["lead"]["units"] + rep["subagents"]["units"]
+    every = _nav_side(sums["all"], units, "")
+    out |= {k: v for k, v in every.items() if k not in ("status", "units")}
+    out["repeats"] = {
+        name: {"reads": sums["all"][name][2], "added": round(sums["all"][name][0]),
+               "units": sums["all"][name][1], "share": sums["all"][name][1] / units if units else None}
+        for name in ("same_agent", "after_compaction", "other_agent")
+    }  # fmt: skip
+    out["agent_types"] = types
+    out |= {"bytes_per_token": round(token_size, 3), "measured": measured}
+    # This reader knows one format: another harness is said to be unread, whatever lies there.
+    out["harnesses"] = dict.fromkeys(harnesses or {}, "UNAVAILABLE")
+    return out
+
+
+def _pct(share) -> str:
+    return "UNAVAILABLE" if share is None else f"{share:.1%}"
+
+
+def _render_navigation(nav: dict) -> list[str]:
+    said = lambda a: (  # noqa: E731
+        f"code {_pct(a['share'])}, estimate {_pct(a['share_estimate'])}, with all mixed"
+        f" {_pct(a['share_with_mixed'])} of the units"
+    )
+    L = [f"navigation: {said(nav)}"]
+    L += [
+        f"  {side:10} {nav[side]['status']:11} {said(nav[side])}" for side in ("lead", "subagents")
+    ]
+    rows = [(k, nav["classes"][k]) for k in NAV_KINDS] + [
+        ("whole code", nav["classes"]["code"]["whole"])
+    ]
+    rows += [(f"again: {k}", v) for k, v in nav["repeats"].items()]
+    for name, d in rows:
+        L.append(
+            f"  {name:24} reads {d['reads']:>7,} added {d['added']:>12,} units {d['units']:>13,.0f}"
+            f" share {_pct(d['share'])}"
+        )
+    for name, t in sorted(nav["agent_types"].items(), key=lambda kv: -kv[1]["units"]):
+        said = f", report {t['report_tokens']:,} tokens on average" if EXPLORER.search(name) else ""
+        L.append(
+            f"  agents of type {name}: {t['agents']}, code {_pct(t['share'])} of their units{said}"
+        )
+    how = "measured" if nav["measured"] else "assumed: too few large results to measure"
+    L.append(f"  bytes per token: {nav['bytes_per_token']:.2f} ({how})")
+    L += [f"  harness {name}: {status}" for name, status in nav["harnesses"].items()]
+    return L
