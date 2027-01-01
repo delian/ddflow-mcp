@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..adapters import git as G
 from ..infra import worktree as W
+from ..infra.worktree import _inway as IW
 from . import drift as D
 from . import probe as PR
 from . import setaside as SA
@@ -117,27 +118,22 @@ def _unsafe(out: SyncResult, tree: Path, keep_local: bool = False) -> SyncResult
     return None if keep_local else _would_lose(out, tree)
 
 
-#: How many files in the way a refusal names.
-_NAMED = 20
-
-
 def _would_lose(out: SyncResult, tree: Path) -> SyncResult | None:
     """The refusal when the base puts something where the tree has a file git ignores: git would
     replace the only copy and say nothing (B-sync-overwrites-ignored-files). One made between this
     look and the merge is not seen: git's --no-overwrite-ignore holds only for a fast-forward
     (B-sync-ignored-file-made-during-check)."""
     try:
-        files = SA.lost_to(tree, out.base)
-    except SA.SetAsideError as exc:
+        files = IW.lost_to(tree, out.base)
+    except (G.GitError, OSError) as exc:
         return _stop(out, "refused", detail=f"could not tell what {out.base} would replace: {exc}")
     if not files:
         return None
-    more = f" and {len(files) - _NAMED} more" if len(files) > _NAMED else ""
     return _stop(
         out,
         "refused",
         detail=(
-            f"{out.base} has something else where this tree has {', '.join(files[:_NAMED])}{more}, which "
+            f"{out.base} has something else where this tree has {IW.named(files)}, which "
             "git does not track here: it would be replaced. Move it away, or `ddflow sync --keep-local` "
             "sets it aside, merges, and says where it is"
         ),

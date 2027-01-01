@@ -1,0 +1,154 @@
+"""The files of a tree that stand where a merge writes.
+
+git refuses to merge over an untracked file, but it merges over one it IGNORES and says nothing, so the
+only copy of a local file could be gone after a sync or a landing. Every merge into a tree that somebody
+works in asks `lost_to` first. Nothing here moves or removes a file.
+
+Ports and adapters: git through its adapter; the filesystem is only looked at."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import NamedTuple
+
+from ...adapters import git as G
+from ._mergecore import GIT_REFUSED
+
+LINK, EXECUTABLE, PLAIN, SUBMODULE = "120000", "100755", "100644", "160000"
+#: How many files in the way a refusal names.
+NAMED = 20
+
+
+class Blob(NamedTuple):
+    """One version of a file as git keeps it."""
+
+    mode: str
+    sha: str
+
+
+def _name(raw: bytes) -> str:
+    """A path as `G.paths` spells it, whatever its bytes are; `_raw` is the way back."""
+    return raw.decode("utf-8", "surrogateescape")
+
+
+def _is_there(at: Path) -> bool:
+    """Whether anything is at ``at``, a link to nowhere included."""
+    return at.is_symlink() or at.exists()
+
+
+def _is_folder(at: Path) -> bool:
+    return at.is_dir() and not at.is_symlink()
+
+
+def _above(path: str) -> list[str]:
+    """The folders ``path`` is in, below the top."""
+    return [str(p) for p in Path(path).parents if p != Path()]
+
+
+def _behind_link(top: Path, path: str) -> bool:
+    """Whether a folder between ``top`` and ``path`` is a link: what is there is not in ``top``."""
+    return any((top / p).is_symlink() for p in _above(path))
+
+
+def _holds(top: Path, path: str) -> bool:
+    """Whether ``top``, the tree or a part of the folder, has a file or a link of its own there."""
+    at = top / path
+    return _is_there(at) and not _is_folder(at) and not _behind_link(top, path)
+
+
+def _git(tree: Path, *args: str, **kw) -> G.GitResult:
+    return G.run(tree, *args, check=True, **kw)
+
+
+def _names(tree: Path, *args: str) -> set[str]:
+    found = G.paths(tree, *args)
+    if found is None:
+        raise G.GitError(f"git {' '.join(args)} failed")
+    return set(found)
+
+
+def _diff(tree: Path, *args: str) -> set[str]:
+    return _names(tree, "diff", "--name-only", "--no-renames", "--ignore-submodules=all", *args)
+
+
+def _commit(tree: Path, rev: str) -> dict[str, Blob]:
+    return {p: Blob(mode, sha) for mode, sha, p, _ in G.tree_entries(tree, rev)}
+
+
+def _index(tree: Path) -> dict[str, Blob]:
+    raw = _git(tree, "ls-files", "--stage", z=True).out_bytes or b""
+    out = {}
+    for rec in filter(None, raw.split(b"\0")):
+        meta, _, path = rec.partition(b"\t")
+        mode, sha, _stage = meta.decode().split()
+        out[_name(path)] = Blob(mode, sha)
+    return out
+
+
+def _on_disk(at: Path, tree: Path, path: str, *, store: bool = True) -> Blob | None:
+    """The file ``at`` as git would store it under ``path`` (its line ends and filters applied).
+    Without ``store`` git only says its name and keeps no copy: a local file may hold a secret."""
+    if at.is_symlink():
+        data, mode, how = bytes(at.readlink()), LINK, "--no-filters"
+    elif at.is_file():
+        data, mode = at.read_bytes(), EXECUTABLE if at.stat().st_mode & 0o100 else PLAIN
+        how = f"--path={path}"
+    else:
+        return None
+    keep = ("-w",) if store else ()
+    return Blob(mode, _git(tree, "hash-object", *keep, how, "--stdin", input=data).out)
+
+
+def _below(tree: Path, path: str) -> set[str]:
+    """Every file and link under the folder ``path`` of ``tree``; none when it is no folder."""
+    if not _is_folder(tree / path) or _behind_link(tree, path):
+        return set()
+    if _is_there(tree / path / ".git"):
+        raise G.GitError(f"a repository of its own is in the way of the merge: {path}")
+    found: set[str] = set()
+    for at in (tree / path).iterdir():
+        name = f"{path}/{at.name}"
+        found |= _below(tree, name) if _is_folder(at) else {name}
+    return found
+
+
+def _in_the_way(tree: Path, wanted: set[str]) -> set[str]:
+    """The files that stand where one of ``wanted`` goes: at it, above it or below it. Looked for
+    in the tree and not in git's listing, which leaves out the ignored ones that it merges over."""
+    places = {q for p in wanted for q in (p, *_above(p))}
+    return {p for p in places if _holds(tree, p)}.union(*(_below(tree, p) for p in wanted))
+
+
+def lost_to(tree: Path, rev: str) -> list[str]:
+    """The files of ``tree`` that git does not track and that merging ``rev`` in would replace. Only
+    what ``rev`` wrote since the two parted counts: an old file that this side stopped tracking is not
+    brought back. One that says what ``rev`` has there loses nothing. Raises `GitError` or `OSError`
+    when that cannot be told."""
+    written = _diff(tree, "--diff-filter=d", f"HEAD...{rev}")
+    found = _in_the_way(tree, written)
+    found = found - set(_index(tree)) if found else found
+    there = _commit(tree, rev) if found else {}
+    return sorted(p for p in found if _on_disk(tree / p, tree, p, store=False) != there.get(p))
+
+
+def named(files: list[str]) -> str:
+    """``files`` as a refusal names them."""
+    more = f" and {len(files) - NAMED} more" if len(files) > NAMED else ""
+    return ", ".join(files[:NAMED]) + more
+
+
+def refusal(tree: Path, source: str) -> G.GitResult | None:
+    """Why ``source`` is not merged into ``tree``, before git is started; None when nothing is lost."""
+    try:
+        files = lost_to(tree, source)
+    except (G.GitError, OSError) as exc:
+        why = f"could not tell which local files of {tree} the merge would replace: {exc}"
+        return G.GitResult(GIT_REFUSED, "", why, attempted=False)
+    if not files:
+        return None
+    why = (
+        f"not merged: {source} has something else where {tree} has {named(files)}, which git ignores "
+        "there and would replace without a word. Nothing was touched, and ddflow moves and deletes "
+        "nothing there: move or rename what you want to keep, then merge again"
+    )
+    return G.GitResult(GIT_REFUSED, "", why, attempted=False)
