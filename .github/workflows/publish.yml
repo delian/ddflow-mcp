@@ -232,6 +232,11 @@ jobs:
         # decides; the failure prints the options (D-upgrade-manifest-lint). Run first: it
         # costs seconds.
         run: uv run ddflow version lint
+      - name: Refuse a package that does not install or start
+        # The wheel in a clean environment: it installs, its command runs, its templates are
+        # there. The whole suite did this here; the `pypi` job only builds the wheel. The same
+        # script runs before each push and in ci.yml.
+        run: scripts/ci/build-probe.sh
       - name: Refuse a release the MCP registry would reject
         # The registry verifies ownership of every package server.json lists: the PyPI
         # README must carry `mcp-name: <server name>`, each image the
