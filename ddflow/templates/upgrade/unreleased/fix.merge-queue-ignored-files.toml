@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "merge-queue-ignored-files"
+why = "The merge queue merges the base into the item's worktree first, and git replaced a file it ignores there without a word (bug B-merge-queue-overwrites-ignored-file)."
+effect = "An entry of the merge queue is parked before git starts when the base puts something at, above or below a file of the item's worktree that git ignores; the reason names the files, and none is moved or deleted. Move or rename what you want to keep, then queue the item again. A file that already says what the base has there stops nothing."
+impact = "breaking"
