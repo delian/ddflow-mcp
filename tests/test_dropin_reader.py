@@ -228,7 +228,8 @@ def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout, monkeyp
     real_read = L._layer_text  # every read of a layer, joined or file by file
 
     def counted(path):
-        reads[Path(path)] += 1
+        if Path(path).parent == d:  # not the project's own two files
+            reads[Path(path)] += 1
         return real_read(path)
 
     monkeypatch.setattr(L, "_layer_text", counted)
