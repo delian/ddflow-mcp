@@ -85,7 +85,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "value",
-                help="the value, when --set is used; or `KEY VALUE` with no --set (ddflow config review.max_rounds 0 --local); or `defaults`, to print the packaged default.toml",
+                help="the value, when --set is used; or `KEY VALUE` with no --set (ddflow config review.max_rounds 0 --local); or `defaults`, to print every packaged default",
                 positional=True,
                 nargs="*",
                 default=[],
@@ -93,7 +93,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "write",
                 type="boolean",
-                help="with `defaults`: regenerate the packaged default.toml in ddflow's own source tree",
+                help="with `defaults`: regenerate the packaged default.d/ in ddflow's own source tree",
             ),
             Param(
                 "append_toml",
@@ -159,7 +159,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "defaults",
                 type="boolean",
-                help="Print the packaged default.toml (every shipped default and the default workflow) instead of the knobs; cut on a line boundary, its end names `ddflow config defaults` for the whole file.",
+                help="Print the packaged defaults (every shipped default and the default workflow) instead of the knobs; cut on a line boundary, its end names `ddflow config defaults` for the whole text.",
                 mcp_only=True,
             ),
         ),

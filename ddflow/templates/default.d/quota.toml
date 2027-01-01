@@ -1,0 +1,15 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[quota]
+stale_after_s = 900
+claude_state = ""
+claude_projects = ""
+kilo_db = ""
+snapshot_path = ""
+samples_path = ""
+samples_max_bytes = 4194304
+sample_interval_s = 300
+sample_tail_bytes = 8192
+token_windows = ["5h", "day", "week"]
+token_fields = ["input", "output", "cache_read", "cache_write"]
+transcript_max_bytes = 1073741824
+kilo_timeout_s = 10.0

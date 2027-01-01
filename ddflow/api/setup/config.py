@@ -37,7 +37,7 @@ class ConfigEdit:
     machine's endpoints, hosts, keys' variable names and sizing. Without it the change
     goes to the committed `.ddflow/config.toml`, which every clone receives.
 
-    `defaults` reads the packaged `default.toml` instead of any project file, and `write`
+    `defaults` reads the packaged `default.d/` instead of any project file, and `write`
     with it regenerates that file in ddflow's own source tree.
     """
 
@@ -71,7 +71,7 @@ def _packaged_defaults(repo: Path, write: bool) -> O.Outcome:
     so its templates are another tree's, and an installed ddflow's are not a checkout at all,
     even in a `.venv` under the repository.
     """
-    path = D.PACKAGED_DEFAULTS
+    path = D.PACKAGED_DIR
     if not write:
         text = D.current()
         if not text:

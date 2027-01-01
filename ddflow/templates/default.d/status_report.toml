@@ -1,0 +1,12 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[status_report]
+enabled = true
+interval_s = 3600
+while_idle = false
+urgent = true
+sections = []
+checklist = []
+recover = true
+in_brief = true
+brief_chars = 2000
+retry_s = 600

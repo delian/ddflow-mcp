@@ -1,0 +1,15 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[upgrade]
+skew = "refuse"
+skew_notice = "once"
+backup = "local"
+backup_keep = 10
+config_changes = "agent"
+auto = "check"
+on_start = "safe"
+start_timeout_s = 10.0
+release_check = "on"
+check_interval_h = 24.0
+index_url = ""
+prereleases = false
+self = "ask"

@@ -1,0 +1,6 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[reinstruct]
+enabled = true
+every_calls = 12
+every_seconds = 240
+max_items = 3
