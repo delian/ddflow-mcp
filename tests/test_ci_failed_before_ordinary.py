@@ -184,3 +184,14 @@ def test_ddflow_tests_says_what_ci_takes_beside_them(repo):
     assert "1 file(s) above [gates].unit_tests_max_files = 1" in out
     run_cli(repo, "config", "ci.failed_before", "0")
     assert "also takes" not in run_cli(repo, "tests", "--base", "main")[1]
+
+
+def test_a_hook_that_cannot_take_test_files_still_means_the_whole_suite(branch, monkeypatch):  # noqa: F811
+    use = "from pkg import mod\ndef test_x():\n    assert mod.A\n"
+    _write(branch, {f"tests/test_user{n}.py": use for n in range(8)})
+    git(branch, "branch", "-f", "main")
+    _write(branch, {"pkg/mod.py": "A = 3\n"})
+    assert _planned(branch).cut, "more is reached than the bound"
+    monkeypatch.setattr(CS, "run_command", lambda *_a: "")
+    plan = _planned(branch)
+    assert plan.scope == "full" and "cannot narrow its tests safely" in plan.why
