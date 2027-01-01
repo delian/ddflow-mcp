@@ -111,10 +111,10 @@ def test_a_small_bound_still_holds_for_the_reached_tests():
     assert FF.beside(sel, OFTEN, [], 4, FF.Mix(2), (), True) == (["n0", "n1"], ["often0", "often1"])
 
 
-def _planned(repo, *before: str, most: int = 5, places: int = 1):
+def _planned(repo, *before: str, most: int = 5, places: int = 1, new: int = 5):
     cfg = _cfg(repo, guards=("tests/test_guard.py",))
     cfg.gates.unit_tests_max_files = most
-    cfg.ci.failed_before = places
+    cfg.ci.failed_before, cfg.ci.failed_before_new = places, new
     with FF.session(FF.Plan(before=lambda: list(before))):
         return CS.plan(cfg, repo, "main", requested="selected")
 
@@ -250,10 +250,10 @@ def test_a_hook_that_cannot_take_test_files_still_means_the_whole_suite(branch, 
 
 def test_a_hub_change_keeps_its_own_order_when_this_is_switched_off(branch, monkeypatch):  # noqa: F811
     """`[ci].failed_before` is for an ordinary change, and its text says so; a hub change fills the
-    bound itself with what failed before."""
+    bound itself with what failed before. ``new`` = 0: the file is not taken for being new."""
     _tests(branch, "often")
     git(branch, "branch", "-f", "main")
     _hub(branch, monkeypatch)
-    plan = _planned(branch, "tests/test_often.py", most=2, places=0)
+    plan = _planned(branch, "tests/test_often.py", most=2, places=0, new=0)
     assert plan.narrowed and "tests/test_often.py" in plan.tests
     assert "failed_before" not in plan.evidence()
