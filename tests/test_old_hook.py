@@ -272,9 +272,11 @@ def test_ddflows_lines_are_known_when_a_person_indented_them(repo, line, install
     assert hook.read_text() == "#!/bin/sh\nif true; then\n  make a\nfi\n"
 
 
-def test_a_hook_that_only_names_the_marker_is_not_said_to_be_removed(repo):
+@pytest.mark.parametrize("first", ["#!/bin/sh\n", ""])
+def test_a_hook_that_only_names_the_marker_is_not_said_to_be_removed(repo, first):
+    """Regression for B-hooks-uninstall-named-marker-no-shebang."""
     hook = _hook(repo)
-    text = f"#!/bin/sh\ngrep -q '{E.HOOK_MARKER}' other && make mine\n"
+    text = f"{first}grep -q '{E.HOOK_MARKER}' other && make mine\n"
     hook.write_text(text)
     said = E.uninstall(repo)
     assert "REFUSED" in said and "removed the" not in said and hook.read_text() == text
@@ -297,6 +299,8 @@ def test_what_follows_is_not_joined_to_a_bash_pipe_of_both_outputs(repo):
         ("true ||", 1),
         ("false &&", 1),
         ("true || # why", 1),
+        ("true \\", 1),
+        ("true ||\\", 1),
         ("if true; then true ||", 1),
         ("if true; then false ||\n\n", 1),
     ],
@@ -461,3 +465,14 @@ def test_any_byte_of_an_old_hook_that_is_not_utf8_is_left_alone(repo, where):
     hook.write_bytes(raw)
     assert E.install(repo).startswith("REFUSED") and hook.read_bytes() == raw
     assert "REFUSED" in E.uninstall(repo) and hook.read_bytes() == raw
+
+
+@pytest.mark.parametrize("line", OLD_LINES)
+def test_a_hook_without_a_shebang_gets_none_from_uninstall(repo, line):
+    hook = _hook(repo)
+    hook.write_text(f"if true; then\n{E.HOOK_MARKER}\n{line}\nfi\nmake mine\n")
+    E.uninstall(repo)
+    assert hook.read_text() == "if true; then\n:\nfi\nmake mine\n"
+    hook.write_text(f"{E.HOOK_MARKER}\n{line}\nmake mine\n")
+    E.install(repo)
+    assert hook.read_text().startswith("#!/bin/sh\n# ddflow:begin")

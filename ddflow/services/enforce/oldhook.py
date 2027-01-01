@@ -67,12 +67,12 @@ def unguarded(head: str) -> tuple[str, str]:
 
 
 def around(text: str, marker: str, comments: list[str], check: str) -> tuple[str, str, str, bool]:
-    """(shebang, the lines before ddflow's, the lines after, whether ddflow's line that runs ``check`` is
+    """(shebang or "", the lines before ddflow's, the lines after, whether ddflow's line that runs ``check`` is
     there) of a hook written before the region; each line has its line end. Only what ddflow generated,
     its ``marker``, ``comments`` and line, is ddflow's; the rest is a person's. Without a generated line
     the person runs the check, and all goes before: ddflow's line ends the script."""
-    first, _, rest = text.partition("\n")
-    shebang, rest = (first, rest) if first.startswith("#!") else ("#!/bin/sh", text)
+    first, end, rest = text.partition("\n")
+    shebang, rest = (first + end, rest) if first.startswith("#!") else ("", text)
     lines = rest.splitlines(keepends=True)
     runs_check = generated(check)
     at = next((n for n, line in enumerate(lines) if line.strip() == marker), len(lines))
@@ -94,13 +94,14 @@ def around(text: str, marker: str, comments: list[str], check: str) -> tuple[str
             met = True
         else:
             (after if met else before).append(line)
-    return shebang + "\n", *("".join(part) for part in (before, after)), met
+    return shebang, *("".join(part) for part in (before, after)), met
 
 
 def _parses(script: str) -> bool:
     """Whether the shell a hook names takes it, asked with `-n`: nothing of it is run. True as well
     when there is no such shell to ask."""
-    words = script.partition("\n")[0].removeprefix("#!").split()
+    first = script.partition("\n")[0]  # without a shebang git has sh run it
+    words = first.removeprefix("#!").split() if first.startswith("#!") else ["sh"]
     shell = next((w for w in words if Path(w).name in ("sh", "bash", "dash", "ksh", "zsh")), "")
     found = which(shell) if shell else None
     if not found:
@@ -118,13 +119,16 @@ _JOINS = re.compile(r"(?:&&|\|&?)\s*\\?\s*(?:#.*)?$")
 
 def without(before: str, after: str) -> str:
     """The hook once ddflow's lines between ``before`` and ``after`` are gone. A block of a person's
-    that held nothing else gets a `:`, so the rest still parses. Where a person's line waited for
-    ddflow's as its other half, `(exit $?)` takes the place and changes no answer, so what follows is
-    not joined to that line."""
+    that held nothing else gets a `:`, so the rest still parses. What follows is not joined to what was
+    before: where a person's line waited for ddflow's as its other half, `(exit $?)` takes the place and
+    changes no answer; where it ended in a backslash, an empty comment ends it, as ddflow's did."""
     code = (
         x for x in reversed(before.splitlines()) if x.strip() and not x.lstrip().startswith("#")
     )
     joins = bool(_JOINS.search(next(code, ""))) and not _parses(before)
-    filled = f"{before}{'(exit $?)' if joins else ':'}\n{after}"
-    wanted = joins or not _parses(before + after)
+    line = before.removesuffix("\n")
+    goes_on = (len(line) - len(line.rstrip("\\"))) % 2 == 1
+    fill = "(exit $?)" if joins else " #" if goes_on else ":"
+    filled = f"{before}{fill}\n{after}"
+    wanted = joins or goes_on or not _parses(before + after)
     return filled if wanted and _parses(filled) else before + after

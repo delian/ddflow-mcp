@@ -258,6 +258,7 @@ def _replace_old(repo: Path, hook: Path, name: str, region: str, existing: str, 
             f"kept byte for byte; add ddflow's region by hand, or move the file away and run this again"
         )
     shebang, before, after, met = _around_old(existing, name)
+    shebang = shebang or "#!/bin/sh\n"
     if before and not before.endswith("\n"):
         before += "\n"
     decides = guard(shebang + before) if before.strip() and not met else ""
