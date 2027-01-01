@@ -33,6 +33,26 @@ def test_a_discard_with_an_operand_that_is_not_on_the_line_is_refused(repo, line
     assert found is not None and found.entry in ("checkout", "restore"), FB._split(line)
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git -C $(printf 'x checkout') -- .",
+        "git -C $(printf 'x checkout --') .",
+        "git -C $(printf 'x checkout .')",
+        "git $(echo checkout) -- .",
+        "git $(echo checkout --) .ddflow/events",
+        "git $(echo checkout) README.md .",
+        "git -C docs `echo restore` -- ../.ddflow",
+        "git -C $D -- .",
+        "git $CMD -- .ddflow/events",
+    ],
+)
+def test_a_subcommand_that_is_not_on_the_line_may_be_the_discard(repo, line):  # noqa: F811
+    """The shell splits an unquoted one into several words, so the subcommand can be among them."""
+    found = _check(line, repo)
+    assert found is not None and found.data_aware, FB._split(line)
+
+
 @pytest.mark.parametrize("form", ["$(pwd)", "`pwd`", "<(pwd)"])
 def test_the_substitution_is_one_word_and_its_command_is_still_judged(repo, form):  # noqa: F811
     (words, *_rest) = FB._split(f"cmd a {form} b")
@@ -52,6 +72,14 @@ def test_the_substitution_is_one_word_and_its_command_is_still_judged(repo, form
         "git checkout -- README.md # $(pwd)",
         "git checkout -b x$(date +%s)",
         "git commit -m $(date)",
+        "git -C $(pwd) status --short",
+        "git -C $(pwd) log --oneline -- .",
+        "git -C $D diff",
+        "git $CMD",
+        "git $CMD main",
+        "git $(echo log) -- README.md",
+        "git --version",
+        "git",
         "echo $(pwd) `date` $((1+1))",
         "diff <(git show HEAD:README.md) README.md",
         "for f in $(git ls-files); do echo $f; done",

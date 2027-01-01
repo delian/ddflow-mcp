@@ -9,7 +9,13 @@ from pathlib import Path
 from ..adapters import git
 from . import guard_runs as GR
 from .forbidden_discard_paths import GIT_VALUED as _GIT_VALUED
-from .forbidden_discard_paths import checkout_top, no_repository, reach_events, run_dirs
+from .forbidden_discard_paths import (
+    checkout_top,
+    no_repository,
+    opaque,
+    reach_events,
+    run_dirs,
+)
 
 _WRAPPERS = frozenset(
     {
@@ -43,6 +49,8 @@ _PATH_JUDGED = frozenset({"checkout", "restore", "switch"})
 _REVISION = re.compile(
     r"[\w./-]*(?:@\{[\w.:+ -]*\}|\^\{\w*\})(?:[~^]\d*|@\{[\w.:+ -]*\}|\^\{\w*\})*"
 )
+#: A word that can be a git subcommand or alias; a path such as `.`, `a.md` or `docs/a` is not one.
+_SUBCOMMAND = re.compile(r"[A-Za-z][\w-]*")
 #: `git restore`'s options whose next word is the tree to restore from.
 _RESTORE_SOURCE = frozenset({"-s", "--source"})
 #: Any abbreviation of `--pathspec-from-file` git may accept (`--pathspec-file-nul` only goes
@@ -312,6 +320,20 @@ def _restore_paths(rest: list[str]) -> list[str] | None:
     return named + rest[cut + 1 :] or None
 
 
+def _hidden_discard(head: list[str], args: list[str]) -> tuple[str, list[str] | None] | None:
+    """A git command whose subcommand may be a discard that the line does not show: a word the shell
+    expands stands in its place or among the options before it (unquoted it can be several words:
+    `git -C $(printf 'x checkout') -- .`), and what follows is no subcommand but paths. None when a
+    subcommand is there, or nothing at all follows an unknown one (`git $CMD`)."""
+    before = head[1 : len(head) - len(args)]
+    if args and opaque(args[0]):
+        named = [w for w in args[1:] if not w.startswith("-")]
+        return ("checkout", named) if named else None
+    if not any(opaque(w) for w in before) or (args and _SUBCOMMAND.fullmatch(args[0])):
+        return None
+    return "checkout", args or None
+
+
 def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
     """The git discard subcommand `words` and the pathspecs it names (a list after ``--`` or a
     checkout's positionals; None when the discard is unconstrained), or None when `words` is not
@@ -321,6 +343,8 @@ def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
     if not head or head[0].rsplit("/", 1)[-1] != "git":
         return None
     args = _args(head)
+    if hidden := _hidden_discard(head, args):
+        return hidden
     if not args:
         return None
     sub = args[0]
