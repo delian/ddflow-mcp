@@ -111,3 +111,43 @@ def test_neither_does_it_in_a_sync(repo):
     out = sync(repo, item="T1", agent=ME)
     assert out.data["status"] == "merged", out.reason
     assert (wt / "local.txt").read_text() == MINE
+
+
+def _renamed_folder(repo, how: str) -> tuple[Path, Path]:
+    """One side renamed `old` to `local`, the other added `old/x.txt`: git writes `local/x.txt`, a path
+    that neither side's own changes name. An ignored file is there."""
+    for n in range(4):
+        _put(repo, f"old/f{n}.txt").write_text(f"file {n}\n" * 5)
+    _git(repo, "add", "old")
+    _git(repo, "commit", "-qm", "a folder")
+    wt = _ignoring(repo)
+    here, there = (repo, wt) if how == "merge" else (wt, repo)
+    _git(here, "mv", "old", "local")
+    _git(here, "commit", "-qm", "renamed")
+    _land(there, "old/x.txt")
+    return wt, _put(here, "local/x.txt")
+
+
+@pytest.mark.parametrize("how", ["merge", "sync"])
+def test_a_file_that_follows_a_renamed_folder_onto_an_ignored_one_is_refused(repo, how):
+    wt, at = _renamed_folder(repo, how)
+    said = _merge(repo, wt).err if how == "merge" else sync(repo, item="T1", agent=ME).reason
+    assert at.exists() and at.read_text() == MINE and "local/x.txt" in said, said
+
+
+def test_keep_local_sets_such_a_file_aside(repo):
+    _wt, at = _renamed_folder(repo, "sync")
+    out = sync(repo, item="T1", agent=ME, keep_local=True)
+    kept = [p for p in repo.rglob("x.txt") if p.read_text() == MINE]
+    assert kept or at.read_text() == MINE, out.reason
+
+
+@pytest.mark.parametrize("how", ["merge", "sync"])
+def test_a_git_without_a_trial_merge_still_names_what_the_branch_wrote(repo, how, monkeypatch):
+    monkeypatch.setattr("ddflow.infra.worktree._inway._merge_result", lambda *_a: None)
+    wt = _ignoring(repo)
+    here, there = (repo, wt) if how == "merge" else (wt, repo)
+    _base_adds(there, "local.txt")
+    at = _put(here, "local.txt")
+    said = _merge(repo, wt).err if how == "merge" else sync(repo, item="T1", agent=ME).reason
+    assert "local.txt" in said and at.read_text() == MINE

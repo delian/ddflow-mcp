@@ -47,6 +47,7 @@ from ..infra.worktree._inway import (
     _is_there,
     _name,
     _on_disk,
+    written,
 )
 from .cleanup.salvage import MANIFEST, REF_PREFIX
 from .pins_text import _merge_file, merge_pin_text
@@ -111,7 +112,7 @@ def _found(tree: Path, base: str) -> list[File]:
     seen = _diff(tree, "--cached", "--ita-invisible-in-index", "HEAD")
     announced = _diff(tree, "--cached", "--ita-visible-in-index", "HEAD") - seen
     changed = _diff(tree, "HEAD") | _diff(tree, "--cached", "HEAD")
-    coming = _diff(tree, "HEAD", base)
+    coming = _diff(tree, "HEAD", base) | written(tree, base)[0]
     changed |= _in_the_way(tree, changed & set(head) | coming) - set(staged)
     flagged = _flagged(tree)
     unseen = {p for p in coming & flagged if _holds(tree, p)}

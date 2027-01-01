@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from ...adapters import git as G
 from ._mergecore import GIT_REFUSED
+from ._mergeroll_git import _merge_result
 
 LINK, EXECUTABLE, PLAIN, SUBMODULE = "120000", "100755", "100644", "160000"
 #: How many files in the way a refusal names.
@@ -119,15 +120,26 @@ def _in_the_way(tree: Path, wanted: set[str]) -> set[str]:
     return {p for p in places if _holds(tree, p)}.union(*(_below(tree, p) for p in wanted))
 
 
+def written(tree: Path, rev: str) -> tuple[set[str], str]:
+    """The paths that merging ``rev`` into ``tree`` writes, and the commit or tree that says what is
+    put there. What ``rev`` wrote since the two parted: an old file that this side stopped tracking is
+    not brought back. And what git's own trial merge has that HEAD has not: a new file follows its
+    renamed folder to a path that ``rev`` does not know. A git without that trial (before 2.38) is
+    asked for the first part only."""
+    paths = _diff(tree, "--diff-filter=d", f"HEAD...{rev}")
+    result = _merge_result(tree, "HEAD", rev)
+    return (
+        (paths | _diff(tree, "--diff-filter=d", "HEAD", result), result) if result else (paths, rev)
+    )
+
+
 def lost_to(tree: Path, rev: str) -> list[str]:
-    """The files of ``tree`` that git does not track and that merging ``rev`` in would replace. Only
-    what ``rev`` wrote since the two parted counts: an old file that this side stopped tracking is not
-    brought back. One that says what ``rev`` has there loses nothing. Raises `GitError` or `OSError`
-    when that cannot be told."""
-    written = _diff(tree, "--diff-filter=d", f"HEAD...{rev}")
-    found = _in_the_way(tree, written)
+    """The files of ``tree`` that git does not track and that merging ``rev`` in would replace. One that
+    says what the merge puts there loses nothing. Raises `GitError` or `OSError` when that cannot be told."""
+    paths, result = written(tree, rev)
+    found = _in_the_way(tree, paths)
     found = found - set(_index(tree)) if found else found
-    there = _commit(tree, rev) if found else {}
+    there = _commit(tree, result) if found else {}
     return sorted(p for p in found if _on_disk(tree / p, tree, p, store=False) != there.get(p))
 
 
