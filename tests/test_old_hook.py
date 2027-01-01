@@ -88,7 +88,8 @@ def test_a_persons_own_call_of_the_check_still_runs_what_follows_it(repo):
     )
     E.install(repo)
     text = hook.read_text()
-    assert text.index("make my-own-check") < text.index("# ddflow:begin hooks/pre-commit")
+    mine = "#!/bin/sh\nddflow hooks check-commit || exit 1\nmake my-own-check\n"
+    assert text.startswith(mine) and "# ddflow:begin hooks/pre-commit" in text
 
 
 @pytest.mark.parametrize(
@@ -250,9 +251,7 @@ def _unmarked(repo: Path, mine: str) -> Path:
     return hook
 
 
-@pytest.mark.parametrize(
-    "shebang", ["#!/usr/bin/python3", "#!/no/such/sh", "#!/usr/bin/env -S bash -e"]
-)
+@pytest.mark.parametrize("shebang", ["#!/usr/bin/python3", "#!/usr/bin/env -S bash -e"])
 def test_a_script_no_shell_can_check_is_given_back_as_it_was(repo, shebang):
     hook = _hook(repo)
     hook.write_text(f"{shebang}\nmine\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\nmore\n")
@@ -571,7 +570,9 @@ def test_a_hook_that_only_names_the_marker_is_not_ddflows(repo, act, mine):
     assert E.armed(repo).via == ""
 
 
-@pytest.mark.parametrize(("end", "taken"), [("\\", False), ("\\\\", True), ("", True)])
+@pytest.mark.parametrize(
+    ("end", "taken"), [("\\", False), ("\\\\", True), ("", True), ("\n# C:\\", True)]
+)
 def test_a_last_line_that_goes_on_is_not_given_ddflows_guard(repo, end, taken):
     """The shell would read the guard as more words of that command."""
     hook = _hook(repo)
@@ -580,3 +581,22 @@ def test_a_last_line_that_goes_on_is_not_given_ddflows_guard(repo, end, taken):
     said = E.install(repo)
     assert ("REFUSED" not in said) is taken and (hook.read_text() != was) is taken
     assert taken or "backslash" in said
+
+
+def test_another_shell_is_not_asked_for_the_one_a_hook_names(repo, monkeypatch):
+    """What dash refuses may be good bash, and the other way round."""
+    real = oldhook.which
+    monkeypatch.setattr(oldhook, "which", lambda c: None if Path(c).name == "bash" else real(c))
+    hook = _hook(repo)
+    was = f"#!/bin/bash\nfunction check {{\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\n}}\n"
+    hook.write_text(was)
+    said = E.uninstall(repo)
+    assert "REFUSED" in said and "there is no /bin/bash" in said and hook.read_text() == was
+
+
+def test_a_comment_that_ends_in_a_backslash_joins_nothing(repo):
+    hook = _hook(repo)
+    hook.write_text(f"#!/bin/sh\n# C:\\\n{E.HOOK_MARKER}\n{OLD_LINES[0]}\n: mine\n: # C:\\\n")
+    E.install(repo)
+    E.uninstall(repo)
+    assert hook.read_text() == "#!/bin/sh\n# C:\\\n: mine\n: # C:\\\n"

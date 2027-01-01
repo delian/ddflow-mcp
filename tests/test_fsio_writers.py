@@ -55,7 +55,8 @@ def test_a_ddflow_hook_is_rewritten_through_a_link_and_stays_executable(tmp_path
     hooks = tmp_path / "hooks"
     hooks.mkdir()
     impl = tmp_path / "pre-commit.impl"
-    impl.write_text(f"#!/bin/sh\n{E.HOOK_MARKER}\nold\n")
+    old = 'exec "/opt/ddflow" hooks check-commit "$@"'  # as ddflow wrote it before regions
+    impl.write_text(f"#!/bin/sh\n{E.HOOK_MARKER}\n{old}\n")
     impl.chmod(0o755)
     os.symlink(impl, hooks / "pre-commit")
     msg = E._install_one(

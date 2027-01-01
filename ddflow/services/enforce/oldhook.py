@@ -112,9 +112,9 @@ def _parses(script: str) -> bool:
     shell = next((w for w in words if Path(w).name in _SHELLS), "")
     if not shell:
         return True
-    found = which(shell) or which("sh")
-    if not found:
-        raise CannotCheck("there is no sh")
+    found = which(shell)
+    if not found:  # no other one is asked: what dash refuses may be good bash
+        raise CannotCheck(f"there is no {shell}")
     try:
         ran = proc.run([found, "-n"], input=script.encode(), capture_output=True, timeout=10)
     except (OSError, proc.SubprocessError) as exc:
@@ -138,8 +138,10 @@ _WANTS = re.compile(r"(?:[(){&|!\\]|(?:^|[\s;])(?:then|do|else|elif|if|while|unt
 
 
 def goes_on(text: str) -> bool:
-    """Whether the last line ends in a backslash that joins the next one to it."""
+    """Whether the last line ends in a backslash that joins the next one to it; in a comment none does."""
     line = text.removesuffix("\n")
+    if re.match(r"\s*#", line.rpartition("\n")[2]):
+        return False
     return (len(line) - len(line.rstrip("\\"))) % 2 == 1
 
 
