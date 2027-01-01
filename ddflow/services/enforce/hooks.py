@@ -284,6 +284,17 @@ def _around_old(text: str, name: str) -> tuple[str, str, str, bool]:
     return shebang + "\n", *("".join(part) for part in (before, after)), met
 
 
+#: The end of a line after which the shell wants a command: nothing there is a syntax error.
+_OPENS = re.compile(r"(?:(?:^|[\s;])(?:then|do|else|\{|\()|\(\)\s*\{|&&|\|)\s*(?:#.*)?$")
+
+
+def _without(before: str, after: str) -> str:
+    """The hook once ddflow's lines between ``before`` and ``after`` are gone. A block of a person's
+    that held nothing else gets a `:`, so the rest still parses and runs."""
+    last = next((x for x in reversed(before.splitlines()) if x.strip()), "")
+    return before + (":\n" if _OPENS.search(last) else "") + after
+
+
 def _save_old(repo: Path, hook: Path) -> str:
     """Copy a hook written before the region aside, before any line of it is taken for ddflow's;
     the clause that says where. Raises `OSError` when it cannot be saved: then nothing is taken."""
@@ -471,6 +482,9 @@ def uninstall(repo: Path) -> str:
             begin = f"# ddflow:begin hooks/{name} "  # the guard right above it came with it
             text = text.replace(f"{_STILL_DECIDES}\n{begin}", begin, 1)
             rest = hook_region(name).remove(text)
+            head = text.partition(begin)[0]
+            if rest != text and rest.startswith(head):
+                rest = _without(head, rest[len(head) :])
         except RegionError:  # broken markers: nothing here says what is ours to cut
             out.append(f"REFUSED: {hook} has broken ddflow markers; leaving it alone")
             continue
@@ -483,7 +497,8 @@ def uninstall(repo: Path) -> str:
             except OSError as exc:
                 out.append(_unsaved(hook, exc))
                 continue
-            rest = "".join(_around_old(text, name)[:3])
+            shebang, before, after, _ = _around_old(text, name)
+            rest = _without(shebang + before, after)
         if rest != text and not exact and "\ufffd" in rest:
             # A byte OUTSIDE the region that is not UTF-8: writing `rest` back would turn it
             # into U+FFFD. One inside the region goes with the region.

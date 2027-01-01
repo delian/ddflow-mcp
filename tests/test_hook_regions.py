@@ -216,6 +216,32 @@ def test_ddflows_line_above_the_marker_is_a_persons_and_their_last_line_decides(
     assert proc.run([str(hook)], cwd=repo).returncode == 1
 
 
+@pytest.mark.parametrize("installs", [0, 1])
+@pytest.mark.parametrize(
+    ("opens", "closes"),
+    [
+        ('if [ "$RUN" = 1 ]; then', "fi"),
+        ("if true; then\n  :\nelse  # not here", "fi"),
+        ("for x in 1; do\n", "done"),
+        ("check() {", "}"),
+        ("(", ")"),
+        ("true &&", "true"),
+        ("case $RUN in\n1)", ";;\nesac"),
+    ],
+)
+def test_a_block_that_held_only_ddflows_line_still_parses(repo, opens, closes, installs):
+    hook = _hook(repo)
+    ours = f"{E.HOOK_MARKER}\n{OLD_LINES[0]}"
+    hook.write_text(f"#!/bin/sh\n{opens}\n{ours}\n{closes}\necho reached\n")
+    for _ in range(installs):
+        E.install(repo)
+    E.uninstall(repo)
+    hook.chmod(0o755)
+    ran = proc.run([str(hook)], cwd=repo, capture_output=True, text=True)
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, "reached\n", "")
+    assert "ddflow" not in hook.read_text()
+
+
 def test_a_persons_own_guard_line_is_not_taken_with_ddflows(repo):
     hook = _hook(repo)
     guard = E.hooks._STILL_DECIDES
