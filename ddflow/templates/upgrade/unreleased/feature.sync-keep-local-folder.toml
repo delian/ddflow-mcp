@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "sync-keep-local-folder"
+why = "`ddflow sync --keep-local` put uncommitted work into git's stash, whose stack every worktree of a repository shares: it could drop another session's entry, and the project forbids agents to touch it (B-sync-keep-local-uses-git-stash)."
+effect = "`ddflow sync --keep-local` moves uncommitted work into a folder under `[worktree].salvage_dir` (default `.ddflow/local/salvage`), merges, and puts it back; git's stash is not used. The result is now `sync@2`: `kept_stash` (a stash sha) and `stash_note` are gone. A script or front end that read them reads `kept_copy` (the folder that was kept, with `files/` and `staged/`), `kept_files` (not put back), `merged_files` (merged with the base's change: check them) and `left_over` (the work is back, but something could not be tidied up). Work left over no longer makes the exit code 1, as `stash_note` did: read `left_over`. A kept folder is removed by `ddflow cleanup --apply` after `[worktree].salvage_keep_days` (default 30; 0 keeps it). Nothing needs migrating, and a stash entry an older sync left stays in `git stash list` until you take it out."
+impact = "breaking"

@@ -17,6 +17,7 @@ from ddflow.adapters import proc
 from ddflow.api.lifecycle.sync import sync
 from ddflow.config import Config
 from ddflow.services import setaside as SA
+from ddflow.services import upgrade_manifest as UM
 from ddflow.services.cleanup import salvage as SV
 
 
@@ -474,3 +475,11 @@ def test_a_clean_tree_makes_no_folder(repo):
     _land(repo, "src/a.py")
     out = _keep(repo)
     assert out.ok and not out.data["kept_copy"] and _folders(repo) == []
+
+
+def test_the_result_fields_that_went_are_declared_as_a_breaking_change():
+    """r-upgrade-safe and docs/ddflow/compatibility.md: a removed result field is breaking, and a
+    script that read it is told what to read instead."""
+    said = [c for c in UM.load().changes() if "kept_stash" in c.effect and "stash_note" in c.effect]
+    assert [c.impact for c in said] == ["breaking"]
+    assert all(f in said[0].effect for f in ("sync@2", "kept_copy", "kept_files", "left_over"))
