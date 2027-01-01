@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "default-d"
+why = "The packaged defaults were one generated file: every new setting changed it, so parallel work collided there, and it stood at its size limit (CFG-split-default-toml)."
+effect = "`ddflow/templates/default.toml` is now `ddflow/templates/default.d/`, one file per section and per default gate. `ddflow config defaults` prints the same text as before, and every default has the same value."
+impact = "additive"

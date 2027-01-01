@@ -1,0 +1,7 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[gate.dedupe]
+title = "Deduplication"
+description = "Did this work re-implement something the project already has?"
+evidence = true
+applies_to = "both"
+prompt = "Search by OPERATION, not by the name you invented ('retry with backoff', 'atomic write'). Start from a mechanical clone report if the project has one. Second occurrence: reuse or extract. Third: extraction is mandatory."

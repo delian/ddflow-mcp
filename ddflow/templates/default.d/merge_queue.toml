@@ -1,0 +1,11 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[merge_queue]
+max_batch = 5
+run_unit_tests = false
+timeout_s = 0
+eta_default_s = 900
+eta_history = 5
+keep_history = 50
+auto_run = "on"
+auto_run_after_s = 120
+auto_run_max_parallel = 1

@@ -1,0 +1,7 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[gate.merge]
+title = "Merge"
+description = "Land the work on the base branch."
+applies_to = "both"
+prompt = "`ddflow merge <id>` — merges from the primary checkout without a checkout."
+needs_branch = true

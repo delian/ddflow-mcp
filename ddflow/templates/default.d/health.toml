@@ -1,0 +1,21 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[health]
+mode = "propose"
+stall_s = 3600
+runaway_s = 14400
+interval_s = 900
+shown = 10
+idle_s = 900
+check_budget_s = 60
+reply_s = 600
+crash_s = 300
+orphan_s = 300
+mode_idle = "inherit"
+mode_stalled = "apply"
+mode_unresponsive = "inherit"
+mode_locked = "inherit"
+mode_crashed = "apply"
+mode_runaway = "inherit"
+mode_orphan_wait = "inherit"
+host_checks = true
+host_units = ["claude-rc@*.service"]

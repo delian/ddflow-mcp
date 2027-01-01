@@ -1,0 +1,8 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[procs]
+reap = "request"
+grace_s = 5
+max_per_pass = 20
+max_age_s = 0
+lookalike = ["roborev daemon"]
+containment_floor = 0

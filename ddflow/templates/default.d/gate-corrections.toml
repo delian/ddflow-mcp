@@ -1,0 +1,6 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[gate.corrections]
+title = "Corrections"
+description = "Apply what the phase-level passes surfaced."
+applies_to = "phase"
+prompt = "Fix what the phase gates found; each fix carries its own regression test."
