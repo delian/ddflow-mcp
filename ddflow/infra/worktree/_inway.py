@@ -140,19 +140,50 @@ def _trial(tree: Path, rev: str) -> str:
     return r.out.splitlines()[0].strip()
 
 
+def _moved(tree: Path, *args: str) -> list[tuple[str, str]]:
+    """The folders that the renames git lists for ``args`` lead from and to, the highest that fit."""
+    found = []
+    renames = ("--format=", "--name-status", "-M", "--diff-filter=R")
+    raw = _git(tree, args[0], *renames[args[0] == "diff" :], *args[1:], z=True).out_bytes or b""
+    words = [w for w in (_name(r).strip("\n") for r in raw.split(b"\0")) if w]
+    for old, new in zip(words[1::3], words[2::3], strict=True):
+        a, b = Path(old).parent, Path(new).parent
+        while a.name and a.name == b.name:
+            a, b = a.parent, b.parent
+        if a.name and (a, b) not in found:
+            found.append((a, b))
+    return [(f"{a}/", "" if b == Path() else f"{b}/") for a, b in found]
+
+
+def _followed(paths: set[str], moved: list[tuple[str, str]]) -> set[str]:
+    """``paths`` and where each goes when git lets it follow the folders that ``moved``, in turn."""
+    for old, new in moved:
+        paths = paths | {new + p[len(old) :] for p in paths if p.startswith(old)}
+    return paths
+
+
 def written(tree: Path, rev: str, *, rebase: bool = False) -> tuple[set[str], str]:
     """The paths that merging ``rev`` into ``tree`` writes, and the commit or tree that says what is put
-    there: what git's own trial merge has that HEAD has not. Only the trial knows that a file follows
-    its renamed folder, or that an old file this side stopped tracking is not brought back. A git without
-    it is asked what ``rev`` wrote since the two parted. A ``rebase`` first puts all of ``rev`` into the
-    tree, then each commit of this side, one that a later commit takes back included."""
+    there: what git's own trial merge has that HEAD has not. Only the trial knows for sure that a file
+    follows its renamed folder, or that an old file this side stopped tracking is not brought back.
+    Without it, every path that either side wrote counts, and every folder it may have followed. So it
+    does for a ``rebase``, which first puts all of ``rev`` into the tree, then each commit of this side,
+    one that a later commit takes back included."""
     there = "--diff-filter=d"
+    theirs, ours = f"HEAD...{rev}", f"{rev}...HEAD"
     result = _trial(tree, rev)
-    paths = _diff(tree, there, "HEAD", result) if result else _diff(tree, there, f"HEAD...{rev}")
-    if rebase:
-        replayed = ("log", "--format=", "--name-only", "--no-renames", there, f"{rev}..HEAD")
-        paths |= _diff(tree, there, "HEAD", rev) | _names(tree, *replayed)
-    return paths, result or rev
+    if result and not rebase:
+        return _diff(tree, there, "HEAD", result), result
+    if not rebase:
+        paths = _diff(tree, there, theirs) | _diff(tree, there, ours)
+        return _followed(paths, _moved(tree, "diff", ours) + _moved(tree, "diff", theirs)), rev
+    replayed = f"{rev}..HEAD"
+    paths = _names(tree, "log", "--format=", "--name-only", "--no-renames", there, replayed)
+    paths |= _diff(tree, there, "HEAD", rev) | (
+        _diff(tree, there, "HEAD", result) if result else set()
+    )
+    moved = _moved(tree, "log", "--reverse", replayed) + _moved(tree, "diff", theirs)
+    return _followed(paths, moved), result or rev
 
 
 def lost_to(tree: Path, rev: str, *, rebase: bool = False) -> list[str]:

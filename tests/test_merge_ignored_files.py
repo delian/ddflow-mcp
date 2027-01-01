@@ -151,24 +151,44 @@ def test_keep_local_sets_such_a_file_aside(repo, git_asks):
     assert (Path(out.data["kept_copy"]) / "files/local/x.txt").read_text() == MINE
 
 
+def _git_answers(monkeypatch, code: int, err: str) -> None:
+    """Every trial merge ends this way; all else is git's own."""
+    real = WAY.G.run
+
+    def run(at, *args, **kw):
+        return WAY.G.GitResult(code, "", err) if args[0] == "merge-tree" else real(at, *args, **kw)
+
+    monkeypatch.setattr(WAY.G, "run", run)
+
+
 @pytest.mark.parametrize("how", ["merge", "sync"])
 def test_a_git_without_a_trial_merge_still_names_what_the_branch_wrote(repo, how, monkeypatch):
-    real = WAY.G.run
-    monkeypatch.setattr(
-        WAY.G,
-        "run",
-        lambda at, *a, **kw: (
-            WAY.G.GitResult(129, "", "usage: git merge-tree")
-            if a[0] == "merge-tree"
-            else real(at, *a, **kw)
-        ),
-    )
+    _git_answers(monkeypatch, 129, "usage: git merge-tree")
     wt = _ignoring(repo)
     here, there = (repo, wt) if how == "merge" else (wt, repo)
     _base_adds(there, "local.txt")
     at = _put(here, "local.txt")
     said = _merge(repo, wt).err if how == "merge" else sync(repo, item="T1", agent=ME).reason
     assert "local.txt" in said and at.read_text() == MINE
+
+
+@pytest.mark.parametrize("renamed_by", ["this side", "the branch"])
+def test_such_a_git_is_followed_through_a_renamed_folder(repo, renamed_by, monkeypatch):
+    for n in range(4):
+        _put(repo, f"old/sub/f{n}.txt").write_text(f"file {n}\n" * 5)
+    _git(repo, "add", "old")
+    _git(repo, "commit", "-qm", "a folder")
+    wt = _ignoring(repo)
+    mover, adder = (repo, wt) if renamed_by == "this side" else (wt, repo)
+    _git(mover, "mv", "old", "local")
+    _git(mover, "commit", "-qm", "renamed")
+    _land(adder, "old/sub/x.txt")
+    at = _put(repo, "local/sub/x.txt")
+    _git(repo, "config", "merge.directoryRenames", "true")
+    _git_answers(monkeypatch, 129, "usage: git merge-tree")
+    r = _merge(repo, wt)
+    assert at.exists() and at.read_text() == MINE
+    assert not r.attempted and "local/sub/x.txt" in r.err
 
 
 def _renamed_here_changed_there(repo) -> Path:
@@ -260,14 +280,25 @@ def test_a_rebase_replays_a_file_that_a_later_commit_takes_back(repo, monkeypatc
 @pytest.mark.parametrize("how", ["merge", "sync"])
 def test_a_trial_merge_that_fails_is_no_answer(repo, how, monkeypatch):
     wt, at = _renamed_folder(repo, how)
-    real = WAY.G.run
-    monkeypatch.setattr(
-        WAY.G,
-        "run",
-        lambda at, *a, **kw: (
-            WAY.G.GitResult(128, "", "no room") if a[0] == "merge-tree" else real(at, *a, **kw)
-        ),
-    )
+    _git_answers(monkeypatch, 128, "no room")
     said = _merge(repo, wt).err if how == "merge" else sync(repo, item="T1", agent=ME).reason
     assert at.exists() and at.read_text() == MINE
     assert "could not tell" in said and "no room" in said
+
+
+def test_a_rebase_is_followed_through_a_folder_renamed_and_renamed_back(repo, monkeypatch):
+    """The base's old/x.txt goes to local/x.txt and back while the commits are replayed."""
+    for n in range(4):
+        _put(repo, f"old/f{n}.txt").write_text(f"file {n}\n" * 5)
+    _git(repo, "add", "old")
+    _git(repo, "commit", "-qm", "a folder")
+    wt = _ignoring(repo)
+    for old, new in (("old", "local"), ("local", "old")):
+        _git(wt, "mv", old, new)
+        _git(wt, "commit", "-qm", f"{old} is {new}")
+    _land(repo, "old/x.txt")
+    at = _put(wt, "local/x.txt")
+    _git(repo, "config", "merge.directoryRenames", "true")
+    out = _sync_by_rebase(repo, monkeypatch)
+    assert at.exists() and at.read_text() == MINE
+    assert out.data["status"] == "refused" and "local/x.txt" in out.reason
