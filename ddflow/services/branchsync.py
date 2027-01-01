@@ -8,9 +8,7 @@ any OTHER conflict aborts the merge, so the branch is left exactly as it was.
 
 from __future__ import annotations
 
-import os
 import re
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,6 +16,8 @@ from ..adapters import git as G
 from ..infra import worktree as W
 from . import drift as D
 from . import probe as PR
+from . import setaside as SA
+from .cleanup.salvage import home
 from .enforce.driftchecks import rulebooks
 from .pins import pin_files
 
@@ -46,12 +46,14 @@ class SyncResult:
     detail: str = ""
     #: False only when `git merge --abort` itself failed after a conflict.
     aborted: bool = True
-    #: `--keep-local`: the stash holding the uncommitted work when it could NOT be put back
-    #: (apply conflicted); "" when nothing was stashed or it was restored and dropped.
-    kept_stash: str = ""
-    #: `--keep-local`: the work is back but the stash bookkeeping is not finished (an entry
-    #: left behind, or another session's entry that could not be stored back); "" when clean.
-    stash_note: str = ""
+    #: `--keep-local`: the folder with the uncommitted work that was NOT put back, and its files;
+    #: "" and none when everything was, or nothing was set aside.
+    kept_copy: str = ""
+    kept_files: list[str] = field(default_factory=list)
+    #: the files merged with a change of the base; ``kept_copy`` has them as they were before.
+    merged_files: list[str] = field(default_factory=list)
+    #: a folder or ref that could not be tidied up after the work was put back, and the next step.
+    left_over: str = ""
     #: The resume-vs-restart verdict of `branchsync.merge_back` -- ``up_to_date`` |
     #: ``superseded`` | ``clean`` | ``conflicts:<n>`` | ``unavailable`` -- filled for the
     #: `--check` path, where no merge runs; "" elsewhere (the real merge names its outcome).
@@ -113,133 +115,6 @@ def _unsafe(out: SyncResult, tree: Path, keep_local: bool = False) -> SyncResult
             ),
         )
     return None
-
-
-def _stash_find(tree: Path, tag: str) -> tuple[str, str] | None:
-    """(sha, ``stash@{n}``) of the stash entry named ``tag``, ("", "") when the list holds
-    none, or None when ``git stash list`` itself failed: that is UNKNOWN, not "no entry"."""
-    r = W.git(tree, "stash", "list", "--format=%H %gd %gs")
-    if not r.ok:
-        return None
-    for line in r.out.splitlines():
-        sha, ref, subject = [*line.split(" ", 2), "", ""][:3]
-        if tag in subject or tag == sha:
-            return sha, ref
-    return "", ""
-
-
-def _stash_find_sure(tree: Path, tag: str, tries: int = 3) -> tuple[str, str] | None:
-    """`_stash_find` for an entry KNOWN to exist (just pushed, or applied): retried a bounded
-    number of times while the list fails or does not show it (another session may have it out
-    of the stack for an instant). None = still unknown, never "there is none"."""
-    for _ in range(tries):
-        found = _stash_find(tree, tag)
-        if found is not None and found[0]:
-            return found
-    return None
-
-
-def _stash_away(tree: Path, tag: str) -> str:
-    """Stash tracked, staged and untracked work under ``tag``; "" when there was none,
-    else the entry's sha. Never a bare stash: the stack is shared by every worktree, so the
-    entry is found again BY TAG (another session may push meanwhile). RuntimeError when the
-    push failed, or succeeded but the entry cannot be located (then the message names the tag)."""
-    r = W.git(tree, "stash", "push", "-u", "-m", tag)
-    if not r.ok:
-        raise RuntimeError(r.err or r.out)
-    # git saved nothing: no entry to find. Anchored: a saved stash says "Saved working
-    # directory ... On <branch>: <tag>", so a tag that spells this phrase cannot match.
-    if f"{r.out}\n{r.err}".strip().lower().startswith("no local changes"):
-        return ""
-    found = _stash_find_sure(tree, tag)  # it WAS pushed: absent = unknown
-    if found is not None:
-        return found[0]
-    top = W.git(tree, "rev-parse", "--verify", "-q", "refs/stash")  # newest entry, if it is ours
-    if top.ok and top.out:
-        subj = W.git(tree, "log", "-1", "--format=%s", top.out)
-        if subj.ok and tag in subj.out:
-            return top.out
-    raise RuntimeError(
-        f"`git stash list` failed after the stash was pushed, so the entry cannot be located. "
-        f"Nothing was merged. If `git stash list` shows an entry whose message contains "
-        f"{tag!r}, your uncommitted work is in it: `git stash apply` that entry. "
-        "If it shows none, nothing was stashed."
-    )
-
-
-def _stash_back(tree: Path, tag: str, sha: str) -> str:
-    """Re-apply the stash ``sha`` and drop the entry named ``tag``. "" when restored, else
-    why not -- the entry then stays, holding the work. A drop that could not finish (the work
-    IS back) comes back as a string starting with DROP_INCOMPLETE."""
-    r = W.git(tree, "stash", "apply", "--index", sha)  # staged stays staged
-    if not r.ok:  # e.g. a conflict, or an index the merge made impossible: plain apply
-        r = W.git(tree, "stash", "apply", sha)
-    if not r.ok:
-        return r.err or r.out or "git stash apply failed"
-    found = _stash_find_sure(tree, tag)  # it exists: apply keeps the entry
-    if found is None:
-        return DROP_INCOMPLETE + (
-            f"`git stash list` failed or did not show the entry {sha[:12]} ({tag}), so it was not dropped; "
-            "your work is back in the tree. Drop it by hand once you have checked."
-        )
-    if found[1]:
-        return _drop(tree, found[1], sha)
-    return ""
-
-
-#: prefix of `_stash_back`'s answer when the work is restored but the stash bookkeeping is not.
-DROP_INCOMPLETE = "\x00drop-incomplete\x00"
-
-
-def _drop(tree: Path, ref: str, sha: str) -> str:
-    """Drop the stash entry ``sha``, first trying ``ref`` (where it was found). ``stash@{n}``
-    shifts when another worktree pushes between lookup and drop, so what git says it dropped
-    is checked every time: a stranger's entry taken by mistake is stored back under its own
-    message (and that must succeed), and ours is looked up again, until ours is the one gone
-    (bounded). "" when ours is gone and nothing else was lost; else DROP_INCOMPLETE + what is
-    left over, by sha, so nothing is reported as done that is not."""
-    for _ in range(5):
-        r = W.git(tree, "stash", "drop", ref)
-        if not r.ok:  # the selector went stale (an entry below it was dropped): by sha
-            found = _stash_find_sure(tree, sha)
-            if found is None:
-                return (
-                    DROP_INCOMPLETE
-                    + f"`git stash list` failed or did not show entry {sha[:12]}; it may remain."
-                )
-            ref = found[1]
-            continue
-        got = re.search(r"\(([0-9a-f]{40,64})\)", r.out)
-        if not got:  # cannot tell WHICH entry went: never a clean answer
-            return DROP_INCOMPLETE + (
-                f"`git stash drop` did not say which entry it dropped; entry {sha[:12]} ({sha}) "
-                "may be gone or still in `git stash list`: check it."
-            )
-        if got.group(1) == sha:
-            return ""
-        was = W.git(tree, "log", "-1", "--format=%s", got.group(1))
-        message = was.out if was.ok and was.out else "restored by ddflow sync --keep-local"
-        stored = W.git(tree, "stash", "store", "-m", message, got.group(1))
-        lost = (
-            ""
-            if stored.ok
-            else f" ANOTHER SESSION'S stash entry {got.group(1)[:12]} was dropped by mistake and "
-            f"could not be stored back ({(stored.err or stored.out).strip()}): "
-            f"`git stash store -m 'restored' {got.group(1)}` puts it back."
-        )
-        found = _stash_find_sure(tree, sha)  # ours moved: by its sha now
-        if found is None:
-            return (
-                DROP_INCOMPLETE
-                + f"`git stash list` failed or did not show entry {sha[:12]}; it may remain.{lost}"
-            )
-        ref = found[1]
-        if lost:
-            return DROP_INCOMPLETE + f"entry {sha[:12]} was left in the stash.{lost}"
-    return DROP_INCOMPLETE + (
-        f"gave up after 5 races with other sessions' stash pushes; your work is back in the "
-        f"tree, and entry {sha[:12]} ({sha}) is still in `git stash list`: drop it by hand."
-    )
 
 
 def _failed_merge(out: SyncResult, tree: Path, base: str, r) -> SyncResult:
@@ -309,17 +184,13 @@ def sync(
     out = SyncResult(rep.base, "behind", rep.behind, rep.code_behind, len(rep.relevant))
     if (refusal := _unsafe(out, tree, keep_local)) is not None:
         return refusal
-    tag = ""
-    sha = ""
+    aside = None
     if keep_local:
-        tag = f"ddflow-sync-keep-local-{os.getpid()}-{time.time_ns()}"
         try:
-            sha = _stash_away(tree, tag)
-        except RuntimeError as e:
+            aside = SA.away(tree, rep.base, home(repo, cfg.worktree.salvage_dir))
+        except SA.SetAsideError as e:
             return _stop(out, "refused", detail=f"could not set the uncommitted work aside: {e}")
-    rebase = strategy == "rebase"
-    out = _bring_base(out, tree, rep.base, rebase)
-    out = _restore(out, tree, tag, sha)
+    out = _restore(_bring_base(out, tree, rep.base, strategy == "rebase"), tree, aside)
     if out.status not in ("merged", "rebased"):
         return out
     out.commits = [c.sha for c in rep.commits]
@@ -362,19 +233,17 @@ def _bring_base(out: SyncResult, tree: Path, base: str, rebase: bool) -> SyncRes
     return out
 
 
-def _restore(out: SyncResult, tree: Path, tag: str, sha: str) -> SyncResult:
-    if not sha:
+def _restore(out: SyncResult, tree: Path, aside: SA.Aside | None) -> SyncResult:
+    if aside is None:
         return out
-    if W.merging(tree) is not False:  # an abort that failed: the stash stays, untouched
-        out.kept_stash = sha
-        return out
-    why = _stash_back(tree, tag, sha)
-    if why.startswith(DROP_INCOMPLETE):
-        out.stash_note = why[len(DROP_INCOMPLETE) :].strip()
-        out.detail += f"\nstash left over: {out.stash_note}"
-    elif why:
-        out.kept_stash = sha
-        out.detail += f"\nputting your uncommitted work back failed: {why.strip()}"
+    if W.merging(tree) is not False:  # an abort that failed: the work stays where it is safe
+        out.kept_files = [f.path for f in aside.files]
+    else:
+        out.kept_files = SA.back(aside, tree)
+        out.merged_files = sorted(aside.merged)
+        out.left_over = aside.left
+    if out.kept_files or out.merged_files:
+        out.kept_copy = str(aside.folder)
     return out
 
 
