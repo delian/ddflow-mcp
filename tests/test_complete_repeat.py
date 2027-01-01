@@ -77,3 +77,11 @@ def test_a_repeat_releases_the_lease_a_cut_off_completion_left(repo):
     code, out, err = run_cli(repo, "complete", "T1", "--model", "some-model")
     assert code == 2, out + err
     assert any(e.kind == "lease.released" and e.subject == "T1" for e in EventLog(repo).read_all())
+
+
+def test_a_repeat_of_a_finished_completion_adds_nothing_to_the_log(repo):
+    _done(repo)
+    before = [e.kind for e in EventLog(repo).read_all()]
+    for _ in range(2):
+        assert run_cli(repo, "complete", "T1", "--model", "some-model")[0] == 2
+    assert [e.kind for e in EventLog(repo).read_all()] == before

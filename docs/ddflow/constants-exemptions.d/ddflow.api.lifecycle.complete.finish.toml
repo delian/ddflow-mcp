@@ -1,2 +1,0 @@
-[exempt]
-"ddflow/api/lifecycle/complete/finish.py:_RECORD_LOCK_WAIT_S" = 'internal timing of the per-item lock around one completion append: a single-flight timing, not a workload setting'

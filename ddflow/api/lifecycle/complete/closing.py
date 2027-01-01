@@ -7,13 +7,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ....adapters import digest, fsio
 from ....core import outcome as O
+from ....core.model import fold
 from ....services import completion as CM
 from ....services import leases as L
 from ....services.gates import skip_followup as SF
 from ...knowledge import bug_fixed
 from ...knowledge.regression import regression_arg_refusal
 from ...knowledge.self_assessment import auto_file
+from ...report import keep_report
 
 
 def _phase_end_self_assessment(repo: Path, text: str, agent: str, extra: dict[str, Any]) -> None:
@@ -37,19 +40,38 @@ def _phase_end_self_assessment(repo: Path, text: str, agent: str, extra: dict[st
         }
 
 
-def _already_completed(log, cfg, st, it, pending, closing) -> O.Outcome:
-    """The answer to `complete` on a done item: nothing is written, so history holds one
-    completion of it. A wanted change has its own command, named here."""
-    # A completion cut off after its record left these undone; each does nothing otherwise.
-    if it.lease is not None and it.lease.holder == log.agent_id:
-        L.release(log, it.id, note="completed")
-    SF.settle_completed(log, st, cfg, it.id)
-    why = f"{it.id} is already completed ({it.completed_at}): nothing was written."
+#: How long one `complete` waits for another of the same item.
+_RECORD_LOCK_WAIT_S = 60
+
+
+def _record_lock(repo: Path, item: str):
+    """One completion of ``item`` at a time: its record and what follows it."""
+    name = digest.hasher(item.encode()).hexdigest()[:16]
+    return fsio.file_lock(repo / ".ddflow" / "local" / f"complete-{name}.lock", _RECORD_LOCK_WAIT_S)
+
+
+def _already_completed(it, pending, closing) -> O.Outcome:
+    """The answer to `complete` on a done item: no second completion is written. A wanted
+    change has its own command, named here."""
+    why = f"{it.id} is already completed ({it.completed_at})."
     if closing and pending:
         why += " To close its bug: `ddflow bug fixed <id> --regression-test <test>`."
     else:
         why += f" To change the recorded commit: `ddflow correct {it.id} --field sha`."
     return O.nothing("item.completed", why, id=it.id)
+
+
+def _repeat_completion(repo: Path, log, cfg, item: str, agent: str, pending, closing) -> O.Outcome:
+    """A repeat finishes what a completion cut off after its record left undone (its lease,
+    its follow-ups, its report); each does nothing when already done."""
+    with _record_lock(repo, item):
+        st = fold(log.read_all(), strict=False)
+        it = st.items[item]
+        if it.lease is not None and it.lease.holder == log.agent_id:
+            L.release(log, item, note="completed")
+        SF.settle_completed(log, st, cfg, item)
+        keep_report(repo, item, agent=agent)
+    return _already_completed(it, pending, closing)
 
 
 def _close_arg_refusal(

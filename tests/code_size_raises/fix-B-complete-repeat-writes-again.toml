@@ -1,2 +1,2 @@
-bytes = 1764
+bytes = 2347
 reason = "complete answers a repeat on a done item instead of writing a second completion; nothing checked the state there"
