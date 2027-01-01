@@ -12,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from ddflow.adapters import proc
 from ddflow.services import claudehooks as CH
 from ddflow.services import enforce as E
 from ddflow.services import legacy as L
@@ -108,6 +109,42 @@ def test_a_persons_own_call_of_the_check_still_runs_what_follows_it(repo):
     assert text.index("make my-own-check") < text.index("# ddflow:begin hooks/pre-commit")
 
 
+@pytest.mark.parametrize(
+    "mine",
+    [
+        'exec "/opt/ddflow-wrapper" hooks check-commit "$@"',
+        'exec "/opt/ddflow" hooks check-msg "$@"',
+    ],
+)
+def test_a_persons_own_launcher_in_place_of_ddflows_stays(repo, mine):
+    hook = _hook(repo)
+    hook.write_text(_old_hook(mine))
+    E.install(repo)
+    assert mine in hook.read_text()
+    hook.write_text(_old_hook(mine))
+    E.uninstall(repo)
+    assert mine in hook.read_text()
+
+
+@pytest.mark.parametrize("name", ["pre-commit", "commit-msg"])
+def test_the_line_ddflow_writes_today_is_known_as_its_own(repo, name):
+    template, line = E.hooks._hooks()[name]
+    hook = _hook(repo, name)
+    hook.write_text(template.format(marker=E.HOOK_MARKER, invocation=line))
+    assert f"removed {hook}" in E.uninstall(repo) and not hook.exists()
+
+
+@pytest.mark.parametrize(("last", "code"), [("false", 1), ("true", 0)])
+def test_a_persons_last_line_still_decides_when_it_fails(repo, last, code):
+    """It was the end of the script, so its answer was the hook's."""
+    hook = _hook(repo)
+    hook.write_text(f"#!/bin/sh\n{E.HOOK_MARKER}\n: ddflow hooks check-commit || exit 1\n{last}\n")
+    E.install(repo)
+    head, _, _ = hook.read_text().partition("# ddflow:begin")
+    hook.write_text(head + "exit 0\n")  # stands for ddflow's line, content with the commit
+    assert proc.run([str(hook)], cwd=repo).returncode == code
+
+
 def test_without_a_generated_line_only_the_marker_is_ddflows(repo):
     hook = _hook(repo)
     own = f"{E.hooks._PRE_COMMIT.splitlines()[2]}\necho my own step\n"
@@ -129,6 +166,9 @@ def test_an_old_hook_with_a_persons_bytes_that_are_not_utf8_is_left_alone(repo):
     [
         'exec echo "ddflow hooks check-commit"',
         'PYTHONPATH=/x mytool hooks check-commit "$@"',
+        'exec "/opt/ddflow-wrapper" hooks check-commit "$@"',
+        'exec "/opt/ddflow" hooks check-msg "$@"',
+        'if [ -x "/opt/ddflow" ]; then make mine; exec "/opt/ddflow" hooks check-commit "$@"; fi',
         "# Refuses a commit touching paths that no live ddflow lease held by this agent covers.",
         "# none of [enforce].forbidden_trailers. Does nothing while both are unset.",
     ],

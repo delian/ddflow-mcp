@@ -221,11 +221,22 @@ def _read_hook(hook: Path) -> tuple[str, bool]:
         return raw.decode("utf-8", errors="replace"), False
 
 
-#: The line of a hook that runs the check, in each form ddflow has written it; each ends the script.
-_GENERATED = re.compile(
-    r'(PYTHONPATH="[^"]*" )?exec "[^"]+"( -P)?( -m ddflow)? hooks check-(commit|msg) "\$@"\s*'
-    r'|if \[ -x "[^"]+" \].*; then .*\bexec .*\bhooks check-(commit|msg) "\$@"; .*; fi\s*'
-)
+def _generated(name: str) -> re.Pattern[str]:
+    """The line of hook ``name`` that runs its check, in each form ddflow has written it; each ends the
+    script. A launcher of another name or another check is a person's."""
+    check = rf'hooks {_CHECK_FOR[name]} "\$@"'
+    call = rf'exec ("[^"]*/ddflow"|"[^"]+"( -P)? -m ddflow) {check}'
+    path = r"PYTHONPATH=[^;]*? "
+    fallback = rf"elif command -v ddflow >/dev/null 2>&1; then [^;]*exec ddflow {check}; "
+    return re.compile(
+        rf"({path})?{call}\s*"
+        rf'|if \[ -x "[^"]+" \][^;]*; then [^;]*{call}; ({fallback})?else echo [^;]*; exit 0; fi\s*'
+    )
+
+
+#: Put below a person's last line where that line was the end of the script: ddflow's line comes after
+#: it now, and a commit it refused must stay refused.
+_STILL_DECIDES = "[ $? -eq 0 ] || exit 1  # the lines above ended this hook: their answer counts"
 
 
 def _around_old(text: str, name: str) -> tuple[str, str, str]:
@@ -235,7 +246,8 @@ def _around_old(text: str, name: str) -> tuple[str, str, str]:
     first, _, rest = text.partition("\n")
     shebang, rest = (first, rest) if first.startswith("#!") else ("#!/bin/sh", text)
     lines = rest.splitlines(keepends=True)
-    generated = any(_GENERATED.fullmatch(line) for line in lines)
+    runs_check = _generated(name)
+    generated = any(runs_check.fullmatch(line) for line in lines)
     template = _hooks()[name][0].splitlines()[2:] if generated else []
     comments = [x for x in template if x.startswith("#")]
     before: list[str] = []
@@ -247,11 +259,12 @@ def _around_old(text: str, name: str) -> tuple[str, str, str]:
             marked = True
         elif marked and not met and bare in comments:
             comments.remove(bare)  # each is ddflow's once, between its marker and its line
-        elif marked and not met and _GENERATED.fullmatch(line):
+        elif marked and not met and runs_check.fullmatch(line):
             met = True
         else:
             (after if met else before).append(line)
-    return shebang, *("".join(part).strip("\n") for part in (before, after))
+    first_part, last_part = ("".join(part).strip("\n") for part in (before, after))
+    return shebang, first_part, last_part
 
 
 def _replace_old(hook: Path, name: str, region: str, existing: str, exact: bool) -> str:
@@ -262,7 +275,9 @@ def _replace_old(hook: Path, name: str, region: str, existing: str, exact: bool)
             f"kept byte for byte; add ddflow's region by hand, or move the file away and run this again"
         )
     shebang, before, after = _around_old(existing, name)
-    parts = [shebang, before, region.rstrip("\n"), after]
+    ended = before and not any(_generated(name).fullmatch(x) for x in existing.splitlines())
+    decides = _STILL_DECIDES if ended else ""
+    parts = [shebang, before, decides, region.rstrip("\n"), after]
     replace_text(hook, "\n".join(filter(None, parts)) + "\n")
     _chmod_x(hook)
     kept = "; your own lines around it stay" if before or after else ""
