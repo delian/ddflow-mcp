@@ -6,6 +6,7 @@ empty is asked again by a request that no cache has seen (B58dbd5cedf)."""
 from __future__ import annotations
 
 import dataclasses
+import re
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -69,16 +70,31 @@ def _retry_empty(
     return out
 
 
+#: Room for the ``@@`` line of a piece.
+_HUNK_LINE = 40
+#: A line that a hunk adds or removes, not the two lines that name its file.
+_CHANGED = re.compile(r"(?m)^(?:\+(?!\+\+ )|-(?!-- ))")
+
+
 def _halves(piece: str) -> list[str]:
-    """``piece`` in two or three (by file, then by hunk, as `split_diff` always does), or [] when it
+    """``piece`` in two or three (by file, then by hunk, as `split_diff` always does), each with about
+    half of the changes: the header of a file is not counted, since every piece of it carries one, and a
+    small change was cut to shreds (Bf8933b8f09). A piece that holds context and no change is not sent:
+    there is nothing in it to review. [] when it
     does not split into parts that together carry every file header: halves missing a file
     would let the chunk count as reviewed without it (split_diff no longer drops a hunkless
     section, B779270c994; this stays as the invariant check, not as a workaround). No header at
     all is not "every header kept": there is nothing to check the halves against (roborev)."""
     _split_diff = sys.modules[__package__].split_diff
 
-    pieces = _split_diff(piece, max(1, (len(piece) + 1) // 2))
+    heads = [s.split("\n@@ ")[0] for s in unidiff.sections(piece)]
+    text = len(piece) - sum(map(len, heads))
+    room = (text + 1) // 2 + max(map(len, heads), default=0) + _HUNK_LINE
+    pieces = _split_diff(piece, max(1, min(room, len(piece) - 1)))
+    kept = [p for p in pieces if "\n@@ " not in p or _CHANGED.search(p)]
     headers = unidiff.headers(piece)
+    if all(any(h in p for p in kept) for h in headers):  # a file with context only keeps its piece
+        pieces = kept
     if len(pieces) <= 1 or not headers or not all(any(h in p for p in pieces) for h in headers):
         return []
     return pieces
@@ -103,6 +119,7 @@ def _retry_truncated(
     rounds: int = 1,
     most: int = 0,
     partial: dict[int, list[str]] | None = None,
+    pieces: dict[int, int] | None = None,
     **race_kw: Any,
 ) -> list[tuple[str, str]]:
     """Give a chunk that ran out of budget, or of time, on EVERY copy another go in halves.
@@ -120,7 +137,8 @@ def _retry_truncated(
     unchanged. A chunk some parts of which never came back is unreviewed with the reason
     and how many parts did; the replies of the parts that did are put in ``partial[i]`` so
     their findings are kept (bug B587e607ad9: a ~4.5k-char chunk looped for 1800 s twice).
-    ``most`` (> 0) bounds the requests of a round: a chunk whose parts no longer fit stays lost.
+    ``pieces[i]`` gets in how many pieces chunk ``i`` was sent again; ``render(piece, n, (k, of))`` names
+    each. ``most`` (> 0) bounds the requests of a round: a chunk whose parts no longer fit stays lost.
     """
     lost = [i for i, (_c, err) in enumerate(results) if _retryable(err)]
     if not lost:
@@ -134,7 +152,9 @@ def _retry_truncated(
             break
         parts = grown
         tried.update(i for i, _k in todo)
-        users = [render(parts[i][k][0], i + 1) for i, k in todo]
+        users = [render(parts[i][k][0], i + 1, (k + 1, len(parts[i]))) for i, k in todo]
+        if pieces is not None:
+            pieces.update({i: len(parts[i]) for i, _k in todo})
         _race_ = sys.modules[__package__]._race
 
         again = _race_(rev, system, users, started, **race_kw)

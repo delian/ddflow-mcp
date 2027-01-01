@@ -1,0 +1,147 @@
+"""Bf8933b8f09: a part that is sent again in pieces was put to the reviewer as if it were whole, beside
+the line counts of the whole file, and a change of 12 lines was cut to shreds. Each of its five
+findings called the lines of the other pieces missing, two of them HIGH."""
+
+from __future__ import annotations
+
+import pytest
+
+from ddflow.services import review as RV
+from ddflow.services.review import engine as E
+from ddflow.services.review import piece_claim as PI
+from ddflow.services.review import runner_retry as R
+
+HEAD = "diff --git a/{0} b/{0}\nindex 1111111111..2222222222 100644\n--- a/{0}\n+++ b/{0}\n"
+#: The shape of the change of fix-B5caba51ea1: three hunks of one file, 12 changed lines.
+HUNKS = (
+    "@@ -18,5 +18,7 @@\n import pytest\n \n+from _cli_helpers import run_cli_here\n from conftest import run_cli\n"
+    " from helpers import git\n+from ddflow.services import suitelock\n \n",
+    "@@ -40,5 +42,8 @@\n def test_late(\n-    repo, tmp_path, amend\n+    repo, tmp_path, amend, monkeypatch\n ):\n"
+    "+    # A busy host: the second suite is held back while the load is high.\n"
+    '+    monkeypatch.setattr(suitelock.SIG.HostSignals, "sample", lambda _self: {"load": 9.0})\n'
+    "     release = tmp_path\n     began = tmp_path\n",
+    "@@ -84,3 +89,3 @@\n     _git(tree)\n-    code = run_cli(tree)\n+    code = run_cli_here(tree)\n     assert code\n",
+)
+DIFF = HEAD.format("tests/test_x.py") + "".join(HUNKS)
+CUT = f"{RV.TRUNCATED} no tokens"
+OK = "STATUS: NO FINDINGS"
+
+
+def _changed(text: str) -> list[str]:
+    return [
+        ln for ln in text.splitlines() if ln[:1] in "+-" and ln[:3] not in ("+++", "---") and ln[1:]
+    ]
+
+
+def test_a_small_part_is_cut_in_halves_and_not_to_shreds():
+    pieces = R._halves(DIFF)
+    assert 2 <= len(pieces) <= 3, [len(p) for p in pieces]
+    assert sorted(ln for p in pieces for ln in _changed(p)) == sorted(_changed(DIFF))
+    again = [q for p in pieces for q in (R._halves(p) or [p])]
+    assert len(again) <= 6 and all(_changed(q) for q in again), "no piece without a changed line"
+
+
+def test_a_file_that_is_only_renamed_is_kept():
+    rename = "diff --git a/old.py b/new.py\nsimilarity index 100%\nrename from old.py\nrename to new.py\n"
+    assert any("rename to new.py" in p for p in R._halves(rename + DIFF))
+
+
+def _asked(monkeypatch, replies) -> tuple[list[str], RV.ReviewResult]:
+    seen: list[str] = []
+
+    def chat(_rev, _system, user, *_a):
+        seen.append(user)
+        return replies(len(seen), user)
+
+    monkeypatch.setattr(RV, "_chat", chat)
+    rev = RV.Reviewer(name="r", base_url="http://unused/v1", model="m", hedge=1, max_concurrency=1)
+    return seen, RV.review(rev, DIFF, "the intent", manifest="- tests/test_x.py +7 -2")
+
+
+def test_a_piece_says_which_one_it_is_and_where_the_rest_is(monkeypatch):
+    asked, res = _asked(monkeypatch, lambda k, _u: ("", CUT) if k == 1 else (OK, ""))
+    assert res.status == RV.REVIEWED
+    total = len(asked) - 1
+    for n, text in enumerate(asked[1:], 1):
+        flat = " ".join(text.split())
+        assert f"this is piece {n} of {total} of it" in flat
+        assert "was cut again to fit" in flat and "tests/test_x.py" in flat
+        assert "no lines are missing because this piece does not show them" in flat
+        assert "Anything else that is incomplete is a defect" not in flat
+    assert "piece" not in asked[0].split("## Diff")[1]
+
+
+def _finding(severity: str, location: str, text: str) -> str:
+    return f"FINDING {severity} {location}\n{text}\n\nSTATUS: FINDINGS 1"
+
+
+def test_a_claim_that_something_is_missing_gets_a_note_and_nothing_else(monkeypatch):
+    """Operator and coordinator: ddflow does not set a finding aside and does not lower it."""
+    said = "`run_cli_here` is called but is never defined or imported anywhere in this change."
+
+    def reply(k, user):
+        if k == 1:
+            return "", CUT
+        return (_finding("HIGH", "tests/test_x.py:90", said), "") if "(tree)" in user else (OK, "")
+
+    _seen, res = _asked(monkeypatch, reply)
+    (found,) = res.findings
+    assert found.severity == "HIGH" and not found.malformed, "it still needs a verdict"
+    assert found.detail.endswith(said) and found.detail.startswith("(ddflow:")
+    assert "tests/test_x.py:20: from _cli_helpers import run_cli_here" in found.detail
+    assert found.digest == RV.finding_digest("HIGH", found.location, found.title, said)
+
+
+def _note(detail: str, *, seen_whole: bool = False, pieces: int = 3) -> str:
+    f = RV.Finding(
+        severity="HIGH", title="t", detail=detail, location="tests/test_x.py:90", chunk=1
+    )
+    res = RV.ReviewResult("r", "m", "")
+    res.findings = [f]
+    PI.note(res, [DIFF], {} if seen_whole else {1: pieces})
+    return f.detail.removesuffix(detail)
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "The mock of the load is missing: `monkeypatch.setattr` appears nowhere.",
+        "`suitelock` is absent from the imports.",
+        "The diff does not contain `SIG.HostSignals`.",
+        "`suitelock` is used but not defined.",
+    ],
+)
+def test_the_note_names_the_place(claim):
+    assert "is in this change" in _note(claim) and "tests/test_x.py:" in _note(claim)
+
+
+def test_what_is_found_nowhere_is_not_said_to_be_there():
+    note = _note("The teardown `restore_load()` is missing.")
+    assert "is in this change" not in note and "in 3 pieces" in note
+
+
+@pytest.mark.parametrize(
+    "detail, whole",
+    [("`run_cli_here` returns a tuple of three.", False), ("`suitelock` is missing.", True)],
+    ids=["no claim of absence", "the reviewer saw it all"],
+)
+def test_other_findings_stay_as_they_are(detail, whole):
+    assert _note(detail, seen_whole=whole) == ""
+
+
+def test_a_line_that_the_change_removes_is_no_proof():
+    """What is only in a removed line is not there any more."""
+    assert "is in this change" not in _note("The call `code = run_cli(tree)` is missing.")
+
+
+def test_a_part_of_several_says_where_in_another_part():
+    other = HEAD.format("b.py") + "@@ -1 +1,2 @@\n a = 1\n+def helper():\n"
+    f = RV.Finding("HIGH", "t", "`helper` is never defined.", "tests/test_x.py:90", chunk=1)
+    res = RV.ReviewResult("r", "m", "")
+    res.findings = [f]
+    PI.note(res, [DIFF, other], {})
+    assert "b.py:2: def helper():" in f.detail
+
+
+def test_the_ordinary_note_of_a_cut_is_as_before():
+    assert E.cut_note([DIFF], 1, DIFF) == ""
