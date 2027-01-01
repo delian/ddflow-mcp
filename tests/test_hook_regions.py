@@ -252,6 +252,19 @@ def test_an_old_hook_is_saved_before_anything_is_taken_from_it(repo, act):
 
 
 @pytest.mark.parametrize("act", ["install", "uninstall"])
+@pytest.mark.parametrize("inside", [True, False])
+def test_of_a_linked_hook_the_file_behind_it_is_saved(repo, tmp_path, act, inside):
+    shared = (repo if inside else tmp_path) / "shared-hook"
+    old = _old_hook(OLD_LINES[0], after="make mine")
+    shared.write_text(old)
+    _hook(repo).symlink_to(shared)
+    assert ".ddflow/backups/" in getattr(E, act)(repo)
+    assert shared.read_text() != old and _hook(repo).is_symlink()
+    saved = [p for p in (repo / ".ddflow/backups").rglob("shared-hook") if p.is_file()]
+    assert [p.read_text() for p in saved] == [old]
+
+
+@pytest.mark.parametrize("act", ["install", "uninstall"])
 def test_an_old_hook_that_cannot_be_saved_is_left_alone(repo, act, monkeypatch):
     def full(*_a, **_kw):
         raise OSError("no room")

@@ -257,8 +257,8 @@ _STILL_DECIDES = "[ $? -eq 0 ] || exit 1  # the lines above ended this hook: the
 
 
 def _around_old(text: str, name: str) -> tuple[str, str, str, bool]:
-    """(shebang, the lines before ddflow's, the lines after, each with its line ends, whether ddflow's line is there) of a hook written before the region:
-    only what ddflow generated is ddflow's, the rest is a person's. Without a generated line the
+    """(shebang, the lines before ddflow's, the lines after, whether ddflow's line that runs the check
+    is there) of a hook written before the region; each line has its line end. Only what ddflow generated is ddflow's, the rest is a person's. Without a generated line the
     person runs the check, and all goes before: ddflow's line ends the script."""
     first, _, rest = text.partition("\n")
     shebang, rest = (first, rest) if first.startswith("#!") else ("#!/bin/sh", text)
@@ -287,7 +287,8 @@ def _around_old(text: str, name: str) -> tuple[str, str, str, bool]:
 def _save_old(repo: Path, hook: Path) -> str:
     """Copy a hook written before the region aside, before any line of it is taken for ddflow's;
     the clause that says where. Raises `OSError` when it cannot be saved: then nothing is taken."""
-    where = make_backup(repo, [hook], "", "", name=f"{clock.compact_at()}-{hook.name}-old")
+    files = [hook, hook.resolve()] if hook.is_symlink() else [hook]  # a link is written through
+    where = make_backup(repo, files, "", "", name=f"{clock.compact_at()}-{hook.name}-old")
     return f"; the original is in {where}"
 
 
