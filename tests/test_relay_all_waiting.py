@@ -4,17 +4,15 @@ still answer (B-relay-drops-waiting-requests, study "questions" of 2026-12-31)."
 from __future__ import annotations
 
 import json
-import time
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 from _templates import installed_project
 from conftest import run_cli
 
-from ddflow.adapters.proc import current_pid
 from ddflow.api import approvals_relay as AR
 from ddflow.api import lifecycle
+from ddflow.api.lifecycle import wait_approval
 from ddflow.core import outcome
 from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
@@ -124,41 +122,21 @@ def test_an_old_approval_is_closed_only_when_its_lane_is_gone(repo, lane):
     assert "gone" in line and "ask again" in line
 
 
-def test_an_agent_that_waits_for_its_answer_is_not_gone(repo):
-    """A lane that gave its lease back and waits with `ddflow wait --approval`."""
-    asked = _ask(repo, "paused", "p", age=7 * HOUR)
-    now = time.time()
-    WT.register(repo, WT.Waiter("paused", since=now, until=now + HOUR, pid=current_pid()))
-    assert asked in _shown(_relay(repo)) and _state(repo, asked) == "pending"
+def test_a_lane_that_waits_for_its_answer_is_not_gone(repo, monkeypatch):
+    """It gave its lease back and runs `ddflow wait --approval` (Bfa891f2908: in no register)."""
+    asked, left = _ask(repo, "paused", "p", age=7 * HOUR), _ask(repo, "gone", "l", age=7 * HOUR)
+    seen = {}
 
+    def relay_meanwhile(*_a, **_kw):
+        seen["during"] = _shown(_relay(repo)), _state(repo, asked), _state(repo, left)
+        seen["lanes"] = {w.agent for w in WT.live_waiters(repo)}
+        return iter(())
 
-@pytest.mark.parametrize("given", [("--approval", "Qp"), ("--approval=Qp",)])
-@pytest.mark.parametrize(
-    "program",
-    [
-        ("/x/ddflow",),
-        ("/x/python3", "/x/ddflow"),
-        ("python", "-m", "ddflow"),
-        ("python3.13", "-P", "-W", "ignore", "-Xdev", "/x/ddflow"),
-    ],
-)
-def test_a_request_that_a_process_waits_for_is_not_closed(repo, monkeypatch, given, program):
-    """`ddflow wait --approval ID` is in no register."""
-    asked, left = (_ask(repo, "paused", n, age=7 * HOUR) for n in ("p", "left"))
-    lines = [
-        (*program, "--agent", "paused", "wait", *given),
-        ("python", "other.py", "wait", "--approval", left),
-        ("python", "other.py", "ddflow", "wait", "--approval", left),
-        ("python", "-c", "ddflow", "wait", "--approval", left),
-        ("python", "-P"),
-        ("grep", "wait", left),
-        ("sh",),
-    ]
-    monkeypatch.setattr(
-        AR.procscan, "snapshot", lambda: [SimpleNamespace(argv=line) for line in lines]
-    )
-    assert _shown(_relay(repo)) == [asked]
-    assert (_state(repo, asked), _state(repo, left)) == ("pending", "expired")
+    monkeypatch.setattr(wait_approval, "_poll", relay_meanwhile)
+    lifecycle.wait(repo, approval=asked, timeout_s=60, agent="paused")
+    assert seen == {"during": ([asked], "pending", "expired"), "lanes": {"paused"}}
+    assert WT.live_waiters(repo) == [], "the wait is over"
+    assert _relay(repo)["withdrawn"][0]["id"] == asked
 
 
 def test_nothing_is_closed_by_age_when_nobody_can_say_which_lanes_live(repo, monkeypatch):
