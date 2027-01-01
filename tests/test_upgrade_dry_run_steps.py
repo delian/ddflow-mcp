@@ -286,6 +286,8 @@ def test_the_rehearsal_files_its_task_in_a_phase_that_is_open(repo):
     never = lambda *argv: pytest.fail(f"made one: {argv}")  # noqa: E731
     assert _open_phase(repo, never) == "P-open"
     log.append("item.completed", "P-open", {"forced": True})
+    log.append("phase.added", "DRY-P0", {"title": "of an earlier project"})
+    log.append("item.completed", "DRY-P0", {"forced": True})
     own = _open_phase(repo, lambda *argv: run_cli(repo, *argv))
     assert run_cli(repo, "task", "add", "DRY-1", "--title", "t", "--phase", own)[0] == 0
     assert _open_phase(repo, never) == own
