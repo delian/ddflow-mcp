@@ -93,5 +93,7 @@ hardly changed.
   3.3 % of 134,868 shell calls. They hold 2.0 % of the bytes that all shell calls returned. Of these 2.0
   points, 1.4 are variables set from a file, 0.4 a `$` in single quotes, and under 0.2 all others together. So
   they cannot bring the low figure near 10 %.
+* `echo "$(cat f)"` counts as mixed, although all it does is show a file: what was printed inside `$(...)`
+  is not followed. That can only make the low figure too low. It is filed in the same bug.
 * Reads that were repeated after an agent was resumed or replaced are not told apart from others.
 * It says what navigation costs, not what a tool would save. That is the question of NAV-bench.
