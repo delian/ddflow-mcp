@@ -268,7 +268,9 @@ def test_a_link_to_a_folder_is_one_entry_and_not_followed(repo, tmp_path):
 def test_a_rebase_replays_a_file_that_a_later_commit_takes_back(repo, keep_local, monkeypatch):
     """Neither end has local.txt, a commit on the way does."""
     wt = _ignoring(repo)
+    _land(wt, "src/before.py")
     _base_adds(wt, "local.txt", "for a moment\n")
+    _land(wt, "src/after.py")
     _git(wt, "rm", "-q", "local.txt")
     _git(wt, "commit", "-qm", "taken back")
     at = _put(wt, "local.txt")

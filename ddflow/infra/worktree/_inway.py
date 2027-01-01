@@ -178,7 +178,8 @@ def written(tree: Path, rev: str, *, rebase: bool = False) -> tuple[set[str], st
         paths = _diff(tree, there, theirs) | _diff(tree, there, ours)
         return _followed(paths, _moved(tree, "diff", ours) + _moved(tree, "diff", theirs)), rev
     replayed = f"{rev}..HEAD"
-    paths = _names(tree, "log", "--format=", "--name-only", "--no-renames", there, replayed)
+    each = _names(tree, "log", "--format=", "--name-only", "--no-renames", there, replayed)
+    paths = {p.strip("\n") for p in each}  # some answers part the commits with a line end
     paths |= _diff(tree, there, "HEAD", rev) | (
         _diff(tree, there, "HEAD", result) if result else set()
     )
