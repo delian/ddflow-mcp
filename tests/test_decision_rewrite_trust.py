@@ -1,0 +1,183 @@
+"""B-decision-rewrite-keeps-operators-word: the operator's word belongs to the words it was given for.
+
+A decision recorded again under its own id kept `decided_by=operator` whatever it said now: with the
+same answered ask, and, as the fold carried the old `decided_by` over, with no ask and no claim at
+all. What is said anew is the recorder's, and the words the operator stood behind stay readable."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from conftest import run_cli
+from test_decision_trust_forgery import _answered_ask, _state
+
+from ddflow.api import decisions as DEC
+from ddflow.core import provenance as PV
+from ddflow.core.events import Event
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+
+WORDS = {"title": "Tabs in makefiles", "decision": "Recipes start with a tab.", "context": "make"}
+
+
+@pytest.fixture(autouse=True)
+def _a_person(monkeypatch):
+    for var in ("DDFLOW_AGENT", "CLAUDECODE"):
+        monkeypatch.delenv(var, raising=False)
+
+
+def _add(repo, **kw):
+    given = {**WORDS, "id": "D-x", "by": "operator", "globs": "Makefile", **kw}
+    out = DEC.decision_add(repo, DEC.Draft(**given), agent="mem-agent")
+    assert out.exit == 0, out.reason
+    return out
+
+
+def _now(repo):
+    return _state(repo).decisions["D-x"]
+
+
+@pytest.fixture
+def asked(repo):
+    """A project whose D-x is the operator's, by an answer that is still fresh; its ask id."""
+    ask = _answered_ask(repo, text="tabs")
+    _add(repo, ask=ask)
+    assert _now(repo).decided_by == PV.OPERATOR
+    return ask
+
+
+@pytest.mark.parametrize("who", ["operator, the same ask", "operator", "nobody", "alice"])
+@pytest.mark.parametrize(
+    "new",
+    [
+        {"decision": "Deploy every Friday night."},
+        {"title": "Deploy on Fridays"},
+        {"consequences": "Delete the old makefiles."},
+        {"alternatives": "Spaces were refused."},
+        {"context": "what an agent makes of it"},
+    ],
+    ids=lambda d: next(iter(d)),
+)
+def test_new_words_are_not_the_operators(repo, asked, who, new):
+    by = {"nobody": "", "alice": "alice"}.get(who, "operator")
+    out = _add(repo, by=by, ask=asked if "ask" in who else "", **new)
+    d = _now(repo)
+    assert d.decided_by == ("alice" if by == "alice" else PV.AGENT)
+    assert PV.decision_origin(d).trust == PV.AGENT and out.data["trust"] == PV.AGENT
+    assert ("forged_trust" in out.data) is (by == "operator")
+
+
+def test_the_answer_vouches_for_nothing_else_afterwards(repo, asked):
+    _add(repo, ask=asked, decision="Deploy every Friday night.")
+    _add(repo, ask=asked, id="D-y", title="Whales", decision="They swim south.")
+    assert _state(repo).decisions["D-y"].decided_by == PV.AGENT
+    _add(repo, ask=asked, decision="Deploy every Monday.")
+    assert _now(repo).decided_by == PV.AGENT
+
+
+def test_the_old_words_stay_readable_with_whose_they_were(repo, asked):
+    _add(repo, ask=asked, decision="Deploy every Friday night.")
+    _add(repo, by="", decision="Deploy every Monday.")
+    first, second = _now(repo).earlier
+    assert first["decision"] == WORDS["decision"] and first["decided_by"] == PV.OPERATOR
+    assert second["decision"] == "Deploy every Friday night." and second["decided_by"] == PV.AGENT
+    assert first["title"] == WORDS["title"] and first["until"] and first["reworded_by"]
+    shown = DEC.decision_show(repo, "D-x").data["decision"]
+    assert [e["decision"] for e in shown["earlier"]] == [first["decision"], second["decision"]]
+    code, text, err = run_cli(repo, "decision", "show", "D-x")
+    assert code == 0, err
+    assert WORDS["decision"] in text and "decided by operator" in text
+    assert text.index("Deploy every Monday.") < text.index(WORDS["decision"])
+
+
+@pytest.mark.parametrize("who", ["the same ask", "operator, no ask", "nobody", "alice"])
+def test_an_unchanged_record_stays_the_operators_however_old_the_answer(
+    repo, asked, who, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    from ddflow.services.approvals import view as AV
+
+    monkeypatch.setattr(AV.clock, "now_utc", lambda: datetime.now(UTC) + timedelta(days=30))
+    by = {"nobody": "", "alice": "alice"}.get(who, "operator")
+    out = _add(repo, by=by, ask=asked if "same" in who else "", tags="build")
+    d = _now(repo)
+    assert d.decided_by == PV.OPERATOR and out.data["trust"] == PV.OPERATOR
+    assert d.tags == ["build"] and d.earlier == []
+    assert "earlier" not in DEC.decision_show(repo, "D-x").data["decision"]
+
+
+def test_what_the_log_redacts_is_still_the_same_words(repo):
+    ask = _answered_ask(repo)
+    secret = "password" + "=hunter2hunter2"
+    _add(repo, ask=ask, context=f"seen: {secret}")
+    assert secret not in _now(repo).context
+    _add(repo, ask=ask, context=f"seen: {secret}")
+    assert _now(repo).decided_by == PV.OPERATOR
+
+
+@pytest.mark.parametrize(
+    "more", [{"globs": "Makefile,src/**"}, {"status": "proposed"}, {"supersedes": "D-old"}]
+)
+def test_the_operators_word_does_not_reach_further_either(repo, asked, more):
+    DEC.decision_add(repo, DEC.Draft(title="Old", decision="Old rule.", id="D-old"), agent="a")
+    _add(repo, ask=asked, **more)
+    assert _now(repo).decided_by == PV.AGENT
+
+
+def test_the_operators_words_put_back_with_their_answer_are_the_operators(repo, asked):
+    _add(repo, ask=asked, decision="Deploy every Friday night.")
+    _add(repo, ask=asked)
+    assert _now(repo).decided_by == PV.OPERATOR
+
+
+def test_another_answer_stands_behind_the_new_words(repo, asked):
+    _add(repo, ask=_answered_ask(repo, text="fridays"), decision="Deploy every Friday night.")
+    d = _now(repo)
+    assert d.decided_by == PV.OPERATOR and d.decision == "Deploy every Friday night."
+
+
+@pytest.mark.parametrize("new", ["Deploy every Friday night.", WORDS["decision"]])
+def test_a_writer_that_names_nobody_inherits_only_the_same_words(new):
+    """An import, an older ddflow: their events carry no `decided_by`, so the fold decides."""
+    was = {**WORDS, "decided_by": "operator"}
+    rows = [("one", 1, was), ("one", 2, {"title": WORDS["title"], "decision": new})]
+    d = fold(
+        [Event(kind="decision.recorded", subject="D-x", data=x, agent=a, lamport=n, ts="") for a, n, x in rows]
+    ).decisions["D-x"]  # fmt: skip
+    same = new == WORDS["decision"]
+    assert d.decided_by == ("operator" if same else "") and bool(d.earlier) is not same
+
+
+def test_the_command_says_that_the_words_are_not_the_operators(repo, asked):
+    code, out, err = run_cli(
+        repo, "--agent", "mem-agent",
+        "decision", "add", "--id", "D-x", "--title", WORDS["title"], "--decision", "Else.",
+        "--by", "operator", "--ask", asked, "--new",
+    )  # fmt: skip
+    assert code == 0, err
+    assert "not the operator's" in out and "--ask" in out
+    _code, listed, _err = run_cli(repo, "--json", "decision", "show", "D-x")
+    assert json.loads(listed)["decided_by"] == PV.AGENT
+
+
+def test_settling_a_contest_keeps_the_words_that_lost(repo, asked):
+    """Another agent's other words contest the record; `resolve` may keep them, as an agent's."""
+    new = DEC.Draft(**{**WORDS, "decision": "Else."}, id="D-x", by="operator", ask=asked)
+    assert DEC.decision_add(repo, new, agent="other").exit == 0
+    d = _now(repo)
+    assert d.contested and d.decided_by == PV.OPERATOR and d.decision == WORDS["decision"]
+    code, out, err = run_cli(repo, "resolve", "D-x", "--keep", "other")
+    assert code == 0, out + err
+    d = _now(repo)
+    assert d.decision == "Else." and d.decided_by == PV.AGENT
+    assert [(e["decision"], e["decided_by"]) for e in d.earlier] == [
+        (WORDS["decision"], PV.OPERATOR)
+    ]
+
+
+def test_the_log_keeps_every_version(repo, asked):
+    _add(repo, by="", decision="Else.")
+    rows = [e for e in EventLog(repo).read_all() if e.kind == "decision.recorded"]
+    assert [e.data["decision"] for e in rows] == [WORDS["decision"], "Else."]

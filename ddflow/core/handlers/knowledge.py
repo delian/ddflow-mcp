@@ -329,12 +329,16 @@ def _h_decision(st: State, ev: Event) -> None:
     Merges rather than replaces, for the same reason every other handler here does: a
     shard merge can deliver a supersession before the decision it supersedes, and
     replacing would drop the marker that is already correct.
+
+    Who decided is NOT merged into other words: new ones are their recorder's, and the old ones
+    are kept in ``earlier`` with whose they were (B-decision-rewrite-keeps-operators-word).
     """
     d = ev.data
     prev = st.decisions.get(ev.subject)
     mode = _contest(st, ev, "decision", prev)
     if mode == "contested":
         return
+    held = prev
     if mode == "resolved" and prev is not None:
         at, by = _kept_at_by(prev, ev)
         prev = Decision(id=ev.subject, superseded_by=prev.superseded_by, at=at, by=by)
@@ -350,6 +354,7 @@ def _h_decision(st: State, ev: Event) -> None:
         sources=list(d.get("sources", prev.sources if prev else [])),
         status=d.get("status", "accepted"),
         decided_by=d.get("decided_by", "") or (prev.decided_by if prev else ""),
+        earlier=held.earlier if held else [],
         supersedes=list(d.get("supersedes", prev.supersedes if prev else [])),
         superseded_by=prev.superseded_by if prev else "",
         at=prev.at if prev and prev.at else ev.ts,
@@ -357,6 +362,11 @@ def _h_decision(st: State, ev: Event) -> None:
         by=prev.by if prev and prev.by else ev.agent,
         saw=list(d["saw"]) if d.get("saw") is not None else (prev.saw if prev else None),
     )
+    # A record with no words yet is only an id that another decision named.
+    if held and (held.title or held.decision) and held.words() != dec.words():
+        whose = {"decided_by": held.decided_by, "until": ev.ts, "reworded_by": ev.agent}
+        dec.earlier = [*held.earlier, held.words() | whose]
+        dec.decided_by = d.get("decided_by", "")
     # `superseded_by` and `status` are one fact, so derive the second from the first
     # instead of storing it twice and hoping they agree. A shard merge can deliver
     # `decision.superseded` BEFORE a re-record of the decision it retired; the

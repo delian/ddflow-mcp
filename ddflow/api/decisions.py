@@ -26,6 +26,7 @@ from ..core import outcome as O
 from ..core import provenance as PV
 from ..core.corrections import corrected as _corrected
 from ..core.plain import plain as _plain
+from ..core.records import Decision
 from ..core.redact import strip_private_fields
 from ..infra.store import Store
 from ..services import searchcore as SC
@@ -84,18 +85,46 @@ class Draft:
     ask: str = ""
 
 
-def _trust_fields(st, cfg: Config, events, did: str, draft: Draft) -> dict[str, Any]:
+def _says_more(held: Decision, written: dict[str, Any]) -> bool:
+    """Does ``written``, recorded over ``held``, say or reach what ``held`` did not?"""
+    status = held.status if held.status != "superseded" else written["status"]  # derived, not said
+    return (
+        any(written[k] and written[k] != was for k, was in held.words().items())  # left out: stays
+        or written["status"] != status
+        or any(set(written[k]) - set(getattr(held, k)) for k in ("globs", "supersedes"))
+    )
+
+
+def _trust_fields(
+    st, cfg: Config, events, did: str, draft: Draft, written: dict[str, Any]
+) -> dict[str, Any]:
     """Who decided, as far as the log can show. `by="operator"` is only the recorder's
     claim: it holds when ``draft.ask`` is an ask a person answered, and is otherwise stored
     as ``decided_by="agent"`` with the claim kept as ``claimed_by`` for `doctor`. An answer
     vouches for ONE decision and only within `[approvals].use_ttl_s` of being given, so an
-    old answer to another question is not borrowed for new words."""
-    if (draft.by or "").strip().lower() != PV.OPERATOR:
-        return {"decided_by": draft.by}
-    spent = frozenset(
-        str(ev.data["attested_by"])
+    old answer to another question is not borrowed for new words.
+
+    ``written`` is the record as the log will hold it. Over the operator's own decision it stays
+    theirs, however old the answer, while it says and reaches no more than that did; else it is
+    the recorder's, and the answer that vouched for the old words vouches for no others
+    (B-decision-rewrite-keeps-operators-word)."""
+    by, held = (draft.by or "").strip().lower(), st.decisions.get(did)
+    theirs = held is not None and held.decided_by.strip().lower() == PV.OPERATOR
+    vouched = [
+        (ev.subject, ev.data)
         for ev in events
-        if ev.kind == "decision.recorded" and ev.subject != did and ev.data.get("attested_by")
+        if ev.kind == "decision.recorded" and ev.data.get("attested_by")
+    ]
+    if theirs and not _says_more(held, written):  # whoever records it: the words are theirs
+        asks = [str(data["attested_by"]) for subject, data in vouched if subject == did]
+        return {"decided_by": PV.OPERATOR, **({"attested_by": asks[-1]} if asks else {})}
+    if by != PV.OPERATOR:
+        return {"decided_by": draft.by or (PV.AGENT if theirs else "")}
+    same = (*Decision("").words(), "status", "globs", "supersedes")
+    spent = frozenset(
+        str(data["attested_by"])
+        for subject, data in vouched
+        if subject != did or any(data.get(k) != written[k] for k in same)
     )
     if draft.ask and AV.answered_by_person(
         st, draft.ask, max_age_s=cfg.approvals.use_ttl_s, spent_on=spent
@@ -200,13 +229,12 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
         "tags": csv_list(draft.tags),
         "sources": csv_list(draft.sources),
         "status": draft.status,
-        **_trust_fields(st, cfg, log.read_all(), did, draft),
         "item": draft.item,
         "supersedes": supersedes,
         # What this author could see (B0dcccd8594): see `Decision.saw`.
         "saw": [d.id for d in overlapping_live(st, globs, exclude=did)],
     }
-    with transaction_state(log):
+    with transaction_state(log) as now:
         minted = IDS.confirm(
             cfg,
             "decision",
@@ -214,6 +242,9 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
             used=used_now(log),
             hash_parts=(draft.title, draft.decision),
         )
+        # under the lock: whose word it is depends on what the id says at this moment
+        written = log.redact_data("decision.recorded", fields)
+        fields |= _trust_fields(now, cfg, log.read_all(), did, draft, written)
         log.append("decision.recorded", did, fields | IDS.key_field(minted) | chk.fields)
         DD.after_add(log, cfg, did, chk)
     return O.ok(
