@@ -11,8 +11,10 @@ whose long command keeps renewing still reads as idle to a contended claim.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Callable
+from importlib import import_module
 from typing import Any
 
 from . import leases as L
@@ -26,12 +28,19 @@ def keeper(log, cfg, it) -> Callable[[], None] | None:
         return None
     if not (it and it.lease and it.lease.holder == log.agent_id):
         return None
+    # before the command starts, so that a package replaced under it cannot break the renewal
+    # imported by name: at module level it closes a cycle with the gates package
+    handover = import_module("ddflow.services.gates.handover")
+    handover.preload()
     holder = it.lease.holder
     item = it.id
 
     def renew() -> None:
         try:
             L.renew(log, item, holder)
+        except handover.SkewRefused:  # a newer ddflow arrived mid-command: renew through it
+            with contextlib.suppress(Exception):
+                handover.renew_fresh(log.root, item, holder)
         except Exception:
             pass
 
