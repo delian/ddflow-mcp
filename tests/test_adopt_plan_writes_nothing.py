@@ -15,7 +15,7 @@ RECORDS = (".ddflow/local/", ".ddflow/index.db", ".ddflow/events/")
 
 
 def _files(repo: Path) -> dict[str, bytes]:
-    found = {str(p.relative_to(repo)): p.read_bytes() for p in repo.rglob("*") if p.is_file()}
+    found = {p.relative_to(repo).as_posix(): p.read_bytes() for p in repo.rglob("*") if p.is_file()}
     return {k: v for k, v in found.items() if not k.startswith(RECORDS)}
 
 
