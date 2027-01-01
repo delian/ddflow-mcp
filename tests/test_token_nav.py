@@ -26,6 +26,10 @@ spec.loader.exec_module(TN)
         ("for f in a.py b.py; do cat $f; done", "code"),
         ("cat docs/guide/ci.md", "docs"),
         ("tail -5 /tmp/run/x.output", "output"),
+        # what lies in any folder `tmp` is no source and no document
+        ("cat /tmp/notes.txt", "output"),
+        ("cat /x/tmp/run/notes.md", "output"),
+        ("cat src/tmpl/a.py mytmp/b.py", "code"),
         ("grep FAILED .ddflow/local/jobs/a.log", "output"),
         ("grep -n foo a.py 2>&1 | head -3", "code"),
         ("command ls src; env X=1 cat a.py >&2", "code"),

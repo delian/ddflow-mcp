@@ -61,7 +61,7 @@ LOOPS = tuple("for do done if then else elif fi while until { } ( ) !".split())
 GREPS = ("grep", "egrep", "fgrep", "zgrep")
 PATTERN_FIRST = (*GREPS, "rg", "ag", "ack", "sed", "awk")
 OUTPUT_PATH = re.compile(
-    r"\.(?:output|log|jsonl|out)$|^/tmp/|/tasks/|\.ddflow/(?:local|events|runs|blobs)/"
+    r"\.(?:output|log|jsonl|out)$|(?:^|/)tmp/|/tasks/|\.ddflow/(?:local|events|runs|blobs)/"
 )
 DOCS_PATH = re.compile(r"\.(?:md|rst|txt|adoc)$|^docs/|/docs/")
 CODE_PATH = re.compile(
