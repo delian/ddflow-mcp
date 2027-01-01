@@ -75,9 +75,11 @@ irreversible:
 * the slow end-to-end scenarios, which `-m 'not slow'` otherwise excludes from every ordinary
   run, the compatibility matrix and an upgrade dry run from the previous release. The full suite
   is not among them: on GitHub's four cores it would take about 17 hours (an estimate), and a job ends after 6
-  (decided by the operator, Q3fbc40c0af). It runs on the commit before the push, by the [pre-push hook](#what-ci-checks),
-  so push without `--no-verify`;
-* the wheel must **install into a clean venv and run**, and carry its templates —
+  (decided by the operator, Q3fbc40c0af). It runs on the commit before the push, by the [pre-push hook](#what-ci-checks).
+  GitHub cannot see whether it did: release from a clone that has the hook, and never with
+  `--no-verify`;
+* the wheel must **install into a clean venv and run**, and carry its templates (checked
+  before the push, by `scripts/ci/build-probe.sh`) —
   `uv build` succeeding proves the metadata parses, not that `ddflow help` works;
 * the image must answer `initialize` over stdio. A built image that cannot is a broken
   release every marketplace will happily offer.
