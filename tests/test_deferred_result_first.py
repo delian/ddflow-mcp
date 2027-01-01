@@ -7,6 +7,8 @@ On 2026-12-31 a run ended at 18:14 with 5 failures that main had repaired at 16:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import pytest
 from helpers import git as _git
 from test_deferred_flaky import (  # noqa: F401 -- project: a fixture
@@ -26,7 +28,10 @@ from ddflow.core.events import SkewRefused
 from ddflow.infra.log import EventLog
 from ddflow.services import deferred as D
 from ddflow.services.ci import deferred_run as DR
+from ddflow.services.ci import scratch
 from ddflow.services.ci.alone import Runs, Spent
+
+GOOD = "def test_{0}():\n    assert True\n"
 
 
 class Died(Exception):
@@ -88,6 +93,57 @@ def test_a_run_that_dies_after_the_suite_is_recorded_by_the_next(
     assert (_outcome(repo, "Q"), _outcome(repo, "BAD")) == ("passed", "failed")
     assert _pending(repo) == ["LATER"], "it was not in the tested commit"
     assert store.finished() == {} and store.last_result()[1] == "failed, 1 failing"
+
+
+def _reaper(mp) -> None:
+    """Modules of two versions: what the clean-up loads late does not fit what is loaded."""
+
+    def mixed(*_a, **_kw):
+        raise ImportError("cannot import name 'NotOurs'")
+
+    mp.setattr(scratch.TR, "reap_dead_active", mixed)
+
+
+def _report_folder(mp) -> None:
+    @contextmanager
+    def stuck(**kw):
+        with real(**kw) as tmp:
+            yield tmp
+        raise OSError("the folder cannot be removed")
+
+    real = CD.fsio.TemporaryDirectory
+    mp.setattr(CD.fsio, "TemporaryDirectory", stuck)
+
+
+def _output_log(mp) -> None:
+    def full(*_a, **_kw):
+        raise OSError("No space left on device")
+
+    mp.setattr(CD.DRP, "keep", full)
+
+
+@pytest.mark.parametrize("breaks", [_reaper, _report_folder, _output_log])
+@pytest.mark.parametrize("text, said", [(GOOD, "passed"), (BAD, "failed")])
+def test_no_step_after_the_suite_can_lose_its_result(
+    repo,
+    project,  # noqa: F811
+    suites,
+    monkeypatch,
+    breaks,
+    text,
+    said,
+):
+    """B02399d6b5e: 85 minutes of tests were lost when the clean-up of the scratch tree failed."""
+    project("ONE", {"tests/test_n.py": text.format("n")})
+    with monkeypatch.context() as broken:
+        breaks(broken)
+        with pytest.raises((ImportError, OSError)):
+            cirun.deferred(repo, run=True)
+    store = DR.store_for(repo)
+    assert store.finished()["outcome"] == said and said in store.finished()["output"]
+    suites.clear()  # a run that broke inside the suite's own call is not counted
+    cirun.deferred(repo, run=True)
+    assert not suites and _outcome(repo, "ONE") == said and store.finished() == {}
 
 
 def test_a_passed_run_that_dies_at_the_log_is_not_lost(repo, project, suites, monkeypatch):  # noqa: F811
