@@ -23,10 +23,12 @@ from test_ci_selected_scope import _write, project, stubs  # noqa: F401 - fixtur
 from ddflow.api import cirun as A
 from ddflow.api import review as RA
 from ddflow.config import Config
+from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import gates as G
 from ddflow.services.gates import branch_held as BH
 from ddflow.services.gates import evidence as GE
+from ddflow.services.gates import measured as GM
 
 #: What stands in for someone editing while the gate's command runs.
 EDIT = "echo 'x = 2' > x.py"
@@ -244,3 +246,26 @@ def test_an_index_with_no_files_tracks_none(tmp_path):
     (tmp_path / "scratch").write_text("b\n")
 
     assert started.tracked == frozenset() and BH._moved(tmp_path, started, []) == []
+
+
+def test_a_round_kept_over_an_unreachable_delta_keeps_the_tree_it_read(repo):
+    """The copy of an earlier round was not read again, so it names no newer tree."""
+    _setup(repo, "unit_tests", "true")
+    cfg, log = Config.load(repo), EventLog(repo, "lane")
+    gates = G.load_gates(repo, cfg)
+    read = GE.tree_identity(repo)
+
+    def critic(outcome: str, **evidence) -> dict:
+        it = fold(log.read_all(), strict=False).items["T1"]
+        reason = "" if outcome == "passed" else "unreachable"
+        GM.record_measured(
+            log, cfg, repo, it, "critic", outcome, gates=gates, tree=repo,
+            reason=reason, evidence=evidence, by="gemini-2.5-pro",
+        )  # fmt: skip
+        return fold(log.read_all(), strict=False).items["T1"].gates["critic"].evidence
+
+    critic("passed", review_kind="full", reviewed_tree=read)
+    (repo / "x.py").write_text("x = 2\n")
+    after = critic("unavailable", review_kind="delta")
+
+    assert after["round_kept"] and after["tree_sha"] == read, after
