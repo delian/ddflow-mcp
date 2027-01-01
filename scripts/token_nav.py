@@ -58,7 +58,8 @@ WRAPPERS = (
     "time",
 )
 LOOPS = tuple("for do done if then else elif fi while until { } ( ) !".split())
-PATTERN_FIRST = ("grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "sed", "awk")
+GREPS = ("grep", "egrep", "fgrep", "zgrep")
+PATTERN_FIRST = (*GREPS, "rg", "ag", "ack", "sed", "awk")
 OUTPUT_PATH = re.compile(
     r"\.(?:output|log|jsonl|out)$|^/tmp/|/tasks/|\.ddflow/(?:local|events|runs|blobs)/"
 )
@@ -179,12 +180,13 @@ class Command:
     def send(self, arrow: str, target: str) -> None:
         """A redirection of it, such as `2>`."""
         descriptor = arrow.rstrip("<>&|") if arrow[0].isdigit() else ""
-        twin = arrow.endswith("&") and (target.isdigit() or target == "-")  # `2>&1`
-        if ">" not in arrow or twin:
+        twin = arrow.endswith("&") and target.isdigit()  # `2>&1`
+        if ">" not in arrow or twin or arrow.lstrip("0") == "<>":  # which reads
             return
         if descriptor in ("", "1"):
             self.hidden = True
-        self.writes |= target != "/dev/null"
+        closed = arrow.endswith("&") and target == "-"
+        self.writes |= target != "/dev/null" and not closed
 
 
 def _pipelines(parts: list[tuple[str, str]]) -> list[list[Command]]:
@@ -201,7 +203,7 @@ def _pipelines(parts: list[tuple[str, str]]) -> list[list[Command]]:
             now.words.append(text)
         elif kind == "to":
             target = next(rest, ("", ""))[1]
-            if text.lstrip("0") == "<":
+            if text.lstrip("0") in ("<", "<>"):
                 given.append(target)
             ended = [] if group is None or now.words else [c for p in found[group:] for c in p]
             for one in ended or [now]:
@@ -247,9 +249,12 @@ CHANGES = {
     "sort": re.compile(r"-\w*o.*|--output.*"),
     "git": re.compile(r"--output.*"),
 }
-SED_WRITES = re.compile(r"(?:^|[/\d;}$])\s*[wW]\s+\S|(?:^|;)\s*\d*e\b|s(.).*\1.*\1\w*[ew]")
+SED_WRITES = re.compile(
+    r"(?:^|[/\d;}$])\s*[wW]\s+\S|(?:^|;)\s*(?:\d+|/(?:[^/\\]|\\.)*/)?\s*e\b|s(.).*\1.*\1\w*[ew]"
+)
 # Options with a word of their own, by command; the first group names a pattern or a script.
 SCRIPTS = ("-e", "-f", "--regexp", "--expression", "--file")
+CLUSTERED = re.compile(r"-[b-dh-ln-su-zD-Z]+e(.+)", re.S)  # `-nefoo`: flags, then -e and its word
 WITH_WORD = {
     **dict.fromkeys(("head", "tail"), ("-n", "-c", "--lines", "--bytes")),
     **dict.fromkeys(
@@ -273,6 +278,8 @@ def _split(name: str, rest: list[str]) -> tuple[list[str], list[str], list[str]]
             options.append(word)
             if name in PATTERN_FIRST and word in SCRIPTS:
                 scripts.append(next(words, ""))
+            elif name in (*GREPS, "sed") and (clustered := CLUSTERED.fullmatch(word)):
+                scripts.append(clustered[1])
             elif name in PATTERN_FIRST and re.match(r"-e.|--(?:regexp|expression|file)=", word):
                 scripts.append(word.split("=", 1)[-1] if word.startswith("--") else word[2:])
             elif word in WITH_WORD.get(name, ()):
