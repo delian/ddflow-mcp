@@ -4,16 +4,21 @@ small changes could skip the two models and we insist but do not block for the h
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace as NS
 
 import pytest
+from conftest import run_cli
+from helpers import git
 
+from ddflow.api import review as api
 from ddflow.api.review import failover as FO
 from ddflow.api.review import second as S
 from ddflow.config import Config
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
 from ddflow.services import review as RV
-from ddflow.services.gates import review_author as RA
-from ddflow.services.gates import reviewers as GR
+from ddflow.services import two_models as TM
 
 KIMI, FLASH, GROK = "Kimi-K3.1-Pro", "deepseek-ai/DeepSeek-V4.1-Flash-1214", "grok-4.7"
 AUTHOR = "claude-opus-5-6"
@@ -137,13 +142,12 @@ def test_high_risk_files_with_one_model_are_warned_of_and_nothing_else(tmp_path)
 
 
 def _status(it):
-    return " ".join(RA.two_model_notes(it))
+    return " ".join(TM.two_model_notes(it))
 
 
 def test_gate_status_names_the_models():
     two = _item(rubber_duck=_rec(FLASH), critic=_rec(KIMI))
     assert f"rubber_duck by {FLASH}, critic by {KIMI}" in _status(two)
-    assert _status(two) in " ".join(GR.tier_notes(two))
     why = {"two_models": {"met": False, "why": "flash: HTTP 503", "risky": ["a_guard.py"]}}
     one = _item(rubber_duck=_rec(KIMI), critic=_rec(KIMI, at="2027-01-02T00:00:00Z", **why))
     said = _status(one)
@@ -167,8 +171,52 @@ def test_the_closing_report_judges_the_final_files():
     """A high-risk file added after the reviews counts too."""
     it = _item(rubber_duck=_rec(KIMI), critic=_rec(KIMI))
     globs = Config().review.risk_globs
-    (said,) = RA.one_model_on_risk(it, ["src/new_hook.py", "a.py"], globs)
+    (said,) = TM.one_model_on_risk(it, ["src/new_hook.py", "a.py"], globs)
     assert "src/new_hook.py" in said and "a.py," not in said and KIMI in said
-    assert RA.one_model_on_risk(it, ["a.py"], globs) == []
+    assert TM.one_model_on_risk(it, ["a.py"], globs) == []
     two = _item(rubber_duck=_rec(FLASH), critic=_rec(KIMI))
-    assert RA.one_model_on_risk(two, ["src/new_hook.py"], globs) == []
+    assert TM.one_model_on_risk(two, ["src/new_hook.py"], globs) == []
+
+
+def _review(repo, monkeypatch, gate: str, order: list[str], down: tuple[str, ...] = ()):
+    """One real `review` of T1 with canned reviewers; (who was asked, the record, the text)."""
+    asked = []
+
+    def answer(r, *_a, **_k):
+        asked.append(r.name)
+        if r.name in down:
+            return RV.ReviewResult(r.name, r.model, "", reason="HTTP 503")
+        return RV.ReviewResult(r.name, r.model, "", status=RV.REVIEWED)
+
+    monkeypatch.setattr(RV, "review", answer)
+    monkeypatch.setattr(RV, "load_reviewers", lambda _repo: POOL)
+    monkeypatch.setenv("DDFLOW_REVIEW_GATE_ORDER", json.dumps([f"{gate}={','.join(order)}"]))
+    monkeypatch.setenv("DDFLOW_REVIEW_FAILOVER_RETRIES", "0")
+    out = api.review(repo, item="T1", gate=gate, intent="change it", branch="review-me")
+    rec = fold(EventLog(repo).read_all(), strict=False).items["T1"].gates[gate]
+    return asked, rec, out.data.get("text") or out.reason
+
+
+@pytest.mark.parametrize("name, warned", [("change.py", False), ("my_guard.py", True)])
+def test_a_real_review_follows_the_rule_and_records_it(repo, log, monkeypatch, name, warned):
+    log.append("task.added", "T1", {"title": "Review the change"})
+    git(repo, "checkout", "-qb", "review-me")
+    (repo / name).write_text("changed = True\n", encoding="utf-8")
+    git(repo, "add", name)
+    git(repo, "commit", "-qm", "Change")
+    asked, first, text = _review(repo, monkeypatch, "rubber_duck", ["kimi", "flash"])
+    assert asked == ["kimi"], text
+    assert "two_models" not in first.evidence
+    asked, rec, text = _review(repo, monkeypatch, "critic", ["kimi", "flash"], down=("flash",))
+    assert asked == ["flash", "kimi"] and rec.evidence["two_models"]["met"] is False
+    assert rec.outcome == "passed", "warned of, never blocked"
+    assert ("WARNING: one model did both rubber_duck and critic" in text) is warned, text
+
+
+def test_gate_status_shows_the_line(repo, log):
+    log.append("task.added", "T1", {"title": "t"})
+    for gate, model in (("rubber_duck", FLASH), ("critic", KIMI)):
+        ev = {"reviewer": "r", "model": model}
+        log.append("gate.passed", "T1", {"gate": gate, "by": model, "evidence": ev})
+    out = run_cli(repo, "gate", "status", "T1")[1]
+    assert f"models: rubber_duck by {FLASH}, critic by {KIMI}" in out, out

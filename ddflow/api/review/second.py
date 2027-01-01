@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...services import review as RV
-from ...services.gates import review_author as RA
+from ...services import two_models as TM
 from ...services.gates import reviewers as GR
 from .failover import reviewer_order
 
@@ -32,7 +32,7 @@ class Second:
     pool: list[Any] = field(default_factory=list)  #: the gate's reviewers that could be asked
 
     def _same(self, model: str) -> bool:
-        return any(RA.same_model(model, m, self.cfg.agent.families) for m in self.models)
+        return any(TM.same_model(model, m, self.cfg.agent.families) for m in self.models)
 
     def _rank(self, r) -> tuple[bool, bool]:
         """Independence of the author comes before a second model."""
@@ -73,7 +73,7 @@ class Second:
                 "other_gate": self.other,
                 "met": met,
                 "why": "" if met else self._why(results, evidence),
-                "risky": self.risky[: RA.RISKY_SHOWN],
+                "risky": self.risky[: TM.RISKY_SHOWN],
             }
         }
 
@@ -84,9 +84,16 @@ class Second:
             return ""
         return (
             f"WARNING: one model did both {self.other} and {self.gate}, and "
-            f"{RA.listed(self.risky)} is high-risk ([review].risk_globs). {got['why']}. Nothing is "
+            f"{TM.name_risky(self.risky)} is high-risk ([review].risk_globs). {got['why']}. Nothing is "
             f"blocked; `ddflow review <item> --gate {self.gate}` asks for another model again"
         )
+
+    def note(self, results, evidence: dict[str, Any], say: Callable[[str], None]) -> None:
+        """Put the rule's outcome into ``evidence`` of this round, and say the warning."""
+        warned = self.warning(results, evidence)
+        evidence.update(self.evidence(results, evidence))
+        if warned:
+            say(warned)
 
 
 def second_for(
@@ -94,9 +101,9 @@ def second_for(
 ) -> Second:
     """What ``gate`` of ``it`` is to differ from. ``pool``: the gate's reviewers; ``risky``: reads the
     high-risk files of the item's whole diff, asked only when there is a review to differ from."""
-    other = RA.other_gate(gate)
+    other = TM.other_gate(gate)
     rec = it.gates.get(other) if it is not None and other else None
-    models = [_named(m, rec, pool) for m in RA.models_that_reviewed(rec)]
+    models = [_named(m, rec, pool) for m in TM.models_that_reviewed(rec)]
     if not models:
         return Second(cfg, gate)
     return Second(cfg, gate, author, other, models, risky(), list(pool))
@@ -104,7 +111,7 @@ def second_for(
 
 def _named(model: str, rec, pool: list[Any]) -> str:
     """``model``, or, when the log redacts it, that of the configured reviewer the record names."""
-    if not RA.hidden(model):
+    if not TM.is_redacted(model):
         return model
     name = str((rec.evidence or {}).get("reviewer") or "")
     return next((r.model for r in pool if r.name == name), model)

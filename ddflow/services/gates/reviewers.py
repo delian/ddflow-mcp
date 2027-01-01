@@ -24,7 +24,6 @@ from .review_author import (
     _families_in,
     _pieces_of,
     _some_outside,
-    two_model_notes,
 )
 
 
@@ -327,11 +326,6 @@ def independence_level(cfg: Config) -> str:
 
 
 def tier_notes(it, gates: Mapping[str, GateDef] | None = None) -> list[str]:
-    """Which models did rubber_duck and critic, and how independent of the author the reviews are."""
-    return [*two_model_notes(it), *_same_family_note(it, gates)]
-
-
-def _same_family_note(it, gates: Mapping[str, GateDef] | None) -> list[str]:
     """One neutral line when a recorded review reached tier `model` (a different model of
     the author's family): a normal state, stated once, with the way to a cross-family
     review as a hint."""

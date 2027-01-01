@@ -17,8 +17,8 @@ from . import ledger as LG
 from . import report_closing as RC
 from . import report_gates as RG
 from .completion import changed_paths
-from .gates.review_author import one_model_on_risk
 from .pipeline_diff import effective_pipeline
+from .two_models import one_model_on_risk
 
 
 def _title(*texts: str | None, cap: int) -> str:

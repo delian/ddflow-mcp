@@ -84,6 +84,7 @@ from .run_combined import (  # noqa: F401  (legacy aliases; the service resolves
     _review_combined,
     _review_each,
     _review_gates,
+    _risky_files,
     _rounds_for,
     _same_reviewers,
     _unapproved_forced_preflight,
@@ -103,6 +104,7 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
     _without_author_model,
 )
 from .scope import _cite_grant, _mark_partial_retry, _scope
+from .second import second_for
 from .tier import _tier_evidence
 from .triaging import _reviewed_snapshot, _why_outcome
 
@@ -486,6 +488,8 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "full": full,
         "spent": [],
     }
+    whole = {**sargs, "repo": repo, "base": ""}
+    two = second_for(cfg, it, gate, author_model, revs, lambda: _risky_files(cfg, st, whole))
     replied: list[bool] = []  # of each reviewer asked: did it say anything at all?
     what = f"{item}.{gate}"
     unreviewed = partial(_unreviewed, log, sargs["spent"], replied, what, transcript, say)
@@ -594,7 +598,16 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
 
     enough = _round_stop(cfg, author_model, revs, say, extra_evidence)
     for r, res in _run_reviewers(
-        revs, gate, cfg, repo, one, say, extra_evidence, rerun=bool(prior), retry=retry_lost
+        revs,
+        gate,
+        cfg,
+        repo,
+        one,
+        say,
+        extra_evidence,
+        rerun=bool(prior),
+        retry=retry_lost,
+        prefer=two.prefer,
     ):
         refused = _rerun_refusal(prior, res, item, gate)
         if refused is not None:
@@ -610,6 +623,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         why = extra_evidence.get("failover", {}).get("reason") or f"No reviewer ran for {gate!r}."
         return unreviewed(unavailable(why, how=how, evidence=extra_evidence))
 
+    two.note(results, extra_evidence, say)
     identifying = _identifying_reviewer(results, author_model, cfg)
     outcome, extra_evidence = _gate_outcome(
         identifying,
