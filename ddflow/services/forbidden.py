@@ -65,7 +65,7 @@ from .forbidden_discard import (  # noqa: F401  (the names this module's callers
     checkout_is_primary,
     is_primary,
 )
-from .forbidden_discard_paths import MOVES, moves_unreadably
+from .forbidden_discard_paths import MOVES, UNSEEN, moves_unreadably
 from .forbidden_paths import ANYWHERE, merge_short_flags
 from .forbidden_paths import refusal as path_refusal
 from .forbidden_shell import (  # noqa: F401  (the names this module's callers and tests still read here)
@@ -165,15 +165,9 @@ def _sub_open_at(text: str, n: int, k: int) -> bool:
     return (text[k] in "$<>" and k + 1 < n and text[k + 1] == "(") or _ansi_at(text, n, k)
 
 
-#: What stands in a line for an unquoted substitution: a word, or the part of one, that the line does
-#: not show (B1915a5d7f5). Every guard reads `$` as a variable and `?` as a pattern, and a quote
-#: that follows it starts as it did (a lone `$` would make `$'...'` of it).
-_UNSEEN = "$?"
-
-
 def _scan(text: str) -> tuple[list[str], list[str]]:
     """Split `text` at the newlines that ARE command separators, and note the interiors of the
-    `$(` ... `)` / backquoted command substitutions (whose commands run as commands); `_UNSEEN`
+    `$(` ... `)` / backquoted command substitutions (whose commands run as commands); `UNSEEN`
     takes the place of each in its line. A newline is data only inside a quote's literal body; a single-quoted `$(` or backtick is data. A
     comment (`#` to end of line) is data too: its characters are dropped from the lines, so a
     `;` or reserved word inside one is not a command (a `` `# ... ; git push` `` body is a
@@ -228,7 +222,7 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
             lines.append("".join(cur))
             cur = []
         elif i in unseen:
-            cur.append(_UNSEEN)
+            cur.append(UNSEEN)
         elif not drop[i]:
             cur.append(ch)
     if cur:
