@@ -12,7 +12,7 @@ process."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -191,13 +191,11 @@ def land(
             give_back(spent.use, "the change could not be written or committed")
             raise
         if done and made:
-            done.data["committed"] = made
-            done.data["commit_note"] = (
-                f"\n  committed to {asked.branch} as {made[:12]}, this change alone"
-                + (f"\n  {note}" if note else "")
-            )
-            done.data["text"] = f"{done.data.get('text', '')}{done.data['commit_note']}"
-            return done
+            said = f"\n  committed to {asked.branch} as {made[:12]}, this change alone"
+            said += f"\n  {note}" if note else ""
+            text = f"{done.data.get('text', '')}{said}"
+            new = {"committed": made, "commit_note": said, "text": text}
+            return replace(done, data={**done.data, **new})
         left = _undo(repo, was)
         give_back(spent.use, why or "the setting was not written")
         if not done:

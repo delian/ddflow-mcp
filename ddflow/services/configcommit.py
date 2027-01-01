@@ -21,13 +21,14 @@ from pathlib import Path
 from ..adapters import git as G
 from ..adapters.fsio import atomic_file
 from ..config import Config
+from ..config_sections._layers import layer_path
 from ..infra import fsio
 from ..infra import worktree as W
 from ..infra.fsio import LockTimeout, file_lock
 from . import eventcommit as EC
 from . import shared_files as SF
 
-SETTINGS = ".ddflow/config.toml"
+SETTINGS = layer_path(Path()).as_posix()
 ATTRIBUTES = ".gitattributes"
 FILES = (SETTINGS, ATTRIBUTES)
 #: The one kind of file the commit writes (`eventcommit._private_index`).
@@ -93,7 +94,7 @@ def attribute_lines(repo: Path, settings: str) -> list[str]:
         scratch = Path(tmp)
         G.init_repo(scratch)
         (scratch / ".ddflow").mkdir()
-        (scratch / SETTINGS).write_text(settings, encoding="utf-8")
+        fsio.write_in_place(scratch / SETTINGS, settings)
         if (Path(repo) / ATTRIBUTES).is_file():
             (scratch / ATTRIBUTES).write_bytes((Path(repo) / ATTRIBUTES).read_bytes())
         return SF.sync_attributes(scratch)
