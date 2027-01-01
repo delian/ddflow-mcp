@@ -70,7 +70,14 @@ A live user-run session's own asks are not reported or relayed here: its user an
   from the control session's word. Transcripts of Claude Code, Kilo and Codex are read. Any other
   harness shows the operator the command below.
 - A question tool needs at least two options, so a free-text question carries two stand-ins. Picking
-  one answers nothing; the operator types the answer instead. A transcript does not tell a picked
+  one answers nothing; the operator types the answer instead.
+- The operator may also type in the dialog of a question with options. Their words are then recorded
+  as they are, with the outcome `answered` and marked "own words, no option chosen", so they are never
+  taken for an option: the asker acts on them or files a follow-up question that quotes them. The one
+  word `later` leaves any question open. Only a dialog that showed exactly the recorded options counts
+  for this, and only what the transcript proves: a label an agent added is no word of the operator. A
+  typed `answer ID DIGEST CHOICE` line and `ddflow approvals answer` still take one of the options.
+- A transcript does not tell a picked
   option from typed text, so an answer that is exactly a stand-in's label is read as the stand-in:
   give such an answer with `ddflow approvals answer`.
 

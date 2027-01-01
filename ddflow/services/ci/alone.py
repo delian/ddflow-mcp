@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from .. import testrunner as TRN
 from ..gates import runner as G
 from ..gates.defs import GateDef
@@ -27,15 +28,33 @@ class Spent(Exception):
 
 
 class Runs:
-    """How many test runs one search may still make."""
+    """How many test runs one search may still make, and for how long (``seconds``; 0: no limit). A
+    run that would, at the pace of those before it, end past that is not begun. ``taken(n)`` hears of
+    each run as it begins."""
 
-    def __init__(self, cap: int) -> None:
+    def __init__(
+        self,
+        cap: int,
+        seconds: float = 0,
+        now: Callable[[], float] = CLOCK.monotonic,
+        taken: Callable[[int], None] | None = None,
+    ) -> None:
         self.cap, self.spent = cap, 0
+        self.seconds, self.now, self.began, self.taken = seconds, now, now(), taken
 
     def take(self) -> None:
         if self.spent >= self.cap:
-            raise Spent(f"its {self.cap} test runs are spent")
+            raise Spent(f"its {self.cap} test runs are spent ([ci].full_suite_probe_max)")
+        gone = self.now() - self.began
+        pace = gone / self.spent if self.spent else 0
+        if self.seconds > 0 and gone + pace > self.seconds:
+            raise Spent(
+                f"its time is up after {self.spent} test runs: {gone:.0f} s of {self.seconds:.0f}, "
+                "as long as the whole suite took"
+            )
         self.spent += 1
+        if self.taken:
+            self.taken(self.spent)
 
 
 @dataclass(frozen=True)

@@ -23,6 +23,11 @@ within `[approvals].use_ttl_s` (default one hour) of being given, so an old answ
 borrowed for new words. It still shows that a person answered, not what the question said:
 put the decision's words to them with the ask.
 
+The operator's word belongs to the words it was given for. Recorded again under its own id with
+other words, another status, or more globs or supersedes, a decision is its recorder's until
+another answer vouches for it; the same words stay the operator's. `ddflow decision show` lists
+what it said before, and whose words those were.
+
 **`--globs` is what makes a decision consulted rather than merely filed.** `ddflow
 brief` and `ddflow decision applicable <item>` surface the decisions governing an
 item's declared files automatically — the agent does not have to suspect they exist.

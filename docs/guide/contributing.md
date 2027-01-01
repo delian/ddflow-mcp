@@ -72,9 +72,14 @@ irreversible:
 * the tag, `ddflow/__init__.py` (the one declared version), `server.json`'s version **and
   every OCI identifier's tag** must agree — a `:0.1.0` left behind while `version` moved on publishes a manifest
   pointing at the previous image, installable and wrong;
-* the full suite, plus the slow end-to-end scenarios, which `-m 'not slow'` otherwise
-  excludes from every ordinary run;
-* the wheel must **install into a clean venv and run**, and carry its templates —
+* the slow end-to-end scenarios, which `-m 'not slow'` otherwise excludes from every ordinary
+  run, the compatibility matrix and an upgrade dry run from the previous release. The full suite
+  is not among them: on GitHub's four cores it would take about 17 hours (an estimate), and a job ends after 6
+  (decided by the operator, Q3fbc40c0af). It runs on the commit before the push, by the [pre-push hook](#what-ci-checks).
+  GitHub cannot see whether it did: release from a clone that has the hook, and never with
+  `--no-verify`;
+* the wheel must **install into a clean venv and run**, and carry its templates
+  (`scripts/ci/build-probe.sh`, in the workflow and before each push) —
   `uv build` succeeding proves the metadata parses, not that `ddflow help` works;
 * the image must answer `initialize` over stdio. A built image that cannot is a broken
   release every marketplace will happily offer.
@@ -458,6 +463,12 @@ modify/delete conflict, say), the delta is the item's whole own change on top of
 merged-in main commit, or, with several merge bases, everything since the reviewed head. A
 delta of the item's tree or branch whose diff cannot be produced is refused with the
 reason, never reported as "nothing changed".
+
+When the item changed nothing of its own since the review, but the base branch changed a file the
+item changes too, `merge` calls the review stale. `--delta` then sends exactly what the base
+changed in those files, and asks whether the item is still right on top of it. Such a round is on
+record (`base_round` in the gate evidence) and does not count against `review.max_rounds`; a delta
+with a change of the item's own counts as before.
 
 **A re-review sees the whole diff and what was said last time** (decision
 D-gate-economy 3). Once a gate has a recorded review, a plain `ddflow review T1 --gate

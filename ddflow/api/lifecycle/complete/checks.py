@@ -8,12 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from ....core.model import ABANDONED, DONE, State, fold
+from ....core.schedule import OPERATOR_GATED
 from ....infra import worktree as W
 from ....services import ci as CI
 from ....services import gates as G
 from ....services import phase_suite as PS
 from ....services import revalidate as RV
 from ....services.gates import failed_review as GO
+from ....services.logview import view_events
 from ....services.schedule import record_count_cadence
 
 
@@ -45,7 +47,7 @@ def _phase_suite(repo: Path, cfg, log, st: State, it, agent: str) -> str:
     phase = it.id
     if it.kind != "phase" or cfg.schedule.phase_full_suite == "off":
         return ""
-    why = PS.missing(log.read_all(), st, phase, stands=_stands(repo, cfg, log, st))
+    why = PS.missing(view_events(log), st, phase, stands=_stands(repo, cfg, log, st))
     if not why or cfg.schedule.phase_full_suite != "run":
         return why
     res = CI.run(repo, cfg, ref="HEAD", full=True, klass="phase")
@@ -82,7 +84,7 @@ def _umbrella_children(st: State, it) -> list[str]:
 
     Its work is its sub-tasks', each of which ran its own pipeline (B651a63e574). All of
     them abandoned is not the work finished, and a phase keeps its own close."""
-    if not it.is_work or it.state in (DONE, ABANDONED):
+    if not it.is_work or it.state in (DONE, ABANDONED) or OPERATOR_GATED in it.tags:
         return []
     below = sorted(st.descendants(it.id))
     if not below or st.open_descendants(it.id):

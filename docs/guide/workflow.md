@@ -413,6 +413,10 @@ An umbrella is never offered as ready (its children are), and cannot complete wh
 descendant at any depth is unfinished. An *abandoned* child counts as settled, so a
 sub-task you decide against does not hold its parent open forever.
 
+An item tagged `operator-gated` is the exception: its own run is its work, so finished
+sub-tasks neither complete it nor offer to. It stays blocked until the operator gives the
+go-ahead (`ddflow claim <id> --approval request`), and then completes on its own gates.
+
 **Restarting an abandoned item.** `abandon` records that work will not resume, and there is no
 separate reopen verb: the item is taken up again by claiming it. `ddflow claim <id>` on an
 abandoned item restarts it (a DONE item is refused without `--force`; an abandoned one is not).
@@ -458,7 +462,10 @@ ddflow job end J3f2 --note "loss 0.12, ckpt in out/"         # refused while it 
 A launched job runs in the item's worktree, in a session of its own and, where systemd
 can run one, in a transient systemd user scope of its own (`[lanes].job_unit`; see "What a
 detached job survives" below), and appends its exit code to its log so a run nobody watched
-still says how it ended. Liveness is computed, not
+still says how it ended. The same command for the same item, run again while the first job
+still runs (or within a minute of its start, once it exited 0), starts nothing and answers with
+the first job: a caller told that its call failed cannot start the work twice. Ask for a second
+copy with `--again` (MCP `again: true`). Liveness is computed, not
 stored: a zombie is not alive, and a reused pid is caught by the process start time.
 `ddflow job add --pid` registers a process started some other way. Every `brief` lists
 jobs not yet recorded as ended — "WAIT, do not start it again" for a running one. Running

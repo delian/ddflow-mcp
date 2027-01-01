@@ -22,10 +22,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ..config import Config
 from . import forbidden_settings as FS
 from . import forbidden_writes as FW
 from .approvals import config_record as CR
 from .forbidden_discard import Refusal
+from .guard_runs import Attempt
 
 #: The lift name.
 LIFT = "ddflow-config"
@@ -117,3 +119,36 @@ def tool_problem(root: Path, args: Mapping[str, Any], paths: list[str], cwd: Pat
                 f"person may loosen. Instead: {INSTEAD}."
             )
     return FS.tool_problem(root, args, paths, cwd)
+
+
+class WrongForm(ValueError):
+    """A `[hooks]` command list is not a list of words. The rest of the config is read, so only
+    that list is the built-in one: the lease and config checks go on."""
+
+
+def load_config(repo: Path) -> tuple[Config, Exception | None]:
+    """The project's config for the command guard, and why some of it is the built-in one: a
+    config that cannot be read, or a list in the wrong form (a table loads, with no entry or
+    with its keys as entries), must not switch the guard off."""
+    with Attempt() as read:
+        cfg = Config.load(repo)
+    if read.error is not None:
+        cfg = Config()
+        cfg.root = Path(repo)
+        return cfg, read.error
+    wrong = []
+    for name in ("forbidden_commands", "allowed_commands"):
+        words = getattr(cfg.hooks, name)
+        if not (isinstance(words, list) and all(isinstance(w, str) for w in words)):
+            setattr(cfg.hooks, name, getattr(Config().hooks, name))
+            wrong.append(name)
+    if not wrong:
+        return cfg, None
+    return cfg, WrongForm(f"[hooks] {' and '.join(wrong)}: no list of words")
+
+
+def built_in_note(why: Exception) -> str:
+    """What a refusal by the built-in list adds, so nobody looks for the entry in the config."""
+    if isinstance(why, WrongForm):
+        return f" (The built-in list stands in for a setting in the wrong form: {why})"
+    return f" (The project's config cannot be read, so the built-in list applies: {type(why).__name__}: {why})"

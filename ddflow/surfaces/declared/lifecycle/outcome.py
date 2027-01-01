@@ -57,6 +57,7 @@ COMMANDS: tuple[Command, ...] = (
             human=L.complete_text,
             body=L.complete_body,
             call_kwargs=L.merge_kwargs,
+            one_load=True,
         ),
         wants_called_from=True,
         params=(
@@ -65,7 +66,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "model",
                 help="The AUTHOR's model.",
-                cli_help="the AUTHOR's model, for independence check",
+                cli_help="the model that AUTHORED this item, for the independence check; your own declared model is not changed",
                 default="",
             ),
             Param(
@@ -284,6 +285,7 @@ COMMANDS: tuple[Command, ...] = (
             notes=L.merge_notes,
             body=L.merge_body,
             call_kwargs=L.merge_progress_kwargs,
+            one_load=True,
         ),
         wants_called_from=True,
         params=(

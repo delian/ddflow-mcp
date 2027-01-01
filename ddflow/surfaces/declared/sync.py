@@ -43,8 +43,10 @@ COMMANDS: tuple[Command, ...] = (
             "dirty",
             "detail",
             "aborted",
-            "kept_stash",
-            "stash_note",
+            "kept_copy",
+            "kept_files",
+            "merged_files",
+            "left_over",
             "gates_valid",
             "gates_stale",
             "gates_unverified",
@@ -63,8 +65,9 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "keep_local",
                 type="boolean",
-                help="Merge although the tree has uncommitted work: it is set aside (a tagged "
-                "stash, untracked files included), the merge runs, and the work is put back.",
+                help="Merge although the tree has uncommitted work: it is moved into a "
+                "folder of `[worktree].salvage_dir`, the merge runs, and the work is put back. What "
+                "does not merge with the base stays there, and the answer names it.",
             ),
         ),
     ),
