@@ -337,16 +337,15 @@ def _close(aside: Aside, tree: Path) -> list[str]:
     if aside.kept or aside.merged:
         return aside.kept
     ref = REF_PREFIX + aside.folder.name
+    manifest, said = aside.folder / MANIFEST, ""
     try:
-        for p in sorted(aside.folder.iterdir()):
-            if p.is_dir() and not p.is_symlink():
-                fsio.rmtree(p, ignore_errors=False)
-            elif p.name != MANIFEST:
-                fsio.unlink(p)
+        said = manifest.read_text(encoding="utf-8")
         fsio.rmtree(aside.folder, ignore_errors=False)
-    except (
-        OSError
-    ) as exc:  # with its manifest, the last to go, and its ref: `cleanup` still knows it
+    except OSError as exc:
+        # `cleanup` knows a folder by its manifest and its ref: both stay with what is left of it
+        if said and aside.folder.is_dir() and not manifest.exists():
+            with suppress(OSError):
+                fsio.atomic_write(manifest, said)
         aside.left = (
             f"the folder {aside.folder} is not needed any more but could not be removed ({exc}): "
             "remove it, or let `ddflow cleanup --apply` do it when it is old enough"
