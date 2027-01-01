@@ -10,6 +10,7 @@ it (the lane registry, the wait register, the declared harnesses, the process ta
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Sequence
 from itertools import pairwise
 from pathlib import Path
@@ -29,6 +30,9 @@ from ..services.lanes import registry as REG
 from . import approvals_harness as AH
 from . import controllers as CA
 from ._base import _load
+
+#: An option of the python interpreter; `-W` and `-X` may have their value in the next word.
+_INTERPRETER = re.compile(r"-[bBdEiIOPqRsSuvx]+|-[WX].*")
 
 
 def _attest_step(repo: Path, agent: str) -> tuple[list[str], list[dict[str, str]], list[str]]:
@@ -60,15 +64,26 @@ def _live(repo: Path, cfg: Config, st: State) -> tuple[set[str], set[str] | None
     return lanes, lanes | declared | {w.agent for w in waits}
 
 
+def _is_ddflow(argv: Sequence[str]) -> bool:
+    """Whether the program that ``argv`` runs is ddflow: its script, or its module, with or without
+    the interpreter and that one's own options."""
+    words = list(argv)
+    if Path(words[0]).name.startswith("python"):
+        words = words[1:]
+        while words and _INTERPRETER.fullmatch(words[0]):
+            words = words[2 if words[0] in ("-W", "-X") else 1 :]
+        words = words[1:] if words[:1] == ["-m"] else words
+    return bool(words) and Path(words[0]).name == "ddflow"
+
+
 def _awaited(ids: Collection[str]) -> set[str]:
     """Those of ``ids`` that a process here waits for (`ddflow wait --approval ID`): it is in no
     register, and its lane often gave its lease back."""
     named: set[str] = set()
-    for argv in (p.argv for p in procscan.snapshot() if "wait" in p.argv):
+    for argv in (p.argv for p in procscan.snapshot()):
+        if "wait" not in argv or not _is_ddflow(argv):
+            continue
         begin = argv.index("wait")
-        words = (Path(word).name for word in argv[:begin] if not word.startswith("-"))
-        if next((w for w in words if not w.startswith("python")), "") != "ddflow":
-            continue  # the program that runs is another one
         for option, value in pairwise((*argv[begin:], "")):
             name, _, joined = option.partition("=")
             if name == "--approval":

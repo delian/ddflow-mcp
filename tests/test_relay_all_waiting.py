@@ -133,7 +133,15 @@ def test_an_agent_that_waits_for_its_answer_is_not_gone(repo):
 
 
 @pytest.mark.parametrize("given", [("--approval", "Qp"), ("--approval=Qp",)])
-@pytest.mark.parametrize("program", [("/x/python3", "/x/ddflow"), ("python", "-m", "ddflow")])
+@pytest.mark.parametrize(
+    "program",
+    [
+        ("/x/ddflow",),
+        ("/x/python3", "/x/ddflow"),
+        ("python", "-m", "ddflow"),
+        ("python3.13", "-P", "-W", "ignore", "-Xdev", "/x/ddflow"),
+    ],
+)
 def test_a_request_that_a_process_waits_for_is_not_closed(repo, monkeypatch, given, program):
     """`ddflow wait --approval ID` is in no register."""
     asked, left = (_ask(repo, "paused", n, age=7 * HOUR) for n in ("p", "left"))
@@ -141,6 +149,8 @@ def test_a_request_that_a_process_waits_for_is_not_closed(repo, monkeypatch, giv
         (*program, "--agent", "paused", "wait", *given),
         ("python", "other.py", "wait", "--approval", left),
         ("python", "other.py", "ddflow", "wait", "--approval", left),
+        ("python", "-c", "ddflow", "wait", "--approval", left),
+        ("python", "-P"),
         ("grep", "wait", left),
         ("sh",),
     ]
