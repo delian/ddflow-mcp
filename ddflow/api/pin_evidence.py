@@ -10,7 +10,9 @@ from ..adapters import git as G
 from ..core import clock
 from ..core import outcome as O
 from ..services import pins as PN
+from ..services import pins_cover as PC
 from ..services import pins_evidence as PE
+from ..services import pins_same as PS
 from ..services import pins_written as PW
 from ..services.approvals import policy as PO
 from . import pin_vouch as PV
@@ -47,6 +49,7 @@ class Previews:
         self._agent = agent
         self._got: PE.Preview | None = None
         self._owed: PE.Preview | None = None
+        self._change: PS.Change | None = None
 
     def get(self) -> PE.Preview:
         if self._got is None:
@@ -67,6 +70,25 @@ class Previews:
         if self._got is None or self._got.unavailable or self.owed().unavailable:
             return None
         return {**self.owed().after, **self._got.after}
+
+    def change(self) -> PS.Change | None:
+        """What an approval of this request is of (`services.pins_same`), its contents kept; None
+        when it could not be worked out, or there is no change."""
+        prev, owed = self.get(), self.owed()
+        whole = len(prev.sides) == len(prev.diffs) and len(owed.sides) == len(owed.diffs)
+        if prev.unavailable or owed.unavailable or not whole or not (prev.sides or owed.sides):
+            return None
+        if self._change is None:
+            new = {PC.named(p): pair for p, pair in prev.sides.items()}
+            try:
+                self._change = PS.keep(self._args[1], new, owed.sides)
+            except PS.CannotCompare:
+                return None
+        return self._change
+
+    def change_shown(self) -> PS.Change | None:
+        """`change` of the preview a filed request showed; None when none was computed."""
+        return self.change() if self._got is not None else None
 
     def _compute(self) -> PE.Preview:
         primary, repo, cfg, only, previewer, tick_of, names = self._args
@@ -133,6 +155,8 @@ class Previews:
                 "on record (compared with where the branch forked)"
             )
             out += PE.diff_lines(owed, **(bounds | rest))
+        if change := self.change():
+            out.append(PS.line(change))
         return out
 
 
