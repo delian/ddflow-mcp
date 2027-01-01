@@ -1,0 +1,26 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[worktree]
+enabled = true
+root = ".ddflow/worktrees"
+branch_prefix = "ddflow/"
+base_ref = ""
+merge_strategy = "no-ff"
+remove_on_merge = true
+dispose_finished = true
+sweep_min_age_s = 3600
+removal_wait_s = 600.0
+salvage_dir = ".ddflow/local/salvage"
+salvage_keep_days = 30
+sweep_interval_s = 900
+stash_retries = 4
+stash_retry_pause_s = 0.25
+merge_wait_s = 600.0
+max_parallel = 0
+sync_before_start = true
+auto_sync = true
+auto_sync_when = "both"
+auto_sync_strategy = "merge"
+auto_sync_refuse_on_conflict = true
+adopt_existing = true
+local_files = []
+behind_ignore_globs = [".ddflow/"]

@@ -91,7 +91,9 @@ def _short_parent() -> Path:
 def setting_vars() -> set[str]:
     """The variables that set a ddflow setting (``DDFLOW_<SECTION>_<KEY>``), but for
     ``KEPT_SECTIONS``. Read from the packaged defaults: ddflow is not imported this early."""
-    defaults = tomllib.loads((REAL_REPO / "ddflow/templates/default.toml").read_text("utf-8"))
+    folder = REAL_REPO / "ddflow/templates/default.d"
+    files = [p for p in folder.glob("*.toml") if not p.name.startswith("gate-")]
+    defaults = {k: v for p in files for k, v in tomllib.loads(p.read_text("utf-8")).items()}
     return {
         f"DDFLOW_{section}_{key}".upper()
         for section, keys in defaults.items()

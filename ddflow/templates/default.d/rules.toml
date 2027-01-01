@@ -1,0 +1,6 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[rules]
+max_rules = 200
+max_size_bytes = 50000
+tags_allowed = []
+scopes_allowed = ["project", "phase", "task"]

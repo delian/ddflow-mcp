@@ -1,0 +1,6 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[next]
+shared_ok_globs = []
+per_lane = 6
+size_weights = {S = 1, M = 2, L = 3}
+unsized_weight = 2

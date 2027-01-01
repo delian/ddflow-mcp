@@ -1,0 +1,13 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[lessons]
+search_backend = "fts5"
+max_results = 5
+snippet_chars = 320
+cadence_growth_pct = 20.0
+cadence_min_entries = 25
+auto_capture_on_bug = true
+require_regression_test = true
+reflect_after_items = 3
+test_file_globs = ["**/tests/**", "**/test/**", "**/spec/**", "**/specs/**", "**/__tests__/**", "**/test_*.py", "**/*_test.py", "**/conftest.py", "**/*.test.[jt]s", "**/*.test.[jt]sx", "**/*.test.[mc]js", "**/*.spec.[jt]s", "**/*.spec.[jt]sx", "**/*.spec.[mc]js", "**/*_test.go", "**/*_spec.rb", "**/*_test.rb", "**/test_*.rb"]
+verify_output_lines = 12
+verify_load_ratio = 1.0

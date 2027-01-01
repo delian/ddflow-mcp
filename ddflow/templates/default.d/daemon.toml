@@ -1,0 +1,5 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[daemon]
+enabled = false
+restart_max = 3
+restart_window_s = 60

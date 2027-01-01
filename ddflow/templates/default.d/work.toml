@@ -1,0 +1,6 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[work]
+dir = ".ddflow/local/work"
+max_bytes = 104857600
+scan_max_files = 20000
+list_max = 50

@@ -1,0 +1,13 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[away]
+enabled = false
+profile = "conservative"
+conservative = ["pins_regenerate", "claim_unavailable"]
+standard = ["pins_regenerate", "claim_unavailable", "review_delta_triaged", "accept_baseline_red", "complete_unavailable"]
+max_uses = 1
+timezone = ""
+start = ""
+until = ""
+days = []
+max_hours = 72
+repeat_max_days = 30

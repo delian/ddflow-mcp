@@ -1,0 +1,8 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[autodrive]
+resume = "advise"
+lane_cap = 5
+per_tick = 2
+retries = 3
+backoff_s = 300
+window_s = 21600
