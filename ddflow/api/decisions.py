@@ -95,6 +95,16 @@ def _says_more(held: Decision, written: dict[str, Any]) -> bool:
     )
 
 
+def _spent(vouched: list[tuple[str, dict]], did: str, written: dict[str, Any]) -> frozenset[str]:
+    """The asks that vouched for anything but ``written``: another decision, or this one's other words."""
+    same = (*Decision("").words(), "status", "globs", "supersedes")
+    return frozenset(
+        str(data["attested_by"])
+        for subject, data in vouched
+        if subject != did or any(data.get(k) != written[k] for k in same)
+    )
+
+
 def _trust_fields(
     st, cfg: Config, events, did: str, draft: Draft, written: dict[str, Any]
 ) -> dict[str, Any]:
@@ -120,14 +130,8 @@ def _trust_fields(
         return {"decided_by": PV.OPERATOR, **({"attested_by": asks[-1]} if asks else {})}
     if by != PV.OPERATOR:
         return {"decided_by": draft.by or (PV.AGENT if theirs else "")}
-    same = (*Decision("").words(), "status", "globs", "supersedes")
-    spent = frozenset(
-        str(data["attested_by"])
-        for subject, data in vouched
-        if subject != did or any(data.get(k) != written[k] for k in same)
-    )
     if draft.ask and AV.answered_by_person(
-        st, draft.ask, max_age_s=cfg.approvals.use_ttl_s, spent_on=spent
+        st, draft.ask, max_age_s=cfg.approvals.use_ttl_s, spent_on=_spent(vouched, did, written)
     ):
         return {"decided_by": draft.by, "attested_by": draft.ask}
     return {"decided_by": PV.AGENT, "claimed_by": draft.by}

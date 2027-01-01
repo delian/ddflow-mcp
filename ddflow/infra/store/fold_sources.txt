@@ -114,7 +114,7 @@ ddflow/core/handlers/items.py
 ddflow/core/handlers/jobs.py
   502c48683d277f4c
 ddflow/core/handlers/knowledge.py
-  ff0e2badfb3fab7b
+  ae030f990546c0f6
 ddflow/core/handlers/lane.py
   da8cb3fcc3d0c086
 ddflow/core/handlers/lanerelease.py
