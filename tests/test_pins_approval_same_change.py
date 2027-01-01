@@ -454,3 +454,52 @@ def test_an_edited_recipe_is_named_as_why_the_rule_does_not_answer(proj, monkeyp
 def test_the_rule_still_answers_first(proj, monkeypatch):
     _rule_on(proj, monkeypatch)
     assert _regen(proj).exit == O.OK
+
+
+# -- what the question costs ------------------------------------------------------
+
+
+def _reads(repo: Path, monkeypatch) -> int:
+    """How often a request reads the whole log."""
+    seen, real = [], EventLog.read_all
+
+    def counted(self, *a, **kw):
+        seen.append(1)
+        return real(self, *a, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(EventLog, "read_all", counted)
+        assert _regen(repo, "request").exit == O.REFUSED
+    return len(seen)
+
+
+def _now_another_change(repo: Path, n: int) -> None:
+    """The lane's change became another, and main moved: no approval so far fits."""
+    _add(repo, f"later{n}", "k09")
+    _add(repo, f"theirs{n}", "k15", pin="pin.txt")
+    _commit(repo)
+
+
+def test_a_request_does_not_read_the_log_once_for_every_old_approval(proj, monkeypatch):
+    _asked(proj)
+    _now_another_change(proj, 0)
+    few = _reads(proj, monkeypatch)
+    for n in (1, 2, 3):
+        _now_another_change(proj, n)
+        _asked(proj)
+    _now_another_change(proj, 4)
+    assert sum(r["outcome"] == "approved" for r in _rows(proj).values()) == 4
+    assert _reads(proj, monkeypatch) <= few
+
+
+def test_only_an_approval_of_this_very_change_is_checked(proj, monkeypatch):
+    """A check looks the person's answer up where it was given, which takes seconds each time."""
+    other, asked, real = _asked(proj), [], PCA.CN.check
+    _now_another_change(proj, 0)
+    same = _asked(proj)
+    _add(proj, "moved", "k17", pin="pin.txt")
+    _commit(proj)
+    monkeypatch.setattr(PCA.CN, "check", lambda *a, **kw: asked.append(a[2]) or real(*a, **kw))
+    out = _regen(proj, "request")
+    assert out.exit == O.REFUSED and f"--approval {same}" in out.reason
+    assert same in asked and other not in asked
