@@ -200,7 +200,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.services.auth",
         "ddflow.services.backups",
         "ddflow.services.bisect",
-        "ddflow.services.branchsync",
         "ddflow.services.changes",
         "ddflow.services.ci.scratch",
         "ddflow.services.cleanup.actions",
