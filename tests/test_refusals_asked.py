@@ -462,6 +462,26 @@ def test_one_note_gives_each_refusal_only_its_own_reason(repo):
         assert other not in line and other_reason not in line
 
 
+def test_cross_references_are_not_mistaken_for_reason_sections(repo):
+    first = _refuse(repo)
+    second = _refuse(repo, command="ddflow merge T1", reason="ci has not passed")
+    note = (
+        f"{first}: same cause as {second}\n"
+        f"{second}: the cap was reached\n"
+        f"{first}: the job refusal was expected too"
+    )
+    assert run_cli(repo, "session", "note", "--text", note, agent=LANE)[0] == 0
+
+    lines = _report(repo).splitlines()
+    first_line = next(x for x in lines if f"[{first}, the lane's reason:" in x)
+    second_line = next(x for x in lines if f"[{second}, the lane's reason:" in x)
+    assert f"{first}: same cause as {second}" in first_line
+    assert f"{first}: the job refusal was expected too" in first_line
+    assert "the cap was reached" not in first_line
+    assert f"the lane's reason: {second}: the cap was reached" in second_line
+    assert "same cause as" not in second_line
+
+
 def test_an_id_without_a_reason_settles_nothing(repo):
     rid = _refuse(repo)
     assert run_cli(repo, "session", "note", "--text", f"{rid}:", agent=LANE)[0] == 0
