@@ -179,7 +179,7 @@ def cmd_approvals_attest(a, c: Ctx) -> int:
 def cmd_approvals_relay(a, c: Ctx) -> int:
     out = AR.approvals_relay(
         c.repo, attest=bool(a.attest), limit=4 if a.limit is None else a.limit,
-        agent=c.requested_agent,
+        hold=list(a.hold or []), agent=c.requested_agent,
     )  # fmt: skip
     return _finish(c, out, "relay")
 
