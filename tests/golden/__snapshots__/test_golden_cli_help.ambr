@@ -4572,8 +4572,9 @@
   options:
     -h, --help    show this help message and exit
     --check       Only measure the drift; merge nothing.
-    --keep-local  Merge although the tree has uncommitted work: it is set aside (a tagged stash,
-                  untracked files included), the merge runs, and the work is put back.
+    --keep-local  Merge although the tree has uncommitted work: it is moved into a folder of
+                  `[worktree].salvage_dir`, the merge runs, and the work is put back. What does not
+                  merge with the base stays there, and the answer names it.
   
   '''
 # ---
