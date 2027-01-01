@@ -234,11 +234,14 @@ def _around_old(text: str, name: str) -> tuple[str, str, str]:
     person runs the check, and all goes before: ddflow's line ends the script."""
     first, _, rest = text.partition("\n")
     shebang, rest = (first, rest) if first.startswith("#!") else ("#!/bin/sh", text)
-    comments = [x for x in _hooks()[name][0].splitlines()[2:] if x.startswith("#")]
+    lines = rest.splitlines(keepends=True)
+    generated = any(_GENERATED.fullmatch(line) for line in lines)
+    template = _hooks()[name][0].splitlines()[2:] if generated else []
+    comments = [x for x in template if x.startswith("#")]
     before: list[str] = []
     after: list[str] = []
     marked = met = False
-    for line in rest.splitlines(keepends=True):
+    for line in lines:
         bare = line.rstrip()
         if not marked and bare == HOOK_MARKER:
             marked = True

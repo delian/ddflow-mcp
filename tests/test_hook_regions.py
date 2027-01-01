@@ -108,6 +108,14 @@ def test_a_persons_own_call_of_the_check_still_runs_what_follows_it(repo):
     assert text.index("make my-own-check") < text.index("# ddflow:begin hooks/pre-commit")
 
 
+def test_without_a_generated_line_only_the_marker_is_ddflows(repo):
+    hook = _hook(repo)
+    own = f"{E.hooks._PRE_COMMIT.splitlines()[2]}\necho my own step\n"
+    hook.write_text(f"#!/bin/sh\n{E.HOOK_MARKER}\n{own}")
+    E.uninstall(repo)
+    assert hook.read_text() == "#!/bin/sh\n" + own
+
+
 def test_an_old_hook_with_a_persons_bytes_that_are_not_utf8_is_left_alone(repo):
     hook = _hook(repo)
     raw = _old_hook(OLD_LINES[0], after="echo XX").encode().replace(b"XX", b"\xe9")
