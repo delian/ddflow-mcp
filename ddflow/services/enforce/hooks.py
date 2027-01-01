@@ -289,13 +289,14 @@ def _around_old(text: str, name: str) -> tuple[str, str, str, bool]:
 _OPENS = re.compile(
     r"(?:(?:^|;|&&|\||\(\)|(?:^|[;\s])(?:then|do|else)\s)\s*(?:then|do|else|\{|\()|&&|\|)\s*$"
 )
-_COMMENT = re.compile(r"(?:^|\s)#.*")
+#: A line up to its comment: a `#` in quotes, after a backslash or within a word begins none.
+_CODE = re.compile(r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|(?<=\S)#|[^#'"\\])*""")
 
 
 def _without(before: str, after: str) -> str:
     """The hook once ddflow's lines between ``before`` and ``after`` are gone. A block of a person's
     that held nothing else gets a `:`, so the rest still parses and runs."""
-    code = (_COMMENT.sub("", x) for x in reversed(before.splitlines()))
+    code = (_CODE.match(x)[0] for x in reversed(before.splitlines()))
     last = next((x for x in code if x.strip()), "")
     return before + (":\n" if _OPENS.search(last) else "") + after
 
