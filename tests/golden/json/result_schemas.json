@@ -983,7 +983,8 @@
   "payload": [
    "applicable",
    "project_wide",
-   "path_matching"
+   "path_matching",
+   "left_out"
   ],
   "output_schema": {
    "type": "object",
@@ -994,6 +995,7 @@
     "applicable": {},
     "project_wide": {},
     "path_matching": {},
+    "left_out": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

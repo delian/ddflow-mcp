@@ -487,14 +487,15 @@ def test_a_stamped_twin_of_an_unstamped_filing_does_not_move_the_start(repo):
 def test_the_lookup_by_time_starts_at_the_write_the_fold_kept(repo):
     """The write the fold kept recorded no commit (an older ddflow), and an earlier write's
     clock ran far ahead. The lookup by time starts at the kept write's time, not at the
-    wall-clock newest one, which would hide the commit that landed after the kept words."""
+    wall-clock newest one, which would hide the commit that landed after the kept words.
+    All three times lie after the filing, which is made now (B2d61dd7178)."""
     tip = _filed(repo)
     events = _events(repo)
     n = max(e.lamport for e in events)
     ahead = Event("task.updated", "T", {"body": "one", "written_at": {"base": "main", "sha": tip}},
                   "fast-clock", n + 1, "2099-06-01T00:00:00Z")  # fmt: skip
-    kept = Event("task.updated", "T", {"body": "two"}, "old", n + 2, "2027-01-01T00:00:00Z")
-    _land(repo, "mine/b.py", date="2028-01-01T00:00:00+0000")
+    kept = Event("task.updated", "T", {"body": "two"}, "old", n + 2, "2097-01-01T00:00:00Z")
+    _land(repo, "mine/b.py", date="2098-01-01T00:00:00+0000")
     log = [*events, ahead, kept]
     st = fold(sorted(log, key=Event.sort_key), strict=False)
     it = st.items["T"]

@@ -36,7 +36,9 @@ ALWAYS = True
 #: "Raise the ceiling to 34,350", for the `procs` action on ddflow_view (223 tokens over).
 #: 34350 -> 34500 on 2026-12-30 by the operator (D-start-cost-ceiling-34500-2026-12-30, Qa3f3e40c01):
 #: "Raise it to 34,500", for the `away` action on ddflow_session (145 tokens over).
-START_COST_CEILING = 34_500
+#: 34500 -> 34100 on 2027-01-01 (TK-shorter-update-wait): shorter texts of ddflow_update and ddflow_wait took
+#: 446 tokens off (34480 -> 34034 measured); 66 are left as the margin.
+START_COST_CEILING = 34_100
 
 
 def _adopted(repo):
