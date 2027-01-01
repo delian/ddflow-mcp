@@ -162,12 +162,12 @@ class SuiteRun:
                 cfg=self.cfg,
                 keep_output=lambda out: outputs.append(out) or "",
             )
-            if report.is_file():
-                self.report = report.read_text(encoding="utf-8", errors="replace")
             self.took_s = CLOCK.monotonic() - began
             self.ended(outcome, ev, "".join(outputs))
+            if report.is_file():
+                self.report = report.read_text(encoding="utf-8", errors="replace")
         self.keep(outcome, ev, "".join(outputs))
-        self.ended(outcome, ev, self.output)  # again, now with its log
+        self.ended(outcome, ev, self.output)  # again, now with its report and log
         return outcome, ev, self.output
 
     def _evidence(self, ids: Sequence[str]) -> str:

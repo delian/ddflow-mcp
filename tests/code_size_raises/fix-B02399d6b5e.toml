@@ -1,2 +1,2 @@
-bytes = 556
+bytes = 567
 reason = "the whole-suite result is kept before any clean-up of the run can fail"

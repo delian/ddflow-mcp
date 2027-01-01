@@ -8,6 +8,7 @@ On 2026-12-31 a run ended at 18:14 with 5 failures that main had repaired at 16:
 from __future__ import annotations
 
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from helpers import git as _git
@@ -115,6 +116,16 @@ def _report_folder(mp) -> None:
     mp.setattr(CD.fsio, "TemporaryDirectory", stuck)
 
 
+def _report(mp) -> None:
+    def unreadable(self, *a, **kw):
+        if self.name == "report":
+            raise PermissionError(str(self))
+        return real(self, *a, **kw)
+
+    real = Path.read_text
+    mp.setattr(Path, "read_text", unreadable)
+
+
 def _output_log(mp) -> None:
     def full(*_a, **_kw):
         raise OSError("No space left on device")
@@ -122,7 +133,7 @@ def _output_log(mp) -> None:
     mp.setattr(CD.DRP, "keep", full)
 
 
-@pytest.mark.parametrize("breaks", [_reaper, _report_folder, _output_log])
+@pytest.mark.parametrize("breaks", [_reaper, _report_folder, _report, _output_log])
 @pytest.mark.parametrize("text, said", [(GOOD, "passed"), (BAD, "failed")])
 def test_no_step_after_the_suite_can_lose_its_result(
     repo,
