@@ -678,11 +678,12 @@
       approvals.stale_after_s = 21600   [default]
           How many seconds a request may wait for a person before `ddflow approvals
           relay` expires it as stale, with the reason recorded (default 21600, six
-          hours; 0 turns it off). The window to ANSWER stays `[agent].ask_ttl_s`: this
-          is the shorter tidy-up for a control agent's relay, so a request nobody
-          answered does not linger in the person's batch. The relay also withdraws a
-          request that an identical approved command or an identical newer request
-          made moot; it never approves one.
+          hours; 0 turns it off). Only an approval whose lane no longer runs is
+          expired so, never a question. The window to ANSWER stays
+          `[agent].ask_ttl_s`: this is the shorter tidy-up for a control agent's
+          relay, so a request nobody answered does not linger in the person's batch.
+          The relay also withdraws a request that an identical approved command or an
+          identical newer request made moot; it never approves one.
       approvals.expiry_warn_s = 600   [default]
           How many seconds before the end of its use window `ddflow approvals log`
           starts to say an approved-but-unspent request will expire unused (default

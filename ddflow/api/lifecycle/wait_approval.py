@@ -10,6 +10,7 @@ helpers and `_wait_approval` / `_wait_job` HERE; this module imports nothing bac
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Any
 
@@ -239,6 +240,18 @@ def _approval_outcome(
     )
 
 
+@contextlib.contextmanager
+def _registered(repo: Path, me: str, why: str, left_s: float):
+    """``me`` is in the wait register while it waits for the answer (Bfa891f2908), so that nobody
+    takes it for a lane that is gone or that nothing wakes. It waits for no item: it holds no place
+    in a line, and no holder is told of it."""
+    w = WT.register(repo, WT.Waiter(me, reason=why, until=CLOCK.wall() + max(0.0, left_s)))
+    try:
+        yield
+    finally:
+        WT.unregister(w)
+
+
 def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
     repo: Path,
     approval: str,
@@ -330,13 +343,14 @@ def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
     # The lane's OWN leases stay alive while it waits on its approval (the same keepalive
     # the item-wait uses): hours of waiting must not lapse the very claim the answer is for.
     keep_alive = _keep_alive(log, cfg, st)
-    for _cfg, st in _poll(held, cost, deadline, poll, keep_alive, repo, agent, CLOCK):
-        was = v
-        v = judge(st)
-        if v["status"] != "blocked":
-            return result(v, CLOCK.monotonic() - started, [f"{approval}: {v['status']}"])
-        if v["why"] != was["why"]:
-            say(f"still waiting: {v['why']}")
+    with _registered(repo, me, v["why"], deadline - CLOCK.monotonic()):
+        for _cfg, st in _poll(held, cost, deadline, poll, keep_alive, repo, agent, CLOCK):
+            was = v
+            v = judge(st)
+            if v["status"] != "blocked":
+                return result(v, CLOCK.monotonic() - started, [f"{approval}: {v['status']}"])
+            if v["why"] != was["why"]:
+                say(f"still waiting: {v['why']}")
     return result(v, CLOCK.monotonic() - started, [])  # the deadline passed still pending
 
 

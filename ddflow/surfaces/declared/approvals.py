@@ -282,7 +282,7 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         path=("approvals", "relay"),
-        summary="one AskUserQuestion batch (at most 4) for every waiting request; --attest records the answered and tidies moot ones",
+        summary="every waiting request in AskUserQuestion dialogs of at most 4; --attest records the answered and tidies moot ones",
         tool="",
         reason="CLI-only with the rest of `approvals`: a control agent's one call per round",
         params=(
@@ -290,13 +290,19 @@ COMMANDS: tuple[Command, ...] = (
                 "attest",
                 type="boolean",
                 default=False,
-                cli_help="first attest every pending request the person answered in chat, then withdraw the moot ones and print the next batch",
+                cli_help="first attest every pending request the person answered in chat, then withdraw the moot ones and print what still waits",
             ),
             Param(
                 "limit",
                 type="integer",
                 default=4,
-                cli_help="questions in the batch, 1 to 4 (default 4: the question tool's cap)",
+                cli_help="questions in one dialog, 1 to 4 (default 4: the question tool's cap)",
+            ),
+            Param(
+                "hold",
+                repeat=True,
+                metavar="ID=REASON",
+                cli_help="leave this approval out of this call; the person is shown the reason (repeat it)",
             ),
         ),
     ),
