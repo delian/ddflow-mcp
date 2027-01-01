@@ -93,6 +93,17 @@ def test_one_changed_line_in_much_context_is_still_asked_again(monkeypatch):
     assert "all its changes are here" in " ".join(asked[1].split())
 
 
+def test_of_context_only_that_is_sent_which_carries_a_file():
+    """A part can begin with the unchanged end of a long file: its name is not lost, and no more."""
+    context = "".join(f" row_{n} = {n}\n" for n in range(60))
+    tail = HEAD.format("long.py") + "@@ -500,2 +510,2 @@\n a = 1\n b = 2\n"
+    body = f"@@ -1,60 +1,61 @@\n{context}+last = 1\n"
+    pieces = R._halves(tail + HEAD.format("b.py") + body)
+    assert sum("long.py" in p for p in pieces) == 1
+    assert sum(len(_changed(p)) for p in pieces) == 1
+    assert not [p for p in pieces if "long.py" not in p and not _changed(p)]
+
+
 def test_a_file_that_is_only_renamed_is_kept():
     rename = "diff --git a/old.py b/new.py\nsimilarity index 100%\nrename from old.py\nrename to new.py\n"
     assert any("rename to new.py" in p for p in R._halves(rename + DIFF))

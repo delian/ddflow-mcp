@@ -101,9 +101,14 @@ def _halves(piece: str) -> list[str]:
     headers = unidiff.headers(piece)
     if len(pieces) <= 1 or not headers or not all(any(h in p for p in pieces) for h in headers):
         return []
-    kept = [p for p in pieces if "\n@@ " not in p or _holds_change(p)]
-    # a file with context only keeps its piece
-    return kept if all(any(h in p for p in kept) for h in headers) else pieces
+    changed = [p for p in pieces if "\n@@ " not in p or _holds_change(p)]
+    lost = [h for h in headers if not any(h in p for p in changed)]
+    kept: list[str] = []
+    for p in pieces:  # a file with context only keeps one piece
+        if p in changed or any(h in p for h in lost):
+            kept.append(p)
+            lost = [h for h in lost if h not in p]
+    return kept
 
 
 def _halving(rev: Reviewer, too_few: bool, rounds: int) -> tuple[Reviewer, dict[str, int]]:
