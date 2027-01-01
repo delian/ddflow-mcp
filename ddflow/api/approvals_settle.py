@@ -79,7 +79,8 @@ def _line(row: Row) -> str:
     """One ready-to-send line for the agent that filed ``row``: what it may do now."""
     who, ask_id, said = row["requested_by"], row["id"], _answer(row)
     if row["type"] == QUESTION:
-        return f"to {who}: question {ask_id} answered by the operator: {said!r}; act on it at once."
+        mark = f" ({Q.OWN_WORDS})" if Q.own_words(row) else ""
+        return f"to {who}: question {ask_id} answered by the operator{mark}: {said!r}; act on it at once."
     if row["outcome"] != "approved":
         return f"to {who}: request {ask_id} was {said!r} by the operator; do not run the command."
     if row["uses"] > 0 and row["used"] >= row["uses"]:
