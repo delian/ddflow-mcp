@@ -569,7 +569,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "asks",
-                help="Control session: return when a lane you started (`mine`) or any agent (`all`) has a new question for the operator.",
+                help="Control session: return when a lane you started (`mine`) or any agent (`all`) has a new question or approval for the operator. Resume with the token it returns.",
                 cli_help="a control session's watch: return when a lane you started (mine) or any agent "
                 "(all) has a new question or approval for the operator; run it in the background, "
                 "its exit is the wake",
@@ -585,13 +585,13 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "token",
-                help="The token a bounded wait returned (`wake.token`): asks the same question again.",
+                help="The token a bounded wait returned (`wake.token`): asks the same question again; item, phase, lease and globs given with it win.",
                 cli_help="resume token from an earlier wait",
                 default="",
             ),
             Param(
                 "notify",
-                help="How to reach you on wake: '' = you poll; `send_message:<session-id>`; `watch:<url>` = POSTed to.",
+                help="How to reach you on wake: '' = it polls `ddflow wait`; `send_message:<session-id>`; `watch:<url>` = POSTed to.",
                 cli_help="how to reach this waiter when its wake fires: empty (poll ddflow wait), "
                 "`send_message:<session-id>` (harness session to resume) or `watch:<url>` (inbound URL to post to)",
                 default="",

@@ -481,7 +481,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "allow_unknown_needs",
                 type="boolean",
-                help="Accept needs that name no id in the queue yet, or a repo:ID.",
+                help="Accept needs that name no id in the queue yet, or a repo:ID. Off, an unknown id is refused.",
                 cli_help="accept needs that name an id not in the queue (one that will exist later, or `repo:ID`)",
             ),
             Param("tags", help="Comma-separated tags.", cli_help=""),
@@ -546,7 +546,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "landed_paths",
-                help="The item's own globs inside a MIXED landed commit.",
+                help="The item's own globs inside a MIXED landed commit: with `landed`, or alone once a landing is recorded.",
                 cli_help="restrict the recorded landing to the item's own paths (comma-separated globs, verified inside the item's declared globs and the landing's changed files), so a commit that also changed code does not force the code pipeline on a docs-only item",
                 action=_Globs,
             ),

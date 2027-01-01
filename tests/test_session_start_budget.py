@@ -37,7 +37,7 @@ ALWAYS = True
 #: 34350 -> 34500 on 2026-12-30 by the operator (D-start-cost-ceiling-34500-2026-12-30, Qa3f3e40c01):
 #: "Raise it to 34,500", for the `away` action on ddflow_session (145 tokens over).
 #: 34500 -> 34100 on 2027-01-01 (TK-shorter-update-wait): shorter texts of ddflow_update and ddflow_wait took
-#: 473 tokens off (34480 -> 34007 measured); 93 are left as the margin.
+#: 425 tokens off (34480 -> 34055 measured); 45 are left as the margin.
 START_COST_CEILING = 34_100
 
 

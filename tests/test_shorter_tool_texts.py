@@ -10,7 +10,7 @@ import pytest
 from ddflow.surfaces import mcp
 
 #: Bytes of the compact entry: what each was cut from, 3306 and 3225, with a little room.
-MOST = {"ddflow_update": 2550, "ddflow_wait": 2200}
+MOST = {"ddflow_update": 2650, "ddflow_wait": 2260}
 
 
 def _entry(name: str) -> dict:
@@ -33,6 +33,8 @@ def test_the_entry_stays_short(name):
         ("resources", "Empty clears."),
         ("parent", "empty makes it top level"),
         ("set", "`id` may be kind:id."),
+        ("allow_unknown_needs", "Off, an unknown id is refused."),
+        ("landed_paths", "or alone once a landing is recorded"),
     ],
 )  # fmt: skip
 def test_what_replaces_or_clears_is_said_word_for_word(arg, words):
@@ -43,6 +45,10 @@ def test_what_a_wait_must_say_is_there():
     wait = _entry("ddflow_wait")
     for words in ("Exit 0: claim now", "Exit 2:", "AT ONCE", "give `lease`"):
         assert words in wait["description"]
+    said = {k: v["description"] for k, v in wait["inputSchema"]["properties"].items()}
+    assert "'' = it polls `ddflow wait`" in said["notify"]
+    assert "question or approval" in said["asks"] and "Resume with the token" in said["asks"]
+    assert "item, phase, lease and globs given with it win" in said["token"]
     timeout = wait["inputSchema"]["properties"]["timeout"]["description"]
     assert "300" in timeout and "1800" in timeout and "0 asks without waiting" in timeout
 
