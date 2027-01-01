@@ -150,6 +150,34 @@ def test_a_writer_that_names_nobody_inherits_only_the_same_words(new):
     assert d.decided_by == ("operator" if same else "") and bool(d.earlier) is not same
 
 
+@pytest.mark.parametrize(
+    "more", [{"globs": ["Makefile", "src/**"]}, {"status": "proposed"}, {"supersedes": ["D-old"]}]
+)
+def test_a_writer_that_names_nobody_does_not_widen_the_operators_word(more):
+    was = {**WORDS, "decided_by": "operator", "globs": ["Makefile"], "status": "accepted"}
+    rows = [Event(kind="decision.recorded", subject="D-x", data=d, agent="one", lamport=n, ts="")
+            for n, d in enumerate([was, {**WORDS, "globs": ["Makefile"], **more}], 1)]  # fmt: skip
+    d = fold(rows).decisions["D-x"]
+    assert d.decided_by == "" and d.earlier == []
+    assert fold([rows[0], rows[0]]).decisions["D-x"].decided_by == "operator"
+
+
+def test_a_text_left_out_or_a_narrower_reach_takes_nothing_from_the_record(repo, asked):
+    """An empty text keeps the old one, so the record still says what the operator answered for."""
+    _add(repo, ask="", context="", globs="")
+    d = _now(repo)
+    assert d.decided_by == PV.OPERATOR and d.context == WORDS["context"] and d.globs == []
+
+
+@pytest.mark.parametrize("status", ["accepted", "rejected"])
+def test_a_status_written_over_a_superseded_decision_does_not_show(repo, asked, status):
+    DEC.decision_add(repo, DEC.Draft(title="New", decision="New rule.", id="D-n"), agent="a")
+    assert DEC.decision_supersede(repo, "D-x", by="D-n", agent="a").exit == 0
+    _add(repo, by="", status=status)
+    d = _now(repo)
+    assert (d.status, d.superseded_by, d.decided_by) == ("superseded", "D-n", PV.OPERATOR)
+
+
 def test_the_command_says_that_the_words_are_not_the_operators(repo, asked):
     code, out, err = run_cli(
         repo, "--agent", "mem-agent",

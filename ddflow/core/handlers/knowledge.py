@@ -324,17 +324,19 @@ def _h_lesson(st: State, ev: Event) -> None:
 
 
 def _keep_earlier(held: Decision | None, dec: Decision, ev: Event) -> None:
-    """Who decided belongs to the words it was said of: other words recorded over ``held`` are whose
-    ``ev`` says, and the old ones are kept in ``earlier`` with whose they were
+    """Who decided belongs to what it was said of: what goes beyond ``held`` is whose ``ev`` says,
+    and other words keep the old ones in ``earlier`` with whose they were
     (B-decision-rewrite-keeps-operators-word)."""
     if held is None:
         return
     dec.earlier = held.earlier
-    # A record with no words yet is only an id that another decision named.
-    if (held.title or held.decision) and held.words() != dec.words():
+    if not (held.title or held.decision):
+        return  # no words yet: only an id that another decision named
+    if dec.goes_beyond(held):
+        dec.decided_by = ev.data.get("decided_by", "")
+    if held.words() != dec.words():
         whose = {"decided_by": held.decided_by, "until": ev.ts, "reworded_by": ev.agent}
         dec.earlier = [*held.earlier, held.words() | whose]
-        dec.decided_by = ev.data.get("decided_by", "")
 
 
 def _h_decision(st: State, ev: Event) -> None:

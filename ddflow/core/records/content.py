@@ -496,6 +496,16 @@ class Decision:
         names = ("title", "decision", "context", "consequences", "alternatives")
         return {name: getattr(self, name) for name in names}
 
+    def goes_beyond(self, held: Decision) -> bool:
+        """Does it say or reach what ``held``, the same decision before, did not? Then who decided
+        that did not decide this. A superseded one's status is derived, so nobody said it."""
+        return (
+            self.words() != held.words()
+            or held.status not in (self.status, "superseded")
+            or not set(self.globs) <= set(held.globs)
+            or not set(self.supersedes) <= set(held.supersedes)
+        )
+
 
 @dataclass
 class ResearchNote:

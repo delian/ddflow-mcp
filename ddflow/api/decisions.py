@@ -13,7 +13,7 @@ Every function here returns one. The human renderings live in
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -87,12 +87,9 @@ class Draft:
 
 def _says_more(held: Decision, written: dict[str, Any]) -> bool:
     """Does ``written``, recorded over ``held``, say or reach what ``held`` did not?"""
-    status = held.status if held.status != "superseded" else written["status"]  # derived, not said
-    return (
-        any(written[k] and written[k] != was for k, was in held.words().items())  # left out: stays
-        or written["status"] != status
-        or any(set(written[k]) - set(getattr(held, k)) for k in ("globs", "supersedes"))
-    )
+    texts = {k: written[k] or was for k, was in held.words().items()}  # one left out stays
+    reach = {k: written[k] for k in ("status", "globs", "supersedes")}
+    return replace(held, **texts, **reach).goes_beyond(held)
 
 
 def _spent(vouched: list[tuple[str, dict]], did: str, written: dict[str, Any]) -> frozenset[str]:
