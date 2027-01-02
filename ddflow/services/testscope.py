@@ -21,7 +21,7 @@ from .gates.suite_shape import _runs_whole_suite
 from .pipeline_diff import effective_pipeline
 from .suite_judge import cannot_judge
 from .testselect import Selected, run_command, select
-from .unit_scope import Scope
+from .unit_scope import Scope, unless_nothing_left
 
 
 def changed_lines(tree: Path, base: str) -> int | None:
@@ -74,6 +74,12 @@ def awaits_run(cfg, it) -> bool:
 
 
 def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
+    """The unit_tests scope of ``it``: what `_scope_to_run` decides, unless that would judge
+    nothing of a landed item (`unless_nothing_left`)."""
+    return unless_nothing_left(cfg, it, tree, _scope_to_run(cfg, st, it, command, tree))
+
+
+def _scope_to_run(cfg, st, it, command: str, tree: Path) -> Scope:
     """The unit_tests scope of ``it``. A whole suite is started only when the project's
     configuration (`[gates].unit_tests_scope = "full"`, `[ci].full_suite_interval_s = 0`, a phase
     or a promotion) or the caller (``--force``, `api.gates._run`) asks for it. One that is only a

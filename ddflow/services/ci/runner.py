@@ -24,6 +24,7 @@ from ..gates.baseline import test_check
 from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
+from ..unit_scope import nothing_since_landing
 from . import admission as AD
 from . import conditions as CD
 from . import guards as GD
@@ -116,7 +117,9 @@ def _merge_refused(cmd: str, sha: str, failure) -> Result:
     return Result(status, command=cmd, sha=sha, reason=failure)
 
 
-def _plan(cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_item):
+def _plan(  # noqa: PLR0913 -- one keyword per facet of the run being planned
+    cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_item, landed=""
+):
     """The check command scoped to ``tree``'s diff, and the scope an item's run plans in it
     (``_default_on_the_diff`` then ``CS.plan``). For a full-suite or named-command run both keep
     their defaults: the command as written, and no planned scope."""
@@ -140,6 +143,8 @@ def _plan(cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_
         )
         if scope.scope == "full":  # Selection itself escalated: it owns the slow tier too.
             cmd = with_slow_tier(tree, cfg, cmd)
+        else:  # a whole suite tests what landed; a selection of nothing does not
+            scope.untested = nothing_since_landing(tree, since, landed)
     return cmd, scope
 
 
@@ -158,6 +163,7 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     rates: Sequence[float] = (),
     extra_env: dict[str, str] | None = None,
     klass: str | None = None,
+    landed: str = "",
 ) -> Result:
     """Run the CI command on `ref` merged with `base` (default: the repo's default branch).
     ``timeout_s`` replaces `[ci].timeout_s` for this run when it is positive, and budgets the
@@ -223,28 +229,10 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
             extra_env=extra_env,
             klass=klass,
             facts=facts,
+            landed=landed,
         )
     res.run = facts
     return res
-
-
-def _tested(tree: Path) -> dict[str, str]:
-    """The commit and the tree the checks run in: ``tested_sha`` and ``tree`` (empty when git
-    cannot say, never guessed)."""
-    out = W.git(tree, "rev-parse", "HEAD", "HEAD^{tree}")
-    names = ("tested_sha", "tree")
-    shas = out.out.split() if out.ok else []
-    return dict(zip(names, shas, strict=True)) if len(shas) == len(names) else {}
-
-
-def _noting(facts: dict, decide):
-    """``decide`` after noting which commit and tree the checks run in (CL-run-events)."""
-
-    def noting(tree):
-        facts.update(_tested(tree))
-        return decide(tree)
-
-    return noting
 
 
 def _run_scope(override: bool, planned) -> str:
@@ -318,6 +306,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     extra_env=None,
     klass=None,
     facts=None,
+    landed="",
 ) -> Result:
     """Once ``sha`` and ``base`` are resolved: plan the scope, decide the host suite slot, merge
     the tree when the checks RUN -- under the slot for a full-suite run, so a base that moved
@@ -341,6 +330,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             full=full,
             override=override,
             for_item=for_item,
+            landed=landed,
         )
         facts["scope"] = _run_scope(override, planned[1])
         CD.bind(planned[1], facts)
@@ -394,13 +384,13 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     # any) is decided there, not before the wait; a named command merges once and takes no slot.
     if for_item and not override:
         if (
-            settled := _merged_once(repo, cfg, sha, base, cmd, _noting(facts, scoped_run))
+            settled := _merged_once(repo, cfg, sha, base, cmd, CD.noting(facts, scoped_run))
         ) is not None:
             return settled
     elif override:
-        return _merged_once(repo, cfg, sha, base, cmd, _noting(facts, override_run))
+        return _merged_once(repo, cfg, sha, base, cmd, CD.noting(facts, override_run))
     elif not _needs_suite_slot(cfg, cmd, None, rates):
-        return _merged_once(repo, cfg, sha, base, cmd, _noting(facts, terse_run))
+        return _merged_once(repo, cfg, sha, base, cmd, CD.noting(facts, terse_run))
 
     try:
         p, out_prefix, waited, cmd, scope, elapsed = _run_under_slot(
@@ -413,7 +403,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             left,
             tick,
             used,
-            plan=_noting(facts, merged),
+            plan=CD.noting(facts, merged),
             env_extra=env_extra,
             klass=klass,
             suite_scope="ci:selected" if for_item and not full else "ci:full",
@@ -556,6 +546,9 @@ def _stale_pins(
 def _ends_early(repo, cfg, tree, sha, base, custom, tick, left, cmd, scope):
     """``(what ends the run before a stage of it starts, the scope)``; a custom command runs as
     written."""
+    if why := getattr(scope, "untested", ""):
+        why += "; `--full` (`ddflow gate run <id> ci --full`) runs the whole suite on it"
+        return Result("unavailable", command=cmd, sha=sha, reason=why), scope
     if stale := _stale_pins(tree, cfg, base, custom=custom, repo=repo):
         return Result("failed", command=cmd, sha=sha, reason=stale), scope
     if custom:
