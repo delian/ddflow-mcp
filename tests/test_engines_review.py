@@ -5,13 +5,14 @@ from __future__ import annotations
 import contextlib
 import gc
 import os
-import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
+from ddflow.adapters import proc
 from ddflow.services import mcpconfig
 from ddflow.services.engines import (
     EngineError,
@@ -221,13 +222,32 @@ def _in_a_process_of_its_own(check, *args: str) -> None:
     that open and close files meanwhile, and each would count, or take the number just freed."""
     code = f"import sys, {__name__} as t; t.{check.__name__}(*sys.argv[1:])"
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
-    ran = subprocess.run(
-        [sys.executable, "-c", code, *args], env=env, capture_output=True, text=True
-    )
+    ran = proc.run([sys.executable, "-c", code, *args], env=env, capture_output=True, text=True)
     assert ran.returncode == 0, ran.stdout + ran.stderr
 
 
+@pytest.fixture
+def busy_worker(tmp_path):
+    """Another thread that opens and closes files all the time, as a busy test worker's do: with it,
+    a check that looks at this process fails nearly every time."""
+    stop = threading.Event()
+
+    def work():
+        while not stop.is_set():
+            files = [(tmp_path / f"busy-{n}").open("w") for n in range(3)]
+            stop.wait(0.0005)
+            for file in files:
+                file.close()
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    yield
+    stop.set()
+    thread.join()
+
+
 @needs_procfs
+@pytest.mark.usefixtures("busy_worker")
 def test_only_a_descriptor_left_open_counts_as_a_leak(tmp_path):
     _in_a_process_of_its_own(check_what_counts_as_a_leak, str(tmp_path))
 
@@ -251,6 +271,7 @@ def check_what_counts_as_a_leak(folder: str) -> None:
 
 
 @needs_procfs
+@pytest.mark.usefixtures("busy_worker")
 def test_a_failed_spawn_leaks_no_descriptor():
     _in_a_process_of_its_own(check_a_failed_spawn)
 
