@@ -1,0 +1,2 @@
+bytes = 343
+reason = "A pin request reads the log once, and passes over spent approvals."

@@ -73,7 +73,7 @@ def test_above_the_limit_the_share_decides_as_before(model):
     assert all("not retried" in u["reason"] for u in res.unreviewed)
 
 
-@pytest.mark.parametrize(("limit", "extra"), [(1, 0), (0, 0), (2, 6)])
+@pytest.mark.parametrize(("limit", "extra"), [(1, 0), (0, 0), (2, 4)])
 def test_the_limit_is_the_reviewers_own(model, limit, extra):
     model.answer = _first(3, lambda _u, _k: OK)
     _review(3, halve_up_to=limit)
@@ -86,7 +86,7 @@ def test_a_piece_is_halved_once_and_without_copies(model):
     model.answer = lambda _u, k: OK if k == 1 else CUT
     res = _review(3, hedge=2)
     halves = [u for u in model.asked if "was cut again to fit" in u]
-    assert len(halves) == len(set(halves)) == 6
+    assert len(halves) == len(set(halves)) == 4
     assert res.status == RV.PARTIAL and res.reviewed == [1]
 
 
@@ -109,7 +109,7 @@ def test_a_half_that_stays_cut_off_leaves_its_piece_unreviewed(model):
     res = _review(3)
     assert res.status == RV.PARTIAL and res.reviewed == [1, 3]
     [lost] = res.unreviewed
-    assert lost["chunk"] == 2 and "2 reviewed; the rest is unreviewed" in lost["reason"]
+    assert lost["chunk"] == 2 and "1 reviewed; the rest is unreviewed" in lost["reason"]
 
 
 def test_the_total_time_of_the_reviewer_bounds_it_too(model, monkeypatch):
@@ -125,4 +125,4 @@ def test_every_extra_request_is_on_the_record_like_any_other(model):
     """What a paid reviewer was asked is counted from there."""
     model.answer = _first(3, lambda _u, _k: OK)
     res = _review(3)
-    assert len(res.origin["questions"]) == len(model.asked) == 9
+    assert len(res.origin["questions"]) == len(model.asked) == 7
