@@ -4,8 +4,10 @@ it, r-small-files)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
-from .testselect import Selected
+from ..infra import worktree as W
+from .testselect import Selected, changed_files
 
 
 @dataclass
@@ -48,3 +50,35 @@ class Scope:
             ev["cut_tests"] = [{"path": t.path, "reason": t.reason} for t in self.cut]
             ev["cut_at_hubs"] = self.cut_at
         return ev
+
+
+def nothing_since_landing(tree: Path, base: str, landed: str) -> str:
+    """Why a selected run of an item that ``landed`` can judge nothing, or "": ``tree`` adds
+    nothing to ``base``, so the run would pass having tested none of the change
+    (B-ci-after-landing-passes-testing-nothing). Unknown to git is not "nothing"."""
+    if not landed or changed_files(tree, base) != []:
+        return ""
+    return (
+        f"nothing of the change is tested here: it landed as {landed[:12]} and this tree adds "
+        f"nothing to {base[:12]}, so a selected run has no test of it to run"
+    )
+
+
+def unless_nothing_left(cfg, it, tree: Path, scope: Scope) -> Scope:
+    """``scope``, unless no selection can judge ``it``: it landed and its tree adds nothing to
+    the base (B-ci-after-landing-passes-testing-nothing). A phase, a promotion, a project configured
+    for the whole suite and a run ``covered`` by one that tested the landing keep
+    theirs, and so does any run of the whole suite: it tests what landed."""
+    if scope.scope == "full" and not scope.needs_ci:
+        return scope
+    landed = getattr(it, "merged_sha", "") or getattr(it, "reopened_merge", "")
+    if not landed or scope.scope == "covered" or cfg.gates.unit_tests_scope != "selected":
+        return scope
+    if it.kind == "phase" or it.promote_to:
+        return scope
+    try:
+        base = it.base or cfg.worktree.base_ref or W.default_branch(W.repo_root(tree))
+    except W.GitError:
+        return scope
+    why = nothing_since_landing(tree, W.rev(tree, base) or base, landed)
+    return Scope("nothing", f"{why}; `--force` runs the whole suite on it") if why else scope

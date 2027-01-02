@@ -118,7 +118,7 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         path=("reviewers", "test"),
         reason="covered by ddflow_reviewers_detect, which probes the same way",
-        summary="send a tiny known-buggy diff and check the reply",
+        summary="check that a reviewer reads all it is sent (made-up marked text), then its reply to a tiny diff",
         params=(Param("name", positional=True, nargs="?", default=""),),
     ),
     Command(

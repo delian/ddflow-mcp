@@ -48,10 +48,9 @@ from .model import (
     Finding,
     Reviewer,
     ReviewResult,
-    classify_exhaustion,
     finding_digest,
 )
-from .retry import carried
+from .retry import carried, classify_exhaustion
 from .runner_race import (  # noqa: F401  (the names this module's callers and tests still read here)
     AUTO_CONCURRENCY_CEILING,
     _bounded,
@@ -280,6 +279,9 @@ def _prepare_review(
     repo: Path | None,
     cfg: Config | None,
     lifetime: ExitStack,
+    say: Callable[[str], None] | None,
+    read_probe: Callable[[Any], None] | None,
+    **race_kw: Any,
 ) -> ReviewResult | tuple[str, ...]:
     """Resolve and validate the error policy before preflight can start a reviewer."""
     try:
@@ -293,6 +295,12 @@ def _prepare_review(
         )
         return res
     problem = _preflight(rev, diff, res, repo, lifetime)
+    if problem is None and (repo is not None or read_probe):
+        speak, race_kw["secret_patterns"] = say or (lambda _line: None), patterns
+        ask = sys.modules[__package__].reading_problem  # loaded with the first review, not before
+        if why := ask(rev, repo, speak, asked=read_probe, **race_kw):
+            res.status, res.reason = UNAVAILABLE, why
+            return res
     return problem if problem is not None else patterns
 
 
@@ -317,6 +325,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     split_rounds: int = 2,
     retry_min_answered: float = 0.0,
     source: Callable[[str], bytes | None] | None = None,
+    read_probe: Callable[[Any], None] | None = None,
 ) -> ReviewResult:
     """Run one reviewer over one diff. Never raises; encodes everything in the status.
 
@@ -341,6 +350,8 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     answered for that retry to run at all (`_answered_too_few`).
     ``source(path)`` is a file's text as it was reviewed, None when it cannot be read: with it a claim
     that such a file does not parse is tested (`parse_claim`).
+    ``read_probe`` gets the result of a reading probe made first (`echo_probe`); a reviewer that
+    loses text is UNAVAILABLE.
     """
     if chunk_max_tokens > 0 and chunk_max_tokens < rev.max_tokens:
         rev = dataclasses.replace(rev, max_tokens=chunk_max_tokens)
@@ -348,7 +359,9 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     started = time.time()
 
     with ExitStack() as lifetime:
-        secret_patterns = _prepare_review(rev, diff, res, repo, cfg, lifetime)
+        secret_patterns = _prepare_review(
+            rev, diff, res, repo, cfg, lifetime, on_progress, read_probe, tree=tree
+        )
         if isinstance(secret_patterns, ReviewResult):
             return secret_patterns
 
