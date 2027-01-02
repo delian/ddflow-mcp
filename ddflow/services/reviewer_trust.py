@@ -23,6 +23,7 @@ Like human gates, this makes tampering VISIBLE; it does not stop a shell edit of
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -82,6 +83,15 @@ def _digests(rev: Any) -> tuple[str, str]:
 def digest(rev: Any) -> str:
     """A stable fingerprint of a reviewer's identity and launch settings."""
     return _digests(rev)[0]
+
+
+def who_recorded(evidence: Mapping[str, Any], reviewers: Iterable[Any]) -> Any | None:
+    """The one of ``reviewers`` that made the recorded review, or None. By its name, or by the
+    fingerprint kept beside it: the log hides the name of a reviewer at a private address."""
+    name, mark = evidence.get("reviewer"), evidence.get("reviewer_digest")
+    known = list(reviewers)
+    named = (r for r in known if r.name == name)
+    return next(named, None) or next((r for r in known if mark and digest(r) == mark), None)
 
 
 def snapshot(repo: Path, *, committed: Path | None = None) -> dict[str, ReviewerIdentity] | None:
