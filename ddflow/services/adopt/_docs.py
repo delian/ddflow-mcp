@@ -162,7 +162,7 @@ def rules_status(repo: Path, *, docs_dir: str = "docs/ddflow") -> list[RulesStat
     want = project_body(docs_dir).strip()
     for name in RULES_FILES:
         path = Path(repo) / name
-        if not path.exists():
+        if not path.is_file():
             if name != AGENTS_MD:
                 continue  # not a defect — see the docstring
             out.append(RulesState(name, MISSING))
@@ -219,7 +219,7 @@ def rules_status(repo: Path, *, docs_dir: str = "docs/ddflow") -> list[RulesStat
             continue
         if got == want_native:
             out.append(RulesState(rule.path, CURRENT))
-        elif not re.search(r"^alwaysApply:\s*true\s*$", got, re.M):
+        elif not re.match(r"---\n(?:(?!---$).*\n)*?alwaysApply:\s*true\s*(?:#.*)?\n", got, re.M):
             # Checked BEFORE `stale`, because it is the more serious fault and a file that
             # does not bind is usually also textually different. Drifted text still gets
             # read; a rule with `alwaysApply: false` may never be loaded at all.

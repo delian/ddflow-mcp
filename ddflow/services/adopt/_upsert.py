@@ -153,8 +153,11 @@ _IMPORT = re.compile(rf"(?<!\S)@(?:\./)?{re.escape(AGENTS_MD)}(?!\S)")
 #: Where Claude Code follows no import: a comment, a fenced block (one left open runs to the end), a code
 #: span, which ends with its paragraph.
 _INERT = re.compile(
-    r"<!--.*?-->|^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)|(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\2(?!`)",
-    re.DOTALL | re.MULTILINE,
+    r"<!--.*?(?:-->|\Z)"
+    r"|<(?P<tag>pre|code|script|style|textarea)\b.*?(?:</(?P=tag)>|\Z)"
+    r"|^ {0,3}(?P<fence>`{3,}|~{3,}).*?(?:^ {0,3}(?P=fence)[`~]*[ \t]*$|\Z)"
+    r"|(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=ticks)(?!`)",
+    re.DOTALL | re.MULTILINE | re.IGNORECASE,
 )
 
 
@@ -164,7 +167,7 @@ def _imports_source(text: str) -> bool:
     leave the rules unread, the other mistake only repeats them."""
     return any(
         not re.search(r" {4}|\t", line[: found.start()])
-        for line in _INERT.sub("", text).splitlines()
+        for line in _INERT.sub("\0", text).splitlines()
         for found in _IMPORT.finditer(line)
     )
 
@@ -178,6 +181,10 @@ def _outside(text: str) -> str:
 
 def _title(path: Path) -> str:
     return f"# {path.parent.name}"
+
+
+def _importing(path: Path) -> str:
+    return f"{_title(path)}\n\n{IMPORT}\n"
 
 
 def plan_claude_md(path: Path) -> str:
@@ -196,18 +203,10 @@ def plan_claude_md(path: Path) -> str:
         return KEEP
     if newer:
         return KEEP
-    held = mine != text
     if _imports_source(mine):
-        return DROP if held else AS_IS
-    return CONVERT if _untouched(path, text, mine) else KEEP
-
-
-def _untouched(path: Path, text: str, mine: str) -> bool:
-    """Proven to be what an older adopt wrote: one block whose digest still fits its words, and
-    nothing beside it but the title adopt gave the file."""
-    if len(block_spans(text)) != 1 or mine.strip() not in ("", _title(path)):
-        return False
-    return BLOCK.stamp(text) is not None and BLOCK.state(text) in ("current", "older")
+        return DROP if mine != text else AS_IS
+    # Nothing beside ddflow's own block but the title adopt writes (the operator, Qbf8ca7d142)
+    return CONVERT if mine.strip() in ("", _title(path)) else KEEP
 
 
 def claude_md_state(path: Path, state: str) -> str:
@@ -234,14 +233,17 @@ def write_claude_md(path: Path, section: str) -> str:
         return _upsert_block(path, section, CLAUDE_MD)
     if todo == AS_IS:
         return f"{CLAUDE_MD} imports {AGENTS_MD}, which holds the managed block"
-    if todo in (CREATE, CONVERT):
-        replace_text(path, f"{_title(path)}\n\n{IMPORT}\n")
-        return f"{'created' if todo == CREATE else 'rewrote'} {CLAUDE_MD}: it imports {AGENTS_MD}"
+    if todo == CREATE:
+        replace_text(path, _importing(path))
+        return f"created {CLAUDE_MD}: it imports {AGENTS_MD}"
     text, note = path.read_text(encoding="utf-8"), ""
-    if block_edited(text):  # a hand edit inside the block: kept, not lost
+    if any(block_edited(text[lo:hi]) for lo, hi in block_spans(text)):  # kept, not lost
         aside = local_edits_path(path)
         atomic_write(aside, path.read_bytes())
         note = f" (your edits are kept in {aside.name})"
+    if todo == CONVERT:
+        replace_text(path, _importing(path))
+        return f"rewrote {CLAUDE_MD}: it imports {AGENTS_MD}{note}"
     replace_text(path, _outside(text))
     return (
         f"removed the managed block from {CLAUDE_MD}: it imports {AGENTS_MD}, which holds it{note}"

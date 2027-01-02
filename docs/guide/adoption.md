@@ -497,7 +497,9 @@ Claude Code reads `AGENTS.md` by itself only while there is no `CLAUDE.md`
 ([its documentation](https://code.claude.com/docs/en/memory#agents-md)), so the **CLAUDE.md** that
 `adopt` makes holds a title and the import `@AGENTS.md`. A `CLAUDE.md` of your own stays yours: if it
 imports `AGENTS.md`, ddflow adds nothing to it; if it does not, it gets the block, and whether to add
-the import is your choice.
+the import is your choice. Only a `CLAUDE.md` that holds nothing but ddflow's block and the title
+`adopt` gave it is replaced by the import at a refresh; the old file is saved in `.ddflow/backups/`
+first, and an edited block also as `CLAUDE.md.local-edits`.
 
 Nothing used to check it again. Adoption is judged by `.ddflow/config.toml` existing, so a
 deleted `AGENTS.md`, a block someone stripped, or a block written by an older ddflow all

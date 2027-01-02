@@ -12,7 +12,17 @@ from pathlib import Path
 import pytest
 from conftest import run_cli
 
-from ddflow.services.adopt import BLOCK, block_spans, project_section
+from ddflow.services.adopt import (
+    BLOCK,
+    LEGACY_BEGIN,
+    LEGACY_END,
+    MISSING,
+    NOT_BINDING,
+    STALE,
+    block_spans,
+    project_section,
+    rules_status,
+)
 
 OWN = "# Shop\n\nRun the tests with `make check`.\n"
 IMPORT = "@AGENTS.md"
@@ -165,23 +175,59 @@ def test_the_replaced_file_is_backed_up_byte_for_byte(repo: Path, how: str):
         lambda t: "Use plan mode.\n\n" + t,
         lambda t: t.replace("# ", "# My ", 1),
         lambda t: t + "\n<!-- a note of mine -->\n",
-        lambda t: t.replace("<!-- ddflow:end", "One rule more.\n<!-- ddflow:end", 1),
-        lambda t: re.sub(r" sha=\w+", " sha=000000000000", t, count=1),
-        lambda t: re.sub(r" sha=\w+", "", t, count=1),
-        lambda t: t + "\n" + project_section(),
+        lambda t: t + "\n" + project_section() + "\nUse plan mode.\n",
     ],
-    ids=["below", "above", "title", "comment", "in-block", "digest", "no-digest", "two-blocks"],
+    ids=["below", "above", "title", "comment", "below-two-blocks"],
 )
-def test_a_file_not_proven_untouched_is_never_replaced(repo: Path, change):
-    old = _made_by_an_older_adopt(repo)
-    mine = change(old)
+def test_a_file_with_any_text_of_a_persons_own_is_never_replaced(repo: Path, change):
+    mine = change(_made_by_an_older_adopt(repo))
     (repo / "CLAUDE.md").write_text(mine)
+    for _ in range(3):  # nor by a later refresh, which finds the block the first one wrote
+        _adopt(repo, "--refresh-docs")
+        after = (repo / "CLAUDE.md").read_text()
+        assert len(block_spans(after)) == 1 and IMPORT not in after.splitlines()
+        assert _outside(after).split() == _outside(mine).split()
+
+
+@pytest.mark.parametrize(
+    ("change", "edited"),
+    [
+        (lambda t: t, False),
+        (lambda t: t.replace("<!-- ddflow:end", "One rule more.\n<!-- ddflow:end", 1), True),
+        (lambda t: re.sub(r" sha=\w+", " sha=000000000000", t, count=1), True),
+        (lambda t: re.sub(r" ddflow=\S+ fmt=\d+ sha=\w+", "", t, count=1), False),
+        (lambda t: f"{t[: t.index('<!--')]}{LEGACY_BEGIN}\nold words\n{LEGACY_END}\n", False),
+        (lambda t: t + "\n" + project_section(), False),
+        (lambda t: t + "\n" + project_section().replace("\n", "\nMY RULE\n", 1), True),
+        (lambda t: t[: t.index("<!--")], False),
+        (lambda t: "", False),
+    ],
+    ids=[
+        "untouched",
+        "edited",
+        "digest",
+        "no-digest",
+        "legacy",
+        "two",
+        "two-one-edited",
+        "only-the-title",
+        "empty",
+    ],
+)
+def test_a_file_with_only_ddflows_block_is_replaced_in_one_refresh(repo: Path, change, edited):
+    """The operator's rule (Qbf8ca7d142): nothing beside the block but adopt's title, and the old file
+    saved first. An edit inside the block is kept beside the file as well."""
+    old = change(_made_by_an_older_adopt(repo))
+    (repo / "CLAUDE.md").write_text(old)
     _adopt(repo, "--refresh-docs")
     after = (repo / "CLAUDE.md").read_text()
-    assert len(block_spans(after)) == 1 and IMPORT not in after.splitlines()
-    assert _outside(after).split() == _outside(mine).split()
-    if "One rule more." in mine:  # an edit inside the block is kept beside the file
-        assert "One rule more." in (repo / "CLAUDE.md.local-edits").read_text()
+    assert IMPORT in after.splitlines() and not block_spans(after)
+    saved = [p.read_text() for p in (repo / ".ddflow" / "backups").rglob("*CLAUDE.md*")]
+    assert old in saved
+    aside = repo / "CLAUDE.md.local-edits"
+    assert aside.exists() == edited and (not edited or aside.read_text() == old)
+    assert "CLAUDE.md is current" in _adopt(repo, "--refresh-docs", "--plan")
+    assert "CLAUDE.md" not in _doctor(repo)
 
 
 def _outside(text: str) -> str:
@@ -252,3 +298,41 @@ def test_an_import_that_is_plainly_one_counts(repo: Path, line: str):
     (repo / "CLAUDE.md").write_text(f"# Mine\n\n{line}\n")
     _adopt(repo)
     assert (repo / "CLAUDE.md").read_text() == f"# Mine\n\n{line}\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<pre>\n@AGENTS.md\n</pre>\n",
+        "<code>\n@AGENTS.md\n</code>\n",
+        "`x`@AGENTS.md\n",
+        "<!-- x -->@AGENTS.md\n",
+        "<!--\n@AGENTS.md\n",
+    ],
+    ids=["pre", "code", "glued-to-a-code-span", "glued-to-a-comment", "open-comment"],
+)
+def test_html_code_and_what_is_glued_to_it_are_no_import(repo: Path, text: str):
+    (repo / "CLAUDE.md").write_text(f"# Mine\n\n{text}")
+    _adopt(repo)
+    assert BLOCK.owns((repo / "CLAUDE.md").read_text())
+
+
+def test_a_folder_in_the_place_of_a_rules_file_is_a_missing_one(repo: Path):
+    _adopt(repo)
+    (repo / "AGENTS.md").unlink()
+    (repo / "AGENTS.md").mkdir()
+    assert next(r.state for r in rules_status(repo) if r.path == "AGENTS.md") == MISSING
+
+
+def test_a_cursor_rule_binds_by_its_frontmatter_alone(repo: Path):
+    _adopt(repo, "--agents", "cursor")
+    rule = repo / ".cursor/rules/ddflow.mdc"
+    text = rule.read_text().replace("alwaysApply: true", "alwaysApply: false", 1)
+    rule.write_text(text + "\nalwaysApply: true\n")
+    state = next(r.state for r in rules_status(repo) if r.path == ".cursor/rules/ddflow.mdc")
+    assert state == NOT_BINDING
+    rule.write_text(
+        text.replace("alwaysApply: false", "alwaysApply: true  # for every task") + "\nmore\n"
+    )
+    state = next(r.state for r in rules_status(repo) if r.path == ".cursor/rules/ddflow.mdc")
+    assert state == STALE
