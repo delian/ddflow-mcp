@@ -5,10 +5,10 @@ The failing-first fixture is this repository's README as of commit 7a397be, the 
 before its catch-up: three lines of it, verbatim, whose drift the check must find.
 """
 
+import cProfile
 import os
 import re
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -161,76 +161,64 @@ def test_a_directory_that_is_not_a_repository_cannot_answer(tmp_path):
         D.check_docs(tmp_path)
 
 
-#: `check_docs(README.md)` may cost this many times a fixed reference workload measured in
-#: the same process just before it. Idle the ratio is ~6 (it grows with the repository); the
-#: checker is dominated by regex scans of every tracked file, as is the reference, so
-#: SMT/cache contention inflates both alike. 15 was 3x the idle ratio. An absolute budget
-#: flaked at 2.03 s of CPU in the parallel run on a 192-thread box (load 60-180).
-RUNTIME_RATIO = 15.0
-RUNTIME_ATTEMPTS = 3  #: contention comes and goes: the best of a few ratios is the cost
+#: What the checker may do per file of the tree: 2.5 to 3 times what it does (~88 calls, ~2 scans), and
+#: as much on any machine. Its CPU time, even beside a reference, passed its budget on a busy host: the
+#: memory it streams through costs more there than the reference's (B8a6d7d8acb).
+CALLS_PER_FILE = 250
+SCANS_PER_FILE = 6
+RATIO_ATTEMPTS = 3  #: contention comes and goes: the best of a few ratios is the cost
 _REF_TEXT = (
     "def some_function(arg_one, arg_two):  # a --flag\n    return arg_one + arg_two\n" * 160_000
 )
 
 
-def _cpu() -> float:
-    """CPU seconds of this process and of the children it waited for (`git ls-files`)."""
-    t = os.times()
-    return t.user + t.system + t.children_user + t.children_system
+def _cost(fn) -> float:
+    """CPU seconds ``fn`` spent."""
+    start = time.process_time()
+    fn()
+    return time.process_time() - start
 
 
-def _cost(fn):
-    """(CPU seconds ``fn`` spent, its result). CPU, not wall: the budget guards the
-    checker's own cost, and at CI load (average ~180 on 192 threads) a wall clock also
-    counts the time the process waited for a core (B4d5ffa0b90)."""
-    start = _cpu()
-    result = fn()
-    return _cpu() - start, result
+def _work(fn):
+    """(calls ``fn`` made, Python's and C's; how many of them scan a text with a pattern; its result)."""
+    profile = cProfile.Profile()
+    result = profile.runcall(fn)
+    calls = scans = 0
+    for entry in profile.getstats():
+        calls += entry.callcount
+        if isinstance(entry.code, str) and re.search(r"'(findall|finditer|search)' of", entry.code):
+            scans += entry.callcount
+    return calls, scans, result
 
 
-def _reference_cost() -> float:
-    """CPU seconds of a fixed regex-scan workload shaped like the checker's own."""
-    spent, _ = _cost(lambda: set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", _REF_TEXT)))
-    return max(spent, 0.01)
-
-
-def test_runtime_on_this_repositorys_readme():
+def test_the_work_on_this_repositorys_readme_is_bounded_by_the_files():
     root = Path(__file__).resolve().parents[1]
-    ratios, seconds = [], []
-    for _ in range(RUNTIME_ATTEMPTS):
-        reference = _reference_cost()
-        spent, report = _cost(lambda: D.check_docs(root, docs=["README.md"]))
-        ratios.append(spent / reference)
-        seconds.append(spent)
-        if ratios[-1] < RUNTIME_RATIO:
-            break
-    assert min(ratios) < RUNTIME_RATIO, (
-        f"check_docs(README.md) cost {min(ratios):.1f}x the reference workload "
-        f"({seconds[ratios.index(min(ratios))]:.2f}s of CPU); budget {RUNTIME_RATIO}x"
-    )
+    files = len(D._tree(root))
+    calls, scans, report = _work(lambda: D.check_docs(root, docs=["README.md"]))
+    assert calls < CALLS_PER_FILE * files, f"{calls / files:.0f} calls for each of {files} files"
+    assert scans < SCANS_PER_FILE * files, f"{scans / files:.1f} scans for each of {files} files"
     assert report.checked["identifiers"] > 50
 
 
-def test_the_readme_budget_does_not_charge_time_spent_waiting_for_a_core(monkeypatch):
-    """The runtime test itself, with the checker descheduled for far longer than it
-    runs: a sleep passes wall time and no CPU, as waiting for a core under load does."""
-    real = D.check_docs
+def test_the_work_is_the_same_however_slow_the_host_is(monkeypatch):
+    """A busy host made the clock of the budget run faster than the checker: nothing asks it now."""
 
-    def descheduled(*args, **kwargs):
-        time.sleep(2.5)
-        return real(*args, **kwargs)
+    def no_clock(*_args):
+        raise AssertionError("the budget reads a clock")
 
-    monkeypatch.setattr(D, "check_docs", descheduled)
-    test_runtime_on_this_repositorys_readme()
+    for name in ("process_time", "perf_counter", "thread_time"):
+        monkeypatch.setattr(time, name, no_clock)
+    monkeypatch.setattr(os, "times", no_clock)
+    test_the_work_on_this_repositorys_readme_is_bounded_by_the_files()
 
 
 def test_the_flags_of_a_text_cost_little_beside_its_words():
     """The pattern was tried at every character of every tracked file: half the checker's cost, which
     grew with the repository until a loaded host was over the budget (B6e843fbbed)."""
     shares = []
-    for _ in range(RUNTIME_ATTEMPTS):
-        words, _ = _cost(lambda: D._WORD.findall(_REF_TEXT))
-        flags, _ = _cost(lambda: D._CORPUS_FLAG.findall(_REF_TEXT))
+    for _ in range(RATIO_ATTEMPTS):
+        words = _cost(lambda: D._WORD.findall(_REF_TEXT))
+        flags = _cost(lambda: D._CORPUS_FLAG.findall(_REF_TEXT))
         shares.append(flags / max(words, 0.01))
     assert min(shares) < 0.6, shares
 
@@ -251,28 +239,25 @@ def test_which_flags_a_text_spells(text, flags):
     assert D._CORPUS_FLAG.findall(text) == flags
 
 
-def test_the_readme_budget_catches_a_checker_that_became_quadratic(monkeypatch):
-    real = D.check_docs
+@pytest.mark.parametrize(
+    "extra, said",
+    [
+        (lambda text: [len(text) for _ in range(300)], "calls for each"),
+        (lambda text: [D._WORD.findall(text) for _ in range(6)], "scans for each"),
+    ],
+)
+def test_the_budget_catches_a_checker_that_does_more_for_each_file(monkeypatch, extra, said):
+    """Such as one that looks at every file again for every file or every name."""
+    real, root = D.check_docs, Path(__file__).resolve().parents[1]
 
-    def quadratic(*args, **kwargs):
-        start = _cpu()
-        while _cpu() - start < 1.0:  # a sleep-free busy loop: one CPU second, whatever the load
-            pass
+    def wasteful(*args, **kwargs):
+        for _ in D._tree(root):
+            extra("a name")
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(D, "check_docs", quadratic)
-    # a pinned reference (0.05 s: 5x lighter than idle) so the mutation does not race the load
-    monkeypatch.setattr(sys.modules[__name__], "_reference_cost", lambda: 0.05)
-    monkeypatch.setattr(sys.modules[__name__], "RUNTIME_ATTEMPTS", 1)
-    with pytest.raises(AssertionError, match="reference workload"):
-        test_runtime_on_this_repositorys_readme()
-
-
-def test_the_budget_charges_the_cpu_of_a_child_it_waited_for():
-    """`check_docs` runs `git ls-files`: its CPU is the checker's cost too."""
-    burn = [sys.executable, "-c", "sum(range(2 * 10**7))"]
-    spent, _ = _cost(lambda: subprocess.run(burn, check=True))
-    assert spent > 0.1, f"a CPU-bound child was charged {spent:.2f}s"
+    monkeypatch.setattr(D, "check_docs", wasteful)
+    with pytest.raises(AssertionError, match=said):
+        test_the_work_on_this_repositorys_readme_is_bounded_by_the_files()
 
 
 def test_a_named_document_that_cannot_be_read_is_not_a_clean_report(tmp_path):
