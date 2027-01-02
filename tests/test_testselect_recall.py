@@ -592,7 +592,7 @@ def test_the_replay_tree_follows_each_commit_exactly(tmp_path, monkeypatch) -> N
                 (module._HELD[0] / "stray.py").write_text("x\n")
                 module._HELD[1] = ""
             with _checkout(sha) as (raw, listed):
-                on_disk = [p for p in raw.rglob("*") if ".ddflow" not in p.parts]
+                on_disk = [p for p in raw.rglob("*") if p.relative_to(raw).parts[0] != ".ddflow"]
                 held = {
                     p.relative_to(raw).as_posix(): os.readlink(p)
                     if p.is_symlink()
