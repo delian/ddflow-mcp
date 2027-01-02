@@ -18,6 +18,7 @@ from ..infra import tomlcfg
 from ..infra import worktree as W
 from . import commentsyntax as CS
 from . import testreach as TR
+from .ci import named_reads as NR
 from .ci import testscope_reads as READS
 from .ownspan import branch_paths, landed_spans, own_fork
 from .pyinert import _ast_unchanged, _is_regular, _mode, _py_ast_equal, _show  # noqa: F401
@@ -431,6 +432,7 @@ def tests_reading(
         cap=cfg.gates.unit_tests_max_files,
     )  # fmt: skip
     found.update(_spelling_tests(tree, tests, code, skip=set(found) | set(picked)))
+    found = {**NR.in_tree(tree, code, tests, cfg.gates.unit_tests_name_max_tests), **found}
     for test, why in _outside_python(tree, listed, tests, code, st).items():
         found.setdefault(test, why)
     cap = cfg.gates.unit_tests_max_files

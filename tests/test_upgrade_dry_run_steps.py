@@ -10,6 +10,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _templates import installed_project
+from conftest import run_cli
 from upgrade_dry_run_support import (
     clean_fixture,  # noqa: F401  (registered as the module fixture `clean`)
     git,
@@ -17,8 +19,13 @@ from upgrade_dry_run_support import (
     project,
 )
 
+from ddflow.adapters import proc as P
+from ddflow.config import Config
+from ddflow.infra.log import EventLog
 from ddflow.services import upgrade_dryrun as DR
 from ddflow.services.upgrade_dryrun import _read as _DR_READ
+from ddflow.services.upgrade_dryrun._model import CouldNotRun
+from ddflow.services.upgrade_dryrun._support import _open_phase, require_no_check
 
 # -- the lines the mutation sample found surviving (U4, 2026-10-10) --------------------
 
@@ -93,7 +100,8 @@ def test_the_gates_step_names_the_exit_and_the_stderr_of_a_failed_merge(
     failed = DR.P.Captured(returncode=4, stderr="nothing to merge here\n")
     root = project(tmp_path, confirm_free=True)
     rehearsal = DR.Rehearsal(options(tmp_path, root))
-    rehearsal.clone = lambda which: root
+    git(tmp_path, "clone", "-q", str(root), str(rehearsal.opt.work / "agents"))
+    rehearsal.clone = lambda which: rehearsal.opt.work / which
     monkeypatch.setattr(DR.Rehearsal, "apply_in", lambda *a, **k: ok)
 
     def answer(self, cmd, repo, *args, **k):
@@ -108,6 +116,36 @@ def test_the_gates_step_names_the_exit_and_the_stderr_of_a_failed_merge(
     assert "nothing to merge here" in check.detail
 
 
+def test_the_rehearsal_merge_needs_no_check_in_its_clone_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B-upgrade-rehearsal-merge-refused: the rehearsal skips its gates, and a skipped check lands
+    nothing, so a smooth upgrade was reported as failed. An agent may run the rehearsal too."""
+    monkeypatch.setenv("CLAUDECODE", "1")
+    ok = DR.P.Captured(returncode=0)
+    root = project(tmp_path, confirm_free=True)
+    rehearsal = DR.Rehearsal(options(tmp_path, root))
+    clone = rehearsal.opt.work / "the-clone"
+    git(tmp_path, "clone", "-q", str(root), str(clone))
+    rehearsal.clone = lambda which: clone
+    monkeypatch.setattr(DR.Rehearsal, "apply_in", lambda *a, **k: ok)
+    monkeypatch.setattr(DR.Rehearsal, "ddflow", lambda *a, **k: ok)
+
+    rehearsal.step_agents()
+
+    assert Config.load(clone).merge.checks == []
+    assert Config.load(root).merge.checks == ["ci", "unit_tests"]
+
+    before = (root / ".ddflow" / "config.toml").read_text()
+    linked = rehearsal.opt.work / "linked"  # git clones a link as a link
+    linked.mkdir()
+    (linked / ".ddflow").symlink_to(root / ".ddflow")
+    for tree in (root, linked):
+        with pytest.raises(DR.CouldNotRun, match="is not of this rehearsal"):
+            require_no_check(tree, rehearsal.opt.work)
+    assert (root / ".ddflow" / "config.toml").read_text() == before
+
+
 def test_the_agents_step_names_an_agent_whose_author_declaration_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -115,7 +153,8 @@ def test_the_agents_step_names_an_agent_whose_author_declaration_failed(
     ok = DR.P.Captured(returncode=0)
     root = project(tmp_path, confirm_free=True)
     rehearsal = DR.Rehearsal(options(tmp_path, root))
-    rehearsal.clone = lambda which: root
+    git(tmp_path, "clone", "-q", str(root), str(rehearsal.opt.work / "agents"))
+    rehearsal.clone = lambda which: rehearsal.opt.work / which
     monkeypatch.setattr(DR.Rehearsal, "apply_in", lambda *a, **k: ok)
     b = rehearsal.opt.agents[1]
 
@@ -235,3 +274,29 @@ def test_the_fixture_git_isolates_a_commit_from_a_global_gpgsign(
     git(repo, "commit", "--quiet", "--no-verify", "-m", "fixture")
     history = subprocess.check_output(["git", "-C", str(repo), "log", "--format=%s"], text=True)
     assert "fixture" in history
+
+
+def test_the_rehearsal_files_its_task_in_a_phase_that_is_open(repo):
+    """A closed phase refuses a new task, and the first one of an old project is closed
+    (B-upgrade-rehearsal-picks-closed-phase)."""
+    installed_project(repo)
+    log = EventLog(repo, "me")
+    for phase in ("P-closed", "P-gone", "P-open"):
+        log.append("phase.added", phase, {"title": phase})
+    log.append("item.completed", "P-closed", {"forced": True})
+    log.append("phase.removed", "P-gone", {"reason": "test"})
+    never = lambda *argv: pytest.fail(f"made one: {argv}")  # noqa: E731
+    assert _open_phase(repo, never) == "P-open"
+    log.append("item.completed", "P-open", {"forced": True})
+    log.append("phase.added", "DRY-P0", {"title": "of an earlier project"})
+    log.append("item.completed", "DRY-P0", {"forced": True})
+    with pytest.raises(CouldNotRun, match="the disk is full"):
+        _open_phase(repo, lambda *_argv: P.Captured(1, "", "the disk is full"))
+
+    def ddflow(*argv):
+        return P.Captured(*run_cli(repo, *argv))
+
+    own = _open_phase(repo, ddflow)
+    assert own == "DRY-P1", "the first name that is free"
+    assert ddflow("task", "add", "DRY-1", "--title", "t", "--phase", own).returncode == 0
+    assert _open_phase(repo, never) == own

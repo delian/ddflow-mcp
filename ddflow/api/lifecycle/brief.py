@@ -507,7 +507,8 @@ def brief(
         + (lanes_text + reports_block + (undecided + "\n" if undecided else "") + contest_text)
     )
     # The charter is clamped to the room the prepended blocks leave, as the view's budget is.
-    charter = CH.block(st, cfg, reserve=render_md._approx_tokens(prepended) if prepended else 0)
+    spent = render_md._approx_tokens(prepended) if prepended else 0
+    charter = CH.block(st, cfg, reserve=spent, item=item)
     decisions, rules = _governing(cfg, st, item, rules, charter=charter)
 
     text = render_md.brief(

@@ -11,7 +11,6 @@ from pathlib import Path
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.git import GitError
 from ..core import outcome as O
-from ..core.globs import match
 from ..infra import worktree as W
 from ..services import ci as CI
 from ..services import ci_marker as CM
@@ -27,6 +26,7 @@ from ..services.ci import outlog as OL
 from ..services.ci.scratch import merge_tree
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
+from ..services.gates import failed_gate as FG
 from ..services.gates import suite_shape as SS
 from ..services.gates.branch_held import off_branch
 from ..services.gates.defs import GateDef
@@ -41,6 +41,7 @@ from .cirun_deferred import (  # noqa: F401 -- record_deferred_outcome: re-expor
     open_failures,
     record_deferred_outcome,
     record_unavailable,
+    tested_head,
 )
 from .cirun_marker import in_flight
 from .cirun_marker import suite_class as _suite_class
@@ -223,35 +224,6 @@ def output_logs(
     return O.ok("ci.log", item=item, keep_log=cfg.ci.keep_log, logs=OL.newest(repo, item))
 
 
-def _auto_fix_ruff(repo: Path, cfg, st, item: str, res: CI.Result, data: dict) -> None:
-    """The `[ci].ruff_autofix` auto-correction (DX-ci-ruff-gate): when this failed item run's
-    failing checks are the pre-commit ruff hooks, run `ruff format` + `ruff check --fix` over
-    the changed Python files in the item's own worktree and record the corrections in ``data``."""
-    if not item or not cfg.ci.ruff_autofix:
-        return
-    ruff = CI.failing_ruff(res.checks)
-    if not ruff:
-        return
-    it = st.items.get(item)
-    if it is None or not getattr(it, "worktree", ""):
-        return
-    root = W.load_path(repo, it.worktree)
-    if not root.is_dir():
-        return
-    # Own edits only (three-dot, B-autoformat-stages-outside-lease) AND within the item's
-    # lease globs: a file ``sha`` edited outside its declared globs must not be reformatted.
-    owned = [
-        f
-        for f in CI.changed_python(repo, res.sha, res.merged_with, own=True)
-        if any(match(f, g) for g in it.globs)
-    ]
-    ready = CI.auto_fix(root, owned)
-    if ready.get("unavailable"):
-        data["corrections_unavailable"] = ready["unavailable"]
-    elif ready:
-        data["corrections"] = {"ruff": ruff, **ready}
-
-
 def _marker_lines(data: dict, res, cfg=None, full=False) -> None:
     """The lines a ci gate reads from the printed output."""
     if res.scope:
@@ -404,15 +376,15 @@ def run(
         # cannot prove that any signal was delivered.
         return O.nothing("ci.run", "CI was interrupted before a verdict", status="unavailable")
     _hold_to_the_branch(repo, held, res)
+    ruff = CI.on_drift(repo, cfg, st.items.get(item), res, write=not in_ci_gate)
     if res.output:  # the printed and recorded tail is `[ci].tail_chars` long
         res.output_tail = OL.tail_of(res.output, cfg)
-    data = res.as_data()
+    data = {**res.as_data(), **ruff}
     if kept := _keep_output(repo, cfg, res, item, log_to):
         data["output_log"] = kept
     data.update(_keep_failing_ids(repo, res))
     _note_unmeasured_baseline(item, data, res.checks, in_ci_gate=in_ci_gate)
     _marker_lines(data, res, cfg, full)
-    _auto_fix_ruff(repo, cfg, st, item, res, data)
     if records:
         why = _record_gate(repo, item, res, agent, called_from, data)
         data["recorded"] = {
@@ -447,14 +419,11 @@ def _touched(repo: Path, cfg, ref: str, base: str) -> list[str]:
 
 
 def _failed_first_plan(repo: Path, cfg, st, item: str, ref: str, base: str) -> FF.Plan:
-    """What the next `ci run` of ``item`` puts first (`[suites].failed_first`): its last failed
-    ids, then the tests of the files its change touches."""
-    if not cfg.suites.failed_first:
-        return FF.Plan()
-    ids = FF.previous_failing_ids(
-        repo, st.items.get(item), cfg.suites.failed_first_max_ids, BL.read_full
-    )
-    return FF.Plan(ids=tuple(ids), files=tuple(_touched(repo, cfg, ref, base)))
+    """What the next `ci run` of ``item`` owes and puts first (`[suites].failed_first`): its
+    unanswered failed ids, then the tests of the files its change touches."""
+    ids = FG.unanswered_tests(st.items.get(item), lambda stub: BL.read_full(repo, stub))
+    touched = lambda: _touched(repo, cfg, ref, base)  # noqa: E731
+    return FF.plan_of(ids, touched, cfg.suites, lambda: FF.failed_most(st.items.values()))
 
 
 def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
@@ -507,7 +476,8 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         return O.Outcome("ci.deferred", data, reason=why if pending else "")
     suite = DR.suite_of(repo, cfg)
     command, gdef, runner = suite.command, suite.gate, suite.runner
-    head = W.rev(repo, MW.base_branch(repo, cfg))
+    tip = lambda: W.rev(repo, MW.base_branch(repo, cfg))  # noqa: E731
+    head, saved = tested_head(repo, store, tip())
     is_ancestor = lambda sha: W.git(repo, "merge-base", "--is-ancestor", sha, head).ok  # noqa: E731
     if not command or not head:
         return O.nothing("ci.deferred", "no unit_tests command or no base branch to test", **info)
@@ -515,7 +485,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         return O.nothing(
             "ci.deferred", "the unit_tests command is narrowed, not a whole suite", **info
         )
-    suite_run = SuiteRun(repo, cfg, head, runner, before=open_failures(_st))
+    suite_run = SuiteRun(repo, cfg, head, runner, before=open_failures(_st), saved=saved)
 
     def execute(cmd: str, env):
         with merge_tree(repo, head, "") as (tree, why):
@@ -545,8 +515,8 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             env=suite.env,
             runner=runner,
             is_ancestor=is_ancestor,
-            execute=execute,
-            search=suite_run.history_search(suite, covered),
+            execute=suite_run.kept(store, execute),
+            search=suite_run.history_search(suite, covered, tip, store),
             rerun=suite_run.flaky_rerun(suite),
             touched=lambda ids: suite_run.touched(ids, covered),
             file_flaky=lambda ids: suite_run.file_flaky(ids, agent),

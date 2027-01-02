@@ -12,20 +12,41 @@ whatever interpreter the project's tests use) into a scratch directory, and retu
 environment that finds it (the directory, with a pytest11 entry point, on `PYTHONPATH`). The plugin orders in ``pytest_collection_modifyitems`` before xdist distributes,
 identically in every worker, and appends its timestamps to a file that `read_outcome` reads. A
 missing or unreadable ids file is the ordinary order, never an error.
+
+What to run when only the whole suite would do (`choose`, B-hub-change-runs-no-related-test).
+A change to a hub module or to test infrastructure reaches hundreds of test files, and the suite is
+left to the scheduled run. The nearest files by import say little then. Replayed over the red mains on
+record that had one known culprit, 14 of them after such a change, with the ordinary budget of 100
+files beside the guards that every change runs, the nearest hold a failing file for 7 of them and
+the files that failed most often before, whatever the change was, for 11; more files caught no more.
+So: the tests the change touches and those that declare they govern it, then what failed before, with
+every fifth place for a test file added lately, which had no time to fail. What is left of the budget
+goes to the nearest.
+
+An ordinary change (`beside`, CI-failed-before-for-ordinary-changes) keeps the tests it reaches and
+takes the same order beside them, for `[ci].failed_before` files on top of the budget. Over 36 red mains with one known culprit
+that runs a failing file for 27, the nearest alone for 20. A change that reaches more than the budget
+keeps the nearest half (`[ci].failed_before_keep`): that pays for the rest, and lost none of the 20. One that reaches less keeps
+them all, since a run that left a reached test out is no pass.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections import defaultdict
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from itertools import chain, islice
 from pathlib import Path
 from typing import Any
 
+from ...adapters import git as GIT
 from ...adapters.env import DEFAULT as ENV
 from ...adapters.env import PATH_SEP
 from ...infra import fsio
+from ..gates.failed_gate import file_of_test
 
 #: The file naming the ids to run first (JSON: ``{"ids": [...], "files": [...]}``).
 IDS_ENV = "DDFLOW_FAILED_FIRST_FILE"
@@ -39,8 +60,17 @@ PLUGIN_SOURCE = (
     Path(__file__).resolve().parent.parent.parent / "templates" / "pytest" / f"{PLUGIN}.py.txt"
 )
 
-#: Reads the whole failing list a gate's ``failing_ids`` evidence stub names (`gates.baseline`).
-BlobReader = Callable[[Path, Any], list[str]]
+#: Of this many places one goes to a test file added lately (`[ci].failed_before_new`).
+SHARE = 5
+
+
+@dataclass(frozen=True)
+class Mix:
+    """`[ci].failed_before`, `failed_before_new` and `failed_before_keep`."""
+
+    places: int = 20
+    new: int = SHARE
+    keep: int = 50
 
 
 @dataclass(frozen=True)
@@ -49,6 +79,12 @@ class Plan:
 
     ids: tuple[str, ...] = ()
     files: tuple[str, ...] = ()
+    #: the files of every failed test no run has judged since: a selected run takes them before any
+    #: cut, whether or not the ordering is on (`ci_scope.plan`)
+    owed: tuple[str, ...] = ()
+    #: the test files that failed for an item before, best first (`failed_most`); asked
+    #: only when a run has to choose by it
+    before: Callable[[], list[str]] = list
 
     def __bool__(self) -> bool:
         return bool(self.ids or self.files)
@@ -68,8 +104,45 @@ class Session:
         return read_outcome(self.out)
 
 
+def plan_of(
+    ids: list[str],
+    touched: Callable[[], list[str]],
+    suites: Any,
+    before: Callable[[], list[str]] = list,
+) -> Plan:
+    """The plan for a run that owes the failed tests ``ids``; ``suites`` is `[suites]`."""
+    owed = tuple(dict.fromkeys(map(file_of_test, ids)))
+    if not suites.failed_first:
+        return Plan(owed=owed, before=before)
+    return Plan(tuple(ids[: suites.failed_first_max_ids]), tuple(touched()), owed, before)
+
+
+_PLAN: ContextVar[Plan] = ContextVar("ddflow_ci_plan", default=Plan())  # noqa: B039 -- frozen
+
+
+def owed_files() -> tuple[str, ...]:
+    """`Plan.owed` of the run this is planned in, () outside one."""
+    return _PLAN.get().owed
+
+
+def failed_before() -> list[str]:
+    """`Plan.before` of the run this is planned in, [] outside one."""
+    return _PLAN.get().before()
+
+
 @contextmanager
 def session(plan: Plan, parent_env: Mapping[str, str] | None = None) -> Iterator[Session]:
+    """One run under ``plan``: its ordering (`_ordering`) and what it owes (`owed_files`)."""
+    token = _PLAN.set(plan)
+    try:
+        with _ordering(plan, parent_env) as got:
+            yield got
+    finally:
+        _PLAN.reset(token)
+
+
+@contextmanager
+def _ordering(plan: Plan, parent_env: Mapping[str, str] | None) -> Iterator[Session]:
     """Write the ids file and the plugin into a scratch directory for one run, yield the
     environment that finds them (``parent_env``'s own PYTHONPATH kept), and
     remove the directory after. No plan: an empty session, nothing written."""
@@ -137,21 +210,104 @@ def read_outcome(out: Path) -> dict[str, Any]:
     return got
 
 
-def previous_failing_ids(
-    repo: Path, item: Any, max_ids: int, read_full: BlobReader | None = None
-) -> list[str]:
-    """The ids an item's last FAILED ``ci`` and ``unit_tests`` runs reported, ``ci`` first, no
-    id twice, at most ``max_ids`` (0: none). The whole list comes from the blob the run kept
-    aside when the evidence cut it to a sample (``read_full``, `gates.baseline.read_full`); a
-    gate that last passed, or never ran, gives nothing."""
-    if max_ids <= 0 or item is None:
-        return []
-    found: list[str] = []
-    for gate in ("ci", "unit_tests"):
-        rec = (getattr(item, "gates", None) or {}).get(gate)
-        if rec is None or getattr(rec, "outcome", "") != "failed":
-            continue
-        ev = rec.evidence or {}
-        kept = read_full(repo, ev.get("failing_ids")) if read_full else []
-        found += kept or [str(i) for i in ev.get("failed_tests") or () if isinstance(i, str)]
-    return list(dict.fromkeys(found))[:max_ids]
+def failed_most(items: Iterable[Any]) -> list[str]:
+    """The test files that failed in a gate of ``items``, those that did for the most items first
+    and the latest failure breaking a tie. Once per item: a flaky test, or an item that ran its
+    gates twenty times, does not fill the list."""
+    by: dict[str, set[str]] = defaultdict(set)
+    last: dict[str, str] = {}
+    for it in items:
+        for run in it.gate_history:
+            ids = run.evidence.get("failed_tests") if isinstance(run.evidence, dict) else None
+            for test in ids if isinstance(ids, (list, tuple)) else ():
+                file = file_of_test(str(test))
+                by[file].add(it.id)
+                last[file] = max(last.get(file, ""), run.at or "")
+    names = sorted(by)
+    names.sort(key=lambda f: last[f], reverse=True)
+    return sorted(names, key=lambda f: -len(by[f]))
+
+
+def added_lately(tree: Path, most: int) -> list[str]:
+    """The paths the last ``most`` commits that added a file under a test directory added, newest
+    first; [] when git cannot say. The caller keeps the test files."""
+    log = GIT.run(
+        tree, "log", "--no-merges", "--diff-filter=A", "--name-only", "--format=", "-n", str(most),
+        "--", ":(glob)**/test*/**",
+    )  # fmt: skip
+    return list(dict.fromkeys(filter(None, log.out.splitlines()))) if log.ok else []
+
+
+def _shared_out(first: Iterable[str], second: Iterable[str], share: int) -> Iterator[str]:
+    """``first``, with every ``share``-th place given to ``second`` (0: none)."""
+    a, b = iter(first), iter(second)
+    while share:
+        part = [x for _, x in zip(range(share - 1), a, strict=False)]
+        extra = next(b, None)
+        if not part and extra is None:
+            return
+        yield from part
+        if extra is not None:
+            yield extra
+    yield from a
+
+
+def _is_top(test: Any) -> bool:
+    """A test the change touches, or one that declares it governs the change: never left out."""
+    return test.reason == "changed" or test.reason.startswith("governs ")
+
+
+def _often(
+    free: Collection[str], failed: Iterable[str], added: Iterable[str], share: int, *,
+    fill: bool = True,
+) -> Iterator[str]:  # fmt: skip
+    """What failed before and what was added lately, of the files ``free`` to be chosen. The others
+    go before the places are given out: they would use them up. ``fill``: new files go on when no
+    failed one is left; without it there is one for every ``share`` - 1 that failed."""
+    old = [t for t in failed if t in free]
+    new = [t for t in added if t in free and t not in old]
+    if not fill:
+        new = new[: len(old) // max(1, share - 1)]
+    return _shared_out(old, new, share)
+
+
+def beside(
+    sel: Any, failed: Collection[str], added: Collection[str], most: int, mix: Mix,
+    runs_anyway: Collection[str], over: bool,
+) -> tuple[list[str], list[str]]:  # fmt: skip
+    """(the reached tests to run, the tests to run beside them) for an ordinary change of which
+    ``sel`` (a `Selection`) holds what it reaches within the budget ``most`` and, when it is
+    ``over`` it, what is past it: see the module, "An ordinary change". Nothing is added for a change of layout and comments. No reached test is
+    given up while the history is too short to fill the places."""
+    paths = [t.path for t in sel.tests]
+    places = 0 if sel.neutral else mix.places
+
+    def taken(kept: list[str]) -> list[str]:
+        free = set(sel.known).difference(kept, runs_anyway)
+        return list(islice(_often(free, failed, added, mix.new, fill=False), places))
+
+    if over and places:
+        near = sel.near[: (most * mix.keep + 99) // 100]
+        half = {*near, *(t.path for t in sel.tests if _is_top(t))}
+        kept = [t for t in paths if t in half]
+        often = taken(kept)
+        if len(often) == places:
+            return kept, often
+    return paths, taken(paths)
+
+
+def choose(
+    sel: Any, failed: Iterable[str], added: Iterable[str], most: int, runs_anyway: Collection[str],
+    share: int = SHARE,
+) -> list[str]:  # fmt: skip
+    """At most ``most`` test files (0: no bound) for a change of which ``sel`` (a `Selection`) says
+    what it reaches: see the module, "What to run". ``failed`` and ``added`` may name files that are no test of
+    this tree; ``runs_anyway`` is what the guards take. A changed or declared one is never cut."""
+    top = [t.path for t in sel.tests if _is_top(t)]
+    out = [t for t in dict.fromkeys(top) if t not in runs_anyway]
+    free = set(sel.known).difference(out, runs_anyway)
+    near = sorted((*sel.tests, *sel.cut), key=lambda t: t.rank)
+    rest = dict.fromkeys(
+        chain(_often(free, failed, added, share), (t.path for t in near if t.path in free))
+    )
+    return [*out, *islice(rest, max(0, most - len(out)) if most else None)]

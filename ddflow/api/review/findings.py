@@ -11,6 +11,7 @@ from ...infra.log._lock import AppendLockTimeout
 from ...services import gates as GD
 from ...services import review as RV
 from ...services.gates.outcomes import _review_evidence
+from ...services.gates.rounds import BASE_ROUND
 from ...services.review import parse_claim as PC
 from ..review_supersede import carry
 from .delta import _last_head
@@ -482,7 +483,9 @@ def _track_rerun_raised(evidence: dict[str, Any], prior: dict[str, Any], best) -
 _SETTLED = ("refuted", "confirmed")
 
 
-_DELTA_KEYS = ("delta_from", "delta_raised", "delta_reraised", "delta_findings", "full_coverage")
+_DELTA_KEYS = (
+    "delta_from", "delta_raised", "delta_reraised", "delta_findings", "full_coverage", BASE_ROUND,
+)  # fmt: skip
 
 
 def _hold(outcome: str, reason: str, untriaged: int, say) -> tuple[str, str]:
@@ -503,8 +506,17 @@ def _hold(outcome: str, reason: str, untriaged: int, say) -> tuple[str, str]:
     return "failed", why
 
 
-def _say_triage_scope(say: Callable[[str], None], results: list, best) -> None:
-    """With several reviewers each one's findings were numbered from #1, but only the
-    recorded reviewer's can be triaged: say whose (critic: another's #1 is not it)."""
-    if len(results) > 1 and best.findings:
-        say(f"triage addresses {best.reviewer}'s findings: #1..#{len(best.findings)}")
+def _say_triage_scope(say: Callable[[str], None], results: list, best, evidence: dict) -> None:
+    """With several reviewers each one's findings were numbered from #1, but triage counts in
+    the record: say where the named reviewer's stand there (a delta's come after the earlier
+    ones, B-review-summary-names-one-partial)."""
+    mine = {f.digest for f in best.findings if f.digest}
+    first: dict[str, int] = {}  # a claim two reviewers made has one verdict: name it once
+    for n, f in enumerate(evidence["chunk_findings"], 1):
+        first.setdefault(str(f.get("digest")), n)
+    at = sorted(n for d, n in first.items() if d in mine)
+    if len(results) == 1 or not at:
+        return
+    row = at == list(range(at[0], at[-1] + 1))
+    said = f"#{at[0]}..#{at[-1]}" if row else ", ".join(f"#{n}" for n in at)
+    say(f"triage addresses {best.reviewer}'s findings: {said}")

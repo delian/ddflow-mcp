@@ -100,8 +100,9 @@ def commit(root: Path, name: str, text: str = "x\n") -> None:
 
 @pytest.fixture
 def tree(tmp_path):
-    root = tmp_path / "proj"
-    root.mkdir()
+    # A checkout path containing "off" must not affect the notify-setting assertions.
+    root = tmp_path / "handoff" / "proj"
+    root.mkdir(parents=True)
     git(root, "init", "-q", "-b", "main")
     git(root, "config", "user.email", "t@e.com")
     git(root, "config", "user.name", "T")
@@ -164,10 +165,11 @@ def test_notify_all_says_an_unrelated_code_change_and_off_says_and_writes_nothin
     assert "none of your files" in N.line(
         tree, tree, "hook", cfg=cfg_of(tree, notify="all"), item_globs=["a.py"]
     )
+    before = N.state_path(tree).read_text()
     base_moves(tree, "more.py")
     off = cfg_of(tree, notify="off")
     assert N.line(tree, tree, "hook", cfg=off, item_globs=["a.py"]) == ""
-    assert not N.state_path(tree).exists() or "off" not in N.state_path(tree).read_text()
+    assert N.state_path(tree).read_text() == before
 
 
 def test_a_tree_that_is_not_behind_or_not_git_or_gone_is_quiet_and_never_raises(tree, tmp_path):

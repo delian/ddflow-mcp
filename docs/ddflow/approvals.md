@@ -14,8 +14,9 @@ it: [decisions/remote-approvals.md](decisions/remote-approvals.md),
    on by default), prints its id and names the route. An agent can also file one with
    `ddflow approvals request` (MCP: `ddflow_session action=ask`) or re-run with `--approval request`.
 2. You see it. `ddflow approvals list` (also `pending`, `show ID`) prints what ddflow rendered: the
-   canonical command, the state it applies to, the digest. The agent's own reason is quoted and cut
-   (`reason_chars`); it is never part of what you approve.
+   canonical command, the state it applies to, the digest. The agent's own reason is quoted, and it is never
+   part of what you approve: a list and the question put to you cut it at `reason_chars`, `show ID` has
+   the whole of it, also for what a standing rule approved or ddflow accepted by itself.
 3. You approve. At a terminal, over ssh included:
    `ddflow approvals approve ID --digest XXXXXXXX`, typing the first characters of the digest
    (`min_digest_chars`, default 8) so you cannot approve a request you did not read. Or in the agent's
@@ -88,19 +89,34 @@ them) and flags an approval whose proof does not hold as an anomaly;
 
 A control agent posts the waiting requests in a plain message and keeps working; it puts them in a
 question dialog only when nothing else is left to do. For that dialog `ddflow approvals relay` prints
-every waiting request and question as ONE `AskUserQuestion` input (at most four questions, grouped by asker and command,
-each question's text exactly the canonical text). After the person answers, `ddflow approvals relay
---attest` attests each answered one from the transcript, tidies, and prints the next batch. The
+every waiting request and question, in `AskUserQuestion` dialogs of at most four (`--limit`), each
+question's text exactly the canonical text: those of running lanes first, then the oldest. Once the
+person has written "ask me", the agent opens them one after the other and stops when one is
+dismissed. At most 24,000 characters of dialogs are printed (always one dialog);
+each request beyond that is named with its id and first words. `--hold ID=REASON` (repeatable) leaves
+an approval out of this call and shows the person the reason. Questions that ended unanswered in the
+last seven days and were not filed again are named. After the person answers, `ddflow approvals relay
+--attest` attests each answered one from the transcript, tidies, and prints what still waits. The
 tidy step withdraws, with the reason recorded, a request that an identical already-approved
-command (a person's or a standing policy's) or an identical newer request made moot, and expires
-one that waited longer than `[approvals].stale_after_s` (default six hours). It never approves
-anything, and a withdrawn request cannot be attested.
+command (a person's or a standing policy's) or an identical newer request made moot. It expires
+an approval that waited longer than `[approvals].stale_after_s` (default six hours) only when the
+lane that asked no longer runs, and names it: the lane must ask again. Age closes no question, and
+a request whose answer was refused in the same call stays open. It never approves anything, and a
+withdrawn request cannot be attested.
 
 `ddflow approvals settle [ID...]` is the step after the answer: it attests each named (default:
 every pending) request from the transcript, records the person's answer as their prompt
 (`[ID] answer`, relayed by the caller), and prints one ready-to-send line per waiting agent
 (`to AGENT: request ID answered by the operator: 'ANSWER'; spend it at once, usable for 1 h.`, the time left of the window recorded on the request, from `[approvals].use_ttl_s` when it was filed). It refuses a request that was not answered by a person, never approves anything, and an
 answer already recorded (by an earlier settle) is messaged again but not recorded twice.
+
+## Your no ends the matter
+
+When you deny a request, or revoke an approval, no standing rule, no retry count, no away window
+and no automatic baseline-red acceptance answers that act again: the same command, item and target
+(a gate inside a list of gates counts), whatever state of the tree the next request is of. An
+older approval of it that was not spent yet is refused too. It lasts until you approve a later
+request of the same act; the agent may still file one, and is told you said no.
 
 ## Standing rules (off by default, but one)
 

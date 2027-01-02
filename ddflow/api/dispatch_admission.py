@@ -12,8 +12,11 @@ from ..core.graph import closure
 from ..core.schedule import needs_tree
 from ..services import leases as L
 from ..services import orchestrator as ORCH
+from ..services import recovery_trigger as RTR
 from ..services.dispatch import actions as ACT
 from ..services.dispatch.actions_common import _resume_ask
+from ..services.lanes import owner as OW
+from ..services.lanes import owner_scope as OS
 from .lifecycle.reservations import _resource_blocker
 
 
@@ -178,7 +181,20 @@ def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> 
                 f"Recovery cannot adopt {rec.dirty_files} uncommitted file(s); inspect and "
                 "salvage them before requesting approval. No automatic retry is running."
             )
+        # A lapsed lease proves no death: the same owner check as the automatic pass.
+        elif why := _owner_refusal(log, cfg, st, rec):
+            blocks[rec.item] = (
+                f"Recovery will not take {rec.holder}'s claim over by itself: {why}. "
+                "No automatic retry is running."
+            )
     return blocks
+
+
+def _owner_refusal(log, cfg, st, rec) -> str:
+    """The automatic pass's answer for this claim: a lapsed lease proves no death."""
+    owner = OW.latest(log.read_all()).get(rec.holder)
+    mine = OS.me(log, RTR.current_harness(cfg))
+    return OS.refusal(owner, st.items[rec.item].lease, cfg, mine)
 
 
 def _admitted_start_items(actions: list[dict]) -> set[str]:

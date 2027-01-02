@@ -10,6 +10,7 @@ import subprocess
 
 import pytest
 from conftest import pass_pipeline, run_cli
+from helpers import checks_have_commands, run_checks
 from test_merge_refuses_stale_reviews import _config, _merge
 from test_review_fresh_pin_files import _change_then_rerecord, _reviewed
 from test_stop_protocol import AGENT, _as, _git, _item
@@ -61,6 +62,7 @@ def test_status_sync_and_report_agree_with_merge_on_a_regenerated_pin_file(repo)
     data = _sync(repo)
     assert set(REVIEWS) <= set(data["gates_valid"]), data
     pass_pipeline(repo, "T1", omit=("merge", *REVIEWS))
+    run_checks(repo, AGENT)
     code, text = _merge(repo)
     assert code == 0, text
     assert _report_stale(repo) == {}
@@ -81,6 +83,7 @@ def _shared(repo):
     _git(repo, "add", "pins.txt")
     _git(repo, "commit", "-qm", "a shared pin file")
     _config(repo, "lease.shared_globs", '["pins.txt"]', "lease.reconcile_tests", "off")
+    checks_have_commands(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "config")
     tree = _ready_to_land(repo, name="a.py")
@@ -104,6 +107,7 @@ def test_a_shared_file_only_main_changed_is_stale_to_none_of_them(repo):
     data = _sync(repo)
     assert set(REVIEWS) <= set(data["gates_valid"]), data
     pass_pipeline(repo, "T1", omit=("merge", *REVIEWS))
+    run_checks(repo, AGENT)
     code, text = _merge(repo)
     assert code == 0, text
     assert _report_stale(repo) == {}
@@ -118,6 +122,7 @@ def test_the_items_own_shared_edit_is_still_named_after_it_landed(repo):
     assert set(_status_stale(repo)) == set(REVIEWS)
     _config(repo, "merge.stale_gate_evidence", "off")
     pass_pipeline(repo, "T1", omit=("merge", *REVIEWS))
+    run_checks(repo, AGENT)
     code, text = _merge(repo)
     assert code == 0, text
     assert _item(repo).merged_sha
@@ -143,6 +148,7 @@ def test_an_uncommitted_shared_edit_is_not_taken_for_a_sync(repo):
 def test_a_shared_edit_committed_in_the_kept_tree_after_landing_still_counts(repo):
     """The head compared is the kept tree's, not the landed one: later work is not exempt."""
     tree = _shared(repo)
+    run_checks(repo, AGENT)
     code, text = _merge(repo, "--keep")
     assert code == 0, text
     (tree / "pins.txt").write_text("one\n\n\n\n\n\nlast\nmine\nafter the landing\n")

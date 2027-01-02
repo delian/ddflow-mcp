@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "session.agent_brief_decision_chars"
+new = "8000"
+why = "The launch brief of a subagent was over its ceiling with the standard text alone, so the decisions that govern the item were cut from it, all of them."
+effect = "`ddflow brief --for-agent` names every decision that governs the item by its id. In up to this many bytes, beside `session.agent_brief_max_chars`, it quotes the pinned and most specific ones in full and gives the title of the others. A brief grows by up to this much; 0 lists the ids alone."
+impact = "additive"

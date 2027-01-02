@@ -45,12 +45,13 @@ from ._support import (
     _TOOLS_LIST,
     _call,
     _edit_kept,
-    _first_phase,
     _items,
     _key,
+    _open_phase,
     _pipeline,
     _tool_body,
     connect_text,
+    require_no_check,
     state_part_digest,
     tools_problems,
 )
@@ -520,25 +521,14 @@ class _RehearsalSteps:
         a, b = self.opt.agents
         repo = self.clone("agents")
         up = self.apply_in(repo, "none", a)
+        require_no_check(repo, self.opt.work)
         self.commit_all(repo, "applied")
         problems: list[str] = (
             [] if up.returncode in (O.OK, O.REFUSED) else [f"apply exited {up.returncode}"]
         )
-        phase = _first_phase(repo)
-        add = self.ddflow(
-            self.new,
-            repo,
-            "task",
-            "add",
-            "DRY-1",
-            "--title",
-            "dry run task",
-            "--phase",
-            phase,
-            "--globs",
-            "dry/a.txt",
-            agent=a,
-        )
+        run = lambda *argv: self.ddflow(self.new, repo, *argv, agent=a)  # noqa: E731
+        task = ("DRY-1", "--title", "dry run task", "--phase", _open_phase(repo, run))
+        add = run("task", "add", *task, "--globs", "dry/a.txt")
         problems += self.declare_authors(repo, a, b)
         claimed = self.ddflow(self.new, repo, "claim", "DRY-1", agent=a)
         refused = self.ddflow(self.new, repo, "claim", "DRY-1", agent=b)
@@ -604,7 +594,7 @@ class _RehearsalSteps:
             7,
             "two agents, one task",
             not problems,
-            "; ".join(problems) or f"claim, refusal of the second agent, edit, gates, merge; {how}",
+            "; ".join(problems) or f"claim, refusal of the second agent, edit, skips, merge; {how}",
         )
 
     def union_of(self, one: Path, two: Path) -> Path:

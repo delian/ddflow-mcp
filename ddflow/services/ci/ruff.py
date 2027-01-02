@@ -4,10 +4,11 @@ The ci gate runs the project's pre-push stage, whose ruff hooks (`ruff check` an
 `ruff format --check` in `.pre-commit-config.yaml`) fail a branch whose changed Python files
 carry drift. The gate REPORTED that failure but did not FIX it, so a drifted branch merged and
 the next `git push` failed (Bci-ruff-format-check-ci-lint-*). With `[ci].ruff_autofix` on
-(default) the item's `ddflow ci run` runs `ruff check --fix` and `ruff format` over the changed
-files IN THE ITEM'S OWN WORKTREE and records the corrections, which `api.cirun` notes in the
-gate evidence. The gate it recorded stays failed: the agent commits the corrections and
-re-runs, so a changed file cannot reach the merge with lint drift.
+(default) a `ddflow ci run` somebody starts for the item runs `ruff check --fix` and `ruff format`
+over the changed files IN THE ITEM'S OWN WORKTREE, and names each file it changed in its output, its
+log and the gate evidence. The gate it recorded stays failed: the agent commits the corrections and
+re-runs, so a changed file cannot reach the merge with lint drift. `ddflow gate run <id> ci` judges
+a tree and writes nothing in it (Bci-lint-autofix-edits-worktree): it says what to run.
 
 Ruff is run as `uv run ruff` when the project is a uv project with a lockfile (the pinned
 venv the `repo: local` pre-commit hooks use), else the bare `ruff` on PATH -- the pinned venv
@@ -16,11 +17,14 @@ when available, so the fix formats with the version the check uses.
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 
 from ...adapters import fs as FS
 from ...adapters import git as G
 from ...adapters import proc as P
+from ...core.globs import match
+from ...infra import worktree as W
 
 #: The file suffixes ruff checks and formats, and so the only ones that can drift.
 _PY = (".py", ".pyi")
@@ -115,3 +119,47 @@ def auto_fix(worktree: Path, files: list[str], *, timeout_s: int = 120) -> dict:
         "fixed": fixed,
         "output": "\n".join(x for x in out if x),
     }
+
+
+def on_drift(repo: Path, cfg, it, res, *, write: bool) -> dict:
+    """What a failed run ``res`` of item ``it`` does about its failing ruff hooks: with ``write``
+    and `[ci].ruff_autofix`, correct the item's own files in its worktree; else say how to. Either
+    way a line in ``res.output`` (what the log keeps) names the files. Returns what the run's data
+    says of it."""
+    ruff = failing_ruff(res.checks)
+    if not ruff or it is None or not getattr(it, "worktree", ""):
+        return {}
+    root = W.load_path(repo, it.worktree)
+    if not root.is_dir():
+        return {}
+    # Own edits only (three-dot, B-autoformat-stages-outside-lease) AND within the item's
+    # lease globs: a file ``sha`` edited outside its declared globs must not be reformatted.
+    changed = changed_python(repo, res.sha, res.merged_with, own=True)
+    files = _safe_files(root, [f for f in changed if any(match(f, g) for g in it.globs)])
+    if not files:
+        return {}
+    data: dict = {}
+    if not (write and cfg.ci.ruff_autofix):
+        run, names = shlex.join(ruff_bin(root) or ["ruff"]), shlex.join(files)
+        # no path: it may be redacted in a record. On another branch the line stops before it writes
+        here = f'[ "$(git branch --show-current)" = {shlex.quote(it.branch)} ]'
+        line = (
+            f"ci changed no file. In the worktree of {it.id}, run this and commit: {here} && "
+            f'cd "$(git rev-parse --show-toplevel)" && '
+            f"{run} check --fix --exit-zero -- {names} && {run} format -- {names}"
+        )
+    elif why := (got := auto_fix(root, files)).get("unavailable"):
+        data["corrections_unavailable"] = why
+        line = f"ci changed no file: {why}"
+    else:
+        data["corrections"] = {"ruff": ruff, **got}
+        wrote = sorted({*got["fixed"], *got["reformatted"]})
+        line = (
+            f"ci CHANGED {len(wrote)} file(s) in {it.worktree}: {', '.join(wrote)}. Commit them and run "
+            "ci again ([ci].ruff_autofix = false: never)"
+            if wrote
+            else "ci changed no file: ruff cannot correct this by itself"
+        )
+    data["ruff_line"] = f"ruff: {line}"
+    res.output = f"{res.output.rstrip()}\n\n{data['ruff_line']}\n"
+    return data

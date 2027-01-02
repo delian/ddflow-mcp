@@ -413,6 +413,10 @@ An umbrella is never offered as ready (its children are), and cannot complete wh
 descendant at any depth is unfinished. An *abandoned* child counts as settled, so a
 sub-task you decide against does not hold its parent open forever.
 
+An item tagged `operator-gated` is the exception: its own run is its work, so finished
+sub-tasks neither complete it nor offer to. It stays blocked until the operator gives the
+go-ahead (`ddflow claim <id> --approval request`), and then completes on its own gates.
+
 **Restarting an abandoned item.** `abandon` records that work will not resume, and there is no
 separate reopen verb: the item is taken up again by claiming it. `ddflow claim <id>` on an
 abandoned item restarts it (a DONE item is refused without `--force`; an abandoned one is not).
@@ -458,7 +462,10 @@ ddflow job end J3f2 --note "loss 0.12, ckpt in out/"         # refused while it 
 A launched job runs in the item's worktree, in a session of its own and, where systemd
 can run one, in a transient systemd user scope of its own (`[lanes].job_unit`; see "What a
 detached job survives" below), and appends its exit code to its log so a run nobody watched
-still says how it ended. Liveness is computed, not
+still says how it ended. The same command for the same item, run again while the first job
+still runs (or within a minute of its start, once it exited 0), starts nothing and answers with
+the first job: a caller told that its call failed cannot start the work twice. Ask for a second
+copy with `--again` (MCP `again: true`). Liveness is computed, not
 stored: a zombie is not alive, and a reused pid is caught by the process start time.
 `ddflow job add --pid` registers a process started some other way. Every `brief` lists
 jobs not yet recorded as ended — "WAIT, do not start it again" for a running one. Running
@@ -1513,6 +1520,10 @@ part that matters.
   next `pre-commit install` would discard the edit): it advises a `repo: local` hook in
   `.pre-commit-config.yaml` (`ddflow precommit` proposes it), says nothing needs installing
   when the framework already runs ddflow's check, and `--force` replaces the generated hook.
+* **A merge lands over uncommitted files that already say what it writes** (B9fb87286df). When every
+  uncommitted file in its way is the same as the merge result, content, mode and staged version,
+  `ddflow merge` lands and names them; if the merge then fails they are put back as they were. One that
+  differs stops it, untouched and named: whoever made that change lands it first.
 * **Hooks say which ddflow wrote them.** A git hook, a Claude hook command and the
   frozen-files block `onboard` adds to `.pre-commit-config.yaml` are each a stamped
   region (`# ddflow:begin hooks/pre-commit ddflow=<version> fmt=<level> sha=<digest>` ...
@@ -1521,9 +1532,14 @@ part that matters.
   refuses (`upgrade ddflow to >= X`) to rewrite one a newer format level wrote, and a region
   you edited by hand is copied to `.ddflow/backups/` first. A git hook written before the stamp
   (it carries only the `# DDFLOW-HOOK v1` line, which the region keeps for older ddflow
-  versions) is still ddflow's and, as it always was, is replaced whole (lines you added to
-  one are not kept; add them after upgrading). `hooks uninstall` removes the
-  region and leaves your own lines.
+  versions) is copied to `.ddflow/backups/` first; then only the lines ddflow generated in it
+  are replaced by the region, and lines you added stay. Where such a hook has no line of
+  ddflow's that runs the check, the region goes below yours, and a failing last line of yours
+  still refuses the commit. One that cannot be copied, or has bytes that are not UTF-8, is
+  refused and left as it is. `hooks uninstall` removes the region, or from such an older hook
+  ddflow's lines in the same way, and leaves your own lines. Where they stand inside a command or
+  block of yours (`if ... then`, a loop, after `&&`) it leaves the hook as it is and says so, as only
+  you know what belongs there instead.
 * **Hooks find ddflow when they run, and fail open.** The git hooks and the Claude
   hook commands record the launcher that installed them, but try it only first: if that
   script or interpreter no longer exists or is no longer executable (a deleted venv, an uninstalled tool, a removed

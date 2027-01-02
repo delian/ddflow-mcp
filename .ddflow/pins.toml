@@ -87,6 +87,6 @@ regen = ["{python}", "-m", "ddflow.surfaces.delegate_table", "README.md", "--for
 
 [[pin]]
 name = "default-toml"
-files = ["ddflow/templates/default.toml"]
+files = ["ddflow/templates/default.d/"]
 check = ["{python}", "-m", "ddflow.views.default_toml", "--check"]
 regen = ["{python}", "-m", "ddflow.views.default_toml"]

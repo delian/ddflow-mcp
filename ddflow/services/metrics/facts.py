@@ -26,6 +26,8 @@ OUTCOMES = ("passed", "failed", "skipped", "unavailable", "partial")
 LEASE_KINDS = frozenset(
     {"lease.acquired", "lease.released", "lease.expired", "item.abandoned", "item.completed"}
 )
+#: What a forecast reads: when items were filed, claimed and done, and what they waited for.
+SPAN_KINDS = LEASE_KINDS | {"task.added", "phase.added", "lease.waiting"}
 #: A redaction marker left where a gate id belongs: the current `[REDACTED]` / `[REDACTED:key-N]`
 #: forms and the legacy `[REDACTED:redaction-failed]` a redaction failure once wrote in place
 #: of the gate (bug Befd5e5baa3). Its hyphen puts the legacy kind outside `core.digest.MARKER`'s
@@ -125,9 +127,17 @@ def _finding(at: float, ev: Event) -> Finding:
     )
 
 
+def _span(facts: Facts, item: str) -> Span:
+    """The span of ``item``, made only the first time it is met."""
+    span = facts.spans.get(item)
+    if span is None:
+        span = facts.spans[item] = Span(item)
+    return span
+
+
 def _absorb(facts: Facts, at: float, ev: Event, held: dict[str, Lease]) -> None:
     kind, d = ev.kind, ev.data if isinstance(ev.data, dict) else {}
-    span = facts.spans.setdefault(ev.subject, Span(ev.subject))
+    span = _span(facts, ev.subject)
     if kind in ("task.added", "phase.added"):
         span.added_at = span.added_at if span.added_at is not None else at
     elif kind in LEASE_KINDS:
@@ -190,3 +200,12 @@ def collect(
     for lease in held.values():
         lease.end = now
     return facts
+
+
+def collect_spans(
+    events: Sequence[Event], state: State, now: float | None = None, cfg: Config | None = None
+) -> Facts:
+    """`collect` from the few kinds a forecast needs (`SPAN_KINDS`): the spans of every filed or claimed
+    item, the leases and the waits, and none of the gate, review, merge or agent facts. On a long log
+    most events are of other kinds, and their times are not even read (Bcad31cca5f)."""
+    return collect([e for e in events if e.kind in SPAN_KINDS], state, now, cfg)

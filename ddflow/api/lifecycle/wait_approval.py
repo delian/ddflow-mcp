@@ -10,6 +10,7 @@ helpers and `_wait_approval` / `_wait_job` HERE; this module imports nothing bac
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Any
 
@@ -87,11 +88,22 @@ def _keep_alive(log, cfg, st):
     return paced
 
 
+def _timed_load(repo: Path, agent: str, timer, began: float | None):
+    """``(log, cfg, st)`` as `_load` gives them, how long that took, and when the wait began: at
+    ``began``, else now, before the load. On a long log it takes longer than many a wait."""
+    before = timer.monotonic()
+    loaded = _load(repo, agent)
+    return loaded, timer.monotonic() - before, before if began is None else began
+
+
 def _poll(
-    log, deadline: float, poll: float, keep_alive, repo: Path, agent: str, timer, wake_check=None
-):
+    held, cost: float, deadline: float, poll: float, keep_alive, repo: Path, agent: str, timer,
+    wake_check=None,
+):  # fmt: skip
     """Yield a FRESH ``(cfg, st)`` each time the event log changes or the re-check cadence
-    is up, until the deadline passes. Exhaustion means the caller should stop: either the
+    is up, until the deadline passes. A load that cannot end by then is not begun
+    (B-wait-outlasts-its-timeout): what ``held``, the last load, says NOW is judged again, since a
+    job can end and a lease run out without an event. ``cost``: how long the last load took. Exhaustion means the caller should stop: either the
     deadline passed or ``wake_check`` (run EVERY cycle, unthrottled) turned truthy.
 
     Shared by the item wait and the approval wait: the sleep-keepalive-fingerprint-reload
@@ -109,12 +121,15 @@ def _poll(
         if wake_check is not None and wake_check():
             return
         # Fingerprint BEFORE the read, never after: see `EventLog.mark`.
-        ext = log.mark(clock=False)
+        ext = held[0].mark(clock=False)
         if ext == seen and timer.monotonic() - checked < WT.RECHECK_S:
             continue
-        seen, checked = ext, timer.monotonic()
-        log, cfg, st = _load(repo, agent)
-        yield cfg, st
+        if timer.monotonic() + cost > deadline:
+            yield held[1:]
+            continue
+        seen = ext
+        held, cost, checked = _timed_load(repo, agent, timer, None)
+        yield held[1:]
 
 
 def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
@@ -225,6 +240,18 @@ def _approval_outcome(
     )
 
 
+@contextlib.contextmanager
+def _registered(repo: Path, me: str, why: str, left_s: float):
+    """``me`` is in the wait register while it waits for the answer (Bfa891f2908), so that nobody
+    takes it for a lane that is gone or that nothing wakes. It waits for no item: it holds no place
+    in a line, and no holder is told of it."""
+    w = WT.register(repo, WT.Waiter(me, reason=why, until=CLOCK.wall() + max(0.0, left_s)))
+    try:
+        yield
+    finally:
+        WT.unregister(w)
+
+
 def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
     repo: Path,
     approval: str,
@@ -238,6 +265,7 @@ def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
     max_s: float | None,
     agent: str,
     on_progress,
+    began: float | None = None,
 ) -> O.Outcome:
     """Block the caller (a lane) until ``approval`` is answered, renewing its own leases all
     the while. Ready when the answer is ``approved`` (re-run the gated command with
@@ -268,7 +296,8 @@ def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
             "token: give one",
             **empty_v({"status": "blocked", "ready": [], "waiting_on": [], "blocked": []}),
         )
-    log, cfg, st = _load(repo, agent)
+    held, cost, started = _timed_load(repo, agent, CLOCK, began)
+    log, cfg, st = held
     timeout, _capped = _bounded(timeout_s, max_s, _call_cap(cfg))
     poll = WT.POLL_S if poll_s is None else float(poll_s)
     if timeout < 0 or poll <= 0:
@@ -309,19 +338,19 @@ def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
     if v["status"] != "blocked" or timeout == 0:
         return result(v, 0.0, [])
 
-    started = CLOCK.monotonic()
     deadline = started + timeout
     say(f"waiting (up to {round(timeout)}s): {v['why']}")
     # The lane's OWN leases stay alive while it waits on its approval (the same keepalive
     # the item-wait uses): hours of waiting must not lapse the very claim the answer is for.
     keep_alive = _keep_alive(log, cfg, st)
-    for _cfg, st in _poll(log, deadline, poll, keep_alive, repo, agent, CLOCK):
-        was = v
-        v = judge(st)
-        if v["status"] != "blocked":
-            return result(v, CLOCK.monotonic() - started, [f"{approval}: {v['status']}"])
-        if v["why"] != was["why"]:
-            say(f"still waiting: {v['why']}")
+    with _registered(repo, me, v["why"], deadline - CLOCK.monotonic()):
+        for _cfg, st in _poll(held, cost, deadline, poll, keep_alive, repo, agent, CLOCK):
+            was = v
+            v = judge(st)
+            if v["status"] != "blocked":
+                return result(v, CLOCK.monotonic() - started, [f"{approval}: {v['status']}"])
+            if v["why"] != was["why"]:
+                say(f"still waiting: {v['why']}")
     return result(v, CLOCK.monotonic() - started, [])  # the deadline passed still pending
 
 
@@ -458,6 +487,7 @@ def _wait_job(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
     max_s: float | None,
     agent: str,
     on_progress,
+    began: float | None = None,
 ) -> O.Outcome:
     """Block the caller (a lane) until ``job`` (a detached review's run handle, or any other
     recorded job) is over, renewing its own leases all the while. A review of an item is ready
@@ -490,7 +520,8 @@ def _wait_job(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
             "job is what to wait on instead of an item, phase, globs, lease or token: give one",
             **empty_v({"status": "blocked", "ready": [], "waiting_on": [], "blocked": []}),
         )
-    log, cfg, st = _load(repo, agent)
+    held, cost, started = _timed_load(repo, agent, CLOCK, began)
+    log, cfg, st = held
     timeout, _capped = _bounded(timeout_s, max_s, _call_cap(cfg))
     poll = WT.POLL_S if poll_s is None else float(poll_s)
     if timeout < 0 or poll <= 0:
@@ -521,13 +552,12 @@ def _wait_job(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
     if v["status"] != "blocked" or timeout == 0:
         return result(v, 0.0, [])
 
-    started = CLOCK.monotonic()
     deadline = started + timeout
     say(f"waiting (up to {round(timeout)}s): {v['why']}")
     # The lane's OWN leases stay alive while it waits on its review (the same keepalive
     # the item-wait uses): hours of waiting must not lapse the very claim the round covers.
     keep_alive = _keep_alive(log, cfg, st)
-    for _cfg, st in _poll(log, deadline, poll, keep_alive, repo, agent, CLOCK):
+    for _cfg, st in _poll(held, cost, deadline, poll, keep_alive, repo, agent, CLOCK):
         was = v
         v = _judge_job(st, job, CLOCK.wall())
         if v["status"] != "blocked":

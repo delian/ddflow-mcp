@@ -358,6 +358,7 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
+    "tests_not_counted": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -982,7 +983,8 @@
   "payload": [
    "applicable",
    "project_wide",
-   "path_matching"
+   "path_matching",
+   "left_out"
   ],
   "output_schema": {
    "type": "object",
@@ -993,6 +995,7 @@
     "applicable": {},
     "project_wide": {},
     "path_matching": {},
+    "left_out": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -2034,7 +2037,8 @@
    "id",
    "pid",
    "log",
-   "cwd"
+   "cwd",
+   "already"
   ],
   "output_schema": {
    "type": "object",
@@ -2046,6 +2050,7 @@
     "pid": {},
     "log": {},
     "cwd": {},
+    "already": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -4399,7 +4404,7 @@
  },
  "ddflow_sync": {
   "command": "sync",
-  "schema": "sync@1",
+  "schema": "sync@2",
   "shape": "object",
   "payload": [
    "item",
@@ -4412,8 +4417,10 @@
    "dirty",
    "detail",
    "aborted",
-   "kept_stash",
-   "stash_note",
+   "kept_copy",
+   "kept_files",
+   "merged_files",
+   "left_over",
    "gates_valid",
    "gates_stale",
    "gates_unverified",
@@ -4424,7 +4431,7 @@
    "type": "object",
    "properties": {
     "schema": {
-     "const": "sync@1"
+     "const": "sync@2"
     },
     "item": {},
     "base": {},
@@ -4436,8 +4443,10 @@
     "dirty": {},
     "detail": {},
     "aborted": {},
-    "kept_stash": {},
-    "stash_note": {},
+    "kept_copy": {},
+    "kept_files": {},
+    "merged_files": {},
+    "left_over": {},
     "gates_valid": {},
     "gates_stale": {},
     "gates_unverified": {},

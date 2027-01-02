@@ -1,4 +1,8 @@
-"""Split from `harness` to keep each module under the size ratchet; `harness` re-exports these names."""
+"""Split from `harness` to keep each module under the size ratchet; `harness` re-exports these names.
+
+The last part says why `attest` found no answer (B5160f899f9): what was read, and what would count. It says
+whether an answer naming the request's id is there under another question text (the payload was altered), or
+that a tier-3 act takes only a typed answer. It records nothing."""
 
 from __future__ import annotations
 
@@ -12,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import env as ENV
+from ...adapters import fs
 from ...adapters import platform as PLATFORM
 from ...config import Config
 from ...core import clock
@@ -73,6 +78,20 @@ class Attested:
     answer: str
     at: str
     file: str
+    #: The labels beside which it was given: () when there were none, None when what the person was
+    #: shown is no plain choice of one. They tell a picked label from the person's own words.
+    offered: tuple[str, ...] | None = ()
+
+
+def offered_labels(question: Any) -> tuple[str, ...] | None:
+    """The labels a question tool was called with for one ``question`` (`Attested.offered`)."""
+    if not isinstance(question, dict) or question.get("multiSelect") or question.get("multiple"):
+        return None
+    options = question.get("options", [])
+    if not isinstance(options, list):
+        return None
+    found = [o.get("label") if isinstance(o, dict) else o for o in options]
+    return tuple(found) if all(isinstance(x, str) for x in found) else None
 
 
 @dataclass
@@ -121,21 +140,26 @@ def _stat_now(path: str) -> tuple[int, int]:
 
 def _kilo_answer(state: Any, question: str) -> str:
     """The answer text a completed Kilo `question` part holds for exactly ``question``, or ""."""
+    return _kilo_reply(state, question)[0]
+
+
+def _kilo_reply(state: Any, question: str) -> tuple[str, tuple[str, ...] | None]:
+    """`_kilo_answer`, and the labels beside it."""
     if not isinstance(state, dict) or state.get("status") != "completed":
-        return ""
+        return "", None
     _input = state.get("input")
     _meta = state.get("metadata")
     if not isinstance(_input, dict) or not isinstance(_meta, dict):
-        return ""  # a ``question`` part whose input/metadata is not a dict holds no answer
+        return "", None  # a ``question`` part whose input/metadata is not a dict holds no answer
     questions = _input.get("questions")
     answers = _meta.get("answers")
     if not isinstance(questions, list) or not isinstance(answers, list):
-        return ""
+        return "", None
     for i, q in enumerate(questions):
         if isinstance(q, dict) and q.get("question") == question:
             ans = answers[i] if i < len(answers) else None
-            return ans[0] if isinstance(ans, list) and len(ans) == 1 else ""
-    return ""
+            return (ans[0] if isinstance(ans, list) and len(ans) == 1 else ""), offered_labels(q)
+    return "", None
 
 
 def _kilo_question_parts(path: str) -> tuple[tuple[Any, ...], ...]:
@@ -195,9 +219,10 @@ def scan_kilo(path: Path, question: str, marker: str, since: float) -> list[Atte
             data = json.loads(raw)
         except ValueError:
             continue
-        ans = _kilo_answer(data.get("state"), question)
+        ans, offered = _kilo_reply(data.get("state"), question)
         if ans:
-            found.append(Attested(f"kilo:{pid}", ans, clock.iso_at(created / 1000), str(path)))
+            at = clock.iso_at(created / 1000)
+            found.append(Attested(f"kilo:{pid}", ans, at, str(path), offered))
     return found
 
 
@@ -243,3 +268,65 @@ def _reply_owner(source: str, namespace: str, exact: bool, cfg: Config | None) -
         return holder
     named = next((h for h in harnessreg.load() if h.id == namespace and h.transcripts), None)
     return None if holder is not None and named and holder.id != named.id else named
+
+
+@dataclass(frozen=True)
+class Transcripts:
+    """What `harness` searched for one request."""
+
+    surfaced: str  #: the question text the payload puts to the person
+    since: float  #: when the request was filed
+    asked: list[str]  #: the questions with an accepted answer in the JSONL transcripts
+    dbs: list[Path]  #: the Kilo stores
+    places: list[str]  #: every directory and store read
+    candidates: list[Path]  #: every configured or default place a store may be
+
+
+def _kilo_asked(found: Transcripts) -> list[str]:
+    """The questions with an accepted answer in the Kilo stores, since the request."""
+    asked: list[str] = []
+    for db in found.dbs:
+        for _pid, created, raw in _kilo_question_parts(str(db)):
+            if not isinstance(created, (int, float)) or created < found.since * 1000:
+                continue
+            try:
+                state = json.loads(raw).get("state")
+                questions = state["input"]["questions"]
+                texts = [q["question"] for q in questions]
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue  # not a question part with answers: nothing to say about it
+            asked += [t for t in texts if isinstance(t, str) and _kilo_answer(state, t)]
+    return asked
+
+
+def _unread(found: Transcripts) -> list[str]:
+    """The places whose absence of an answer proves nothing: a file that cannot be opened (so
+    discovery could not tell it is a store), or a store whose parts cannot be queried (locked,
+    another schema: it reads as no rows)."""
+    bad = [str(path) for path in found.candidates if fs.is_unopenable_file(path)]
+    bad += [str(d) for d in found.dbs if not kilo_readable(d)]
+    return list(dict.fromkeys(bad))
+
+
+def unmatched(cfg: Config, row: dict[str, Any], found: Transcripts, level: int) -> str:
+    """The sentence after "nothing to attest yet: " for ``row``; ``level`` is the harness's."""
+    ask_id = row["id"]
+    where = ", ".join(found.places) or "no directory ([approvals].transcript_dirs is empty)"
+    if unread := _unread(found):
+        where += f" (could not read {', '.join(unread)}: an answer there cannot be ruled out)"
+    if row.get("min_level", 0) > level:  # an AskUserQuestion answer never counts for this act
+        return (
+            f"no typed answer to {ask_id} in the transcripts under {where}: the person types "
+            f"`approve {ask_id} <first {cfg.approvals.min_digest_chars}+ digest characters>` "
+            "(or `deny ...`) in their own chat; an AskUserQuestion answer does not count"
+        )
+    asked = [*found.asked, *_kilo_asked(found)]
+    said = (
+        f"an answer naming {ask_id} is there, but its question text did not match the payload"
+        if any(ask_id in q and q != found.surfaced for q in asked)
+        else f"no answer to {ask_id} matching the payload's question text"
+    )
+    return (
+        f"{said}, in the transcripts under {where}: show the person what `ddflow approvals ask "
+        f"{ask_id}` returns, unaltered, first"
+    )

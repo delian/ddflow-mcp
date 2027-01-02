@@ -42,6 +42,36 @@ def cut_reason(scope: Mapping[str, Any]) -> str:
     )
 
 
+def unchosen_reason(scope: Mapping[str, Any]) -> str:
+    """Why a run that chose no test for its change is no ordinary partial ("" when it chose one). A
+    file the change reaches may have run all the same, with the checks that every change runs (the
+    guards, the whole-tree checks): it is counted. This comes first: the report keeps the first `[session].report_note_chars`."""
+    why = str(scope.get("unchosen") or "")
+    if not why:
+        return ""
+    reached, left = int(scope.get("reached") or 0), int(scope.get("cut") or 0)
+    return (
+        f"NO TEST WAS CHOSEN FOR THIS CHANGE: of {reached} test file(s) it reaches, {left} did not "
+        f"run and {reached - left} ran with the checks every change runs, because {why}. Whether the change works, the "
+        f"scheduled whole-suite run has to show ([ci].full_suite_interval_s); {GO_ON}"
+    )
+
+
+def narrowed_reason(scope: Mapping[str, Any]) -> str:
+    """What a run says whose tests are a choice among many more ("" for any other): it judged a
+    part, and the whole suite judges the change."""
+    why = str(scope.get("narrowed") or "")
+    if not why:
+        return ""
+    return (
+        f"ONLY PART OF WHAT THIS CHANGE CAN BREAK WAS RUN: {int(scope.get('selected') or 0)} test "
+        f"file(s) chosen, {int(scope.get('cut') or 0)} of the {int(scope.get('reached') or 0)} it "
+        f"reaches not run, because {why}. Chosen first are the changed and declared tests, then "
+        "those that failed most often before. The scheduled whole-suite run judges the rest "
+        f"([ci].full_suite_interval_s); {GO_ON}"
+    )
+
+
 def is_deferred(scope: Mapping[str, Any] | None) -> bool:
     """Whether a run's scope evidence says its whole suite was left to the scheduled run."""
     return isinstance(scope, Mapping) and scope.get("deferred") is True
@@ -51,7 +81,10 @@ def settle_deferred(outcome: str, scope: Mapping[str, Any] | None) -> tuple[str,
     """``(outcome, reason)`` of a ci run: a pass of a deferred run is partial; a failure, an
     unavailable run and every ordinary run keep their outcome."""
     if outcome == "passed" and is_deferred(scope):
-        return "partial", cut_reason(scope or {}) or REASON
+        scope = scope or {}
+        return "partial", narrowed_reason(scope) or unchosen_reason(scope) or cut_reason(
+            scope
+        ) or REASON
     return outcome, ""
 
 

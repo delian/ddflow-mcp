@@ -158,6 +158,12 @@ would only meet the conflict at merge. The honest remedy is a short claim: claim
 are ready to edit, run the gates promptly, and do not sit on a lease waiting for a slow
 review (record `partial` and merge instead).
 
+**When a claim is slow.** A claim reads the event log once, goes on with that state, and takes in
+what others wrote since when it holds the lock. One that takes longer than `[log].lock_wait_notice_s`
+says where its time went, a refused one too: the seconds of each step (`load`, `guards` with the age
+check of the task, `lease`, `worktree`, `answer`), how long it waited for the events lock, and how
+often the log was read again because others wrote meanwhile (`took` under `--json`).
+
 **When two clones disagree.** A merge can bring in a rival definition of one id (two
 clones added it) or two claims on one item whose windows overlapped. ddflow records the
 contest instead of letting the later event silently win: `show` prints a `CONTESTED` block
@@ -309,6 +315,9 @@ gone but still recorded only writes the record.
 A rename needs one filesystem. `[worktree].salvage_dir` (default `.ddflow/local/salvage`) names
 the directory; when the worktrees, the repository and it are not on one filesystem the tree
 stays exactly where it is and the refusal names the knob. Nothing is copied instead.
+`ddflow sync --keep-local` does copy when the directory is on another filesystem than the
+worktree, and then it can lose what another program writes to a file in the instant before the
+original is removed. With the default directory it moves the files themselves and loses nothing.
 
 **How long salvage is kept.** Every `ddflow cleanup` lists the salvage folders with their age.
 `ddflow cleanup --apply` removes a folder older than `[worktree].salvage_keep_days` (default 30)

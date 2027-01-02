@@ -129,6 +129,10 @@ class Reviewer:
     #: waves, 1 301-1 465 s against 1 122 s in one (bug B289bf87e8d). A positive value is
     #: a cap, for a server with few slots whose queued requests would time out waiting.
     max_concurrency: int = 0
+    #: Up to this many cut-off chunks are halved once whatever was answered; above it
+    #: `[review].retry_min_answered` decides. 8 rests on little: 3 stopped rounds (2, 5, 21
+    #: lost), 18 halved chunks of ONE model, all answered (Bcdd1c57842)
+    halve_up_to: int = 8
     system_prompt_path: str = ""
     #: Text added to the reviewer's instructions under "Project-specific rules" -- what
     #: this project's reviewer should and should not report -- without replacing the
@@ -143,7 +147,7 @@ class Reviewer:
     #: failing probe makes the reviewer unavailable, with the reason, before anything is sent
     #: and in a lane's gate preflight (Bca2a2be7be). "" (default): no probe; no login is read.
     login_probe: str = ""
-    #: How long the login probe may run, in the review and in the lane preflight alike.
+    #: How long the login probe may run, in a review and in the lane preflight alike.
     login_probe_timeout_s: float = 20.0
     #: How old the last reading probe (`echo_probe`) may be before a review makes a new one, of
     #: ``read_probe_tries`` requests. 0: only `ddflow reviewers test` makes one.
@@ -156,7 +160,7 @@ class Reviewer:
     #: same-family one whatever their priorities, and priority only orders reviewers of
     #: the same tier, config order breaking ties. A higher-priority reviewer a quota wall
     #: marked degraded is shed until `[review].degraded_cooldown_s` is over. Tuning it never
-    #: re-approves an entry (reviewer_trust.IDENTITY names the fields that change WHO reviews).
+    #: re-approves an entry (reviewer_trust.IDENTITY: the fields that change WHO reviews).
     priority: int = 100
 
     def resolved_family(self) -> str:

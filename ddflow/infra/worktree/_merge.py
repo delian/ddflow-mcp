@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from ...config import Config
 from .. import fsio
 from .. import git as G
 from .. import worktree as _W
+from . import _inway as WAY
 from . import _mergeleft as LEFT
 from ._locate import Worktree, _ignore_inside, list_worktrees, repo_root, scratch_tree
 from ._merge_provenance import (
@@ -142,7 +144,8 @@ def _merge_into(
             attempted=False,
         )
     if where is not None:
-        return _merge_at(root, cfg, source, message, base_sha)
+        land = partial(_merge_at, root, cfg, source, message, base_sha)
+        return WAY.over_same(root, source, land(), land)
     wt_root.mkdir(parents=True, exist_ok=True)
     _ignore_inside(root, wt_root)
     with scratch_tree(root, target, prefix=_throwaway_prefix(target), under=wt_root) as s:
@@ -492,6 +495,7 @@ def _merge_here(
         args += ["--no-ff", "--no-commit"]
     args += ["-m", message, source]
     refusal, was_merging = _premerge(tree, expected_start)
+    refusal = refusal or WAY.refusal(tree, source)
     if refusal is not None:
         return refusal
     start = expected_start or head_sha(tree)

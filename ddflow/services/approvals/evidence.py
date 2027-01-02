@@ -26,6 +26,8 @@ CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069
 
 Flat = Callable[[Any], str]
 
+AGENT_REASON = "agent's reason (untrusted, not part of the approval): "
+
 
 def clip(one: str, limit: int, where: str = "ddflow approvals show") -> tuple[str, str]:
     """``(kept, marker)`` of an already flat value: when it is longer than ``limit`` it is cut at
@@ -56,6 +58,21 @@ def untrusted(reason: str, limit: int) -> str:
     kept, marker = clip(flat, limit)
     quoted = '"' + kept.replace("\\", "\\\\").replace('"', '\\"') + '"'
     return f"{quoted} {marker}" if marker else quoted
+
+
+def full_reason(text: str, reason: str) -> str:
+    """Replace the request's clipped agent-reason line with its whole recorded reason.
+
+    The bounded text remains what a pending-question surface relays. ``approvals show`` is the
+    full view named by the clip marker, so it renders the same untrusted value without that cap.
+    Legacy asks have no separately recorded reason and their text is left untouched.
+    """
+    marker = "\n  " + AGENT_REASON
+    head, found, rest = text.rpartition(marker)
+    if not found or not reason:
+        return text
+    _clipped, newline, below = rest.partition("\n")  # what a standing rule adds stays
+    return head + found + untrusted(reason, max(len(reason), 1)) + newline + below
 
 
 def _flat(text: str, limit: int, where: str = "ddflow approvals show") -> str:

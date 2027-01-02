@@ -83,7 +83,7 @@ def test_a_documents_pipeline_gains_reader_gates_only_when_opted_in(repo):
 
 
 def test_every_shipped_statement_of_the_default_says_python():
-    template = tomllib.loads((ROOT / "ddflow/templates/default.toml").read_text())
+    template = tomllib.loads((ROOT / "ddflow/templates/default.d/gates.toml").read_text())
     assert template["gates"]["inert_change_tier"] == "python"
     note = ROOT / "ddflow/templates/upgrade/unreleased/knob_added.gates.inert_change_tier.toml"
     assert tomllib.loads(note.read_text())["change"][0]["new"] == '"python"'

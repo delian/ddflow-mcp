@@ -1,0 +1,6 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[constellation]
+manifest = ".ddflow/constellation.toml"
+default_name = "default"
+default_trust = "external"
+max_members = 100

@@ -73,7 +73,7 @@ def show_unused(args: argparse.Namespace) -> int:
         p: t
         for p, t in package.items()
         if p.endswith((".toml", ".json", ".sh", ".yaml", ".yml"))
-        and "templates/default.toml" not in p
+        and "templates/default.d/" not in p
         and "templates/upgrade/" not in p
     }
     outside = {

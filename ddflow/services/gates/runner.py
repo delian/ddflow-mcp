@@ -7,7 +7,7 @@ import re
 import shlex
 import signal
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -22,7 +22,6 @@ from .. import cmdrunner
 from .. import durations as DU
 from .. import hostline as HL
 from .. import inflight as INF
-from .. import logblobs as LB
 from .. import resultcache as RC
 from .. import suitelock as SL
 from .. import tree_bin as TB
@@ -31,8 +30,7 @@ from ..ci_marker import failed_checks, parse_marker, parse_run, parse_wait
 from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env, env_evidence
 from ..testrunner import activate
-from .branch_held import hold_ci_run
-from .deferred_outcome import settle_deferred
+from .branch_held import hold_ci_run, hold_tree, tree_at_start
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
@@ -41,7 +39,7 @@ from .regression_env import isolate_regression_code_roots
 from .scoped import ScopeRefused, run_contained
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
 from .test_durations import capture_test_durations  # noqa: F401
-from .testcmd import suggested_test_command, summary_lines
+from .testcmd import _count_tests, suggested_test_command, summary_lines
 
 #: Where `gate run` keeps each run's full output, under the primary's `.ddflow/`.
 #: Machine-local: the directory ignores itself, so no project's .gitignore has to know.
@@ -313,7 +311,7 @@ def _with_ci_caller_argv(
     return command[:at] + f" --agent={shlex.quote(caller)}" + command[at:]
 
 
-def run_command_gate(
+def run_command_gate(  # noqa: PLR0913 -- one keyword per facet of a run
     gdef: GateDef,
     cwd: Path,
     *,
@@ -325,11 +323,12 @@ def run_command_gate(
     log_host: str = "",
     nested_caller: str = "",
     cfg: Any = None,
+    work: Sequence[str] = (),
 ) -> tuple[str, dict[str, Any]]:
     """Execute a command gate, returning its outcome and evidence. ``keep_output`` retains
     the whole output behind its digest and ``log_host`` names the machine holding that local
     log. A command that ran and failed is ``failed``; one that could not run is
-    ``unavailable``, never a pass.
+    ``unavailable``, never a pass. ``work``: the item's globs, for `hold_tree`.
     """
     activate(cfg)  # no config: the previous gate's failure_regex must not linger in this context
     if not gdef.is_command_gate:
@@ -342,9 +341,8 @@ def run_command_gate(
         return "unavailable", {"reason": f"working directory {cwd} does not exist"}
 
     conf = cfg if cfg is not None else Config.load(cwd)
-    rc_key = RC.key(
-        gdef.id, f"{gdef.command}\0timeout={gdef.timeout_s}", cwd, conf
-    )  # a shorter limit may fail
+    said = "".join((f"{gdef.command}\0timeout={gdef.timeout_s}", *(f"\0{g}" for g in work)))
+    rc_key = RC.key(gdef.id, said, cwd, conf)  # a shorter limit, or other globs, may judge it so
     if (hit := RC.lookup(cwd, rc_key, conf)) is not None:  # same tree, command, environment
         return hit["outcome"], {
             **RC.hit_evidence(hit, rc_key or ""),
@@ -373,8 +371,9 @@ def run_command_gate(
             )
         )
         outcome, ev = _run_command_gate_uncached(
-            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key
-        )
+            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key,
+            work,
+        )  # fmt: skip
         ticket.publish(outcome, ev)  # the waiters take it, a failure included
         return outcome, ev
 
@@ -393,8 +392,8 @@ def _keep_output_log(
         ev["output_log_error"] = str(exc)[:200]
 
 
-def _run_command_gate_uncached(
-    gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key
+def _run_command_gate_uncached(  # noqa: PLR0913, PLR0917 -- `run_command_gate`, handed on
+    gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key, work
 ):
     """The run itself (after the cache and the in-flight registry said nothing could be taken)."""
     # Same-second, same-size edits can leave valid-looking stale bytecode. Writing no cache
@@ -403,6 +402,7 @@ def _run_command_gate_uncached(
     # override the ambient shell but yield to the gate's deliberate env override. Installers
     # may record the prefix; an empty gate override accepts the stale-cache hazard.
     head = W.rev(cwd, "HEAD") or ""  # before the command can move it
+    started = tree_at_start(cwd, head)  # before the command, or anyone, can edit it
     with fsio.scratch_dir("ddflow-pyc-", ignore_cleanup_errors=True) as no_cache:
         full_env = {
             **child_env(conf),  # minus the caller's identity (`[gates].scrub_env`)
@@ -449,19 +449,19 @@ def _run_command_gate_uncached(
     ev.update(env_evidence(conf))  # secret-shaped variable NAMES seen or lost, never values
     _keep_output_log(ev, out, keep_output, log_host)
     outcome, why = verdict or classify_exit(gdef, p.code, out)
-    if gdef.id == "ci":  # a deferred run's pass awaits the scheduled whole-suite run
-        outcome, deferred_why = settle_deferred(str(outcome), LB.value(ev, "ci_scope"))
-        why = deferred_why or why
+    outcome, why = _count_tests(gdef, conf, cwd, out, ev, (outcome, why))
     if why:
         ev["reason"] = why
     if outcome == "failed":
         # Only a FAILURE is worth the git calls: a pass or an unavailable stands under drift.
         outcome = _account_for_drift(gdef, cwd, p.code, out, ev)
     outcome = hold_ci_run(cwd, head, outcome, ev)  # Bci-tested-base: before the cache keeps it
+    hold_tree(cwd, started, ev, work)  # likewise: name the tree it tested
     _keep_cut_failing_ids(gdef, cwd, out, ev)
     if rc_key:
         ev["cache_key"] = rc_key[:16]  # which code, command and environment this result is about
-    RC.store(cwd, rc_key, outcome, ev, conf)  # only passed and failed are kept
+    if "changed_during_run" not in ev:  # a re-run must run: a kept one would repeat the refusal
+        RC.store(cwd, rc_key, outcome, ev, conf)  # only passed and failed are kept
     return outcome, ev
 
 

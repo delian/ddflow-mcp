@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "adopt-plan-writes-nothing"
+why = "`ddflow adopt --plan` without `--refresh-docs` ignored the flag and performed the whole adoption (bug Badopt-plan-writes)."
+effect = "`ddflow adopt --plan` without `--refresh-docs` is refused (exit 3) and writes nothing. `ddflow adopt --refresh-docs --plan` says that it is a plan instead of saying the docs were refreshed."
+impact = "breaking"

@@ -16,7 +16,9 @@ from ..infra import worktree as W
 from . import ledger as LG
 from . import report_closing as RC
 from . import report_gates as RG
+from .completion import changed_paths
 from .pipeline_diff import effective_pipeline
+from .two_models import one_model_on_risk
 
 
 def _title(*texts: str | None, cap: int) -> str:
@@ -185,6 +187,14 @@ def _landing(repo, cfg, it, led: dict[str, Any], gates: list[dict[str, Any]]) ->
     }
 
 
+def _holder(events, it) -> str:
+    """Who holds the item, else who held it last: its lease ends with the merge."""
+    if it.lease:
+        return it.lease.holder
+    held = (e for e in reversed(events) if e.kind == "lease.acquired" and e.subject == it.id)
+    return next((str(e.data.get("holder") or "") for e in held), "")
+
+
 def collect(
     repo, events, st: State, cfg, item_id: str, agent: str = "", *, local: bool = True
 ) -> dict[str, Any] | None:
@@ -196,7 +206,7 @@ def collect(
     if it is None or it.removed:
         return None
     led = LG.build(events, item_id) or {}
-    who = agent or led.get("completed_by", "") or (it.lease.holder if it.lease else "")
+    who = agent or led.get("completed_by", "") or _holder(events, it)
     pipeline = effective_pipeline(repo, cfg, it)
     rows = RG.rows(st, cfg, it, events, pipeline)
     landed = it.merged_sha or led.get("sha", "")
@@ -213,16 +223,18 @@ def collect(
     for r in rows:
         r["history"] = past.get(r["gate"], [])
     refused, unknown = RC.refused(repo, events, _window(events, item_id, who)[0], inside)
-    count = RC.commands(refused)
+    early = RC.refused_before(repo, events, st, item_id, who, inside)
     if not local:  # what goes into the log names their number, never the command lines
-        unknown = "; ".join(filter(None, [RC.number(refused), unknown]))
-        refused = [r for r in refused if not r.kept_here]
-        count = RC.commands(refused)
+        unknown = "; ".join(filter(None, [RC.number(refused, early), unknown]))
+        refused, early = ([r for r in rs if not r.kept_here] for rs in (refused, early))
+    count = RC.commands([*early, *refused])
     filed["matched"] = RC.matched(events, st, inside, sc.report_title_chars)
     filed["refused"], filed["refusals_unknown"] = count, unknown
     overrides = RG.overrides(it, led, tests, rows)
-    overrides += RC.approvals(st, item_id, inside) + RC.tell(refused)
+    overrides += RC.approvals(st, item_id, inside)
+    overrides += [f"{RC.BEFORE}: {said}" for said in RC.tell(early)] + RC.tell(refused)
     not_done = RG.not_done(it, led, rows, pipeline, tests) + RC.silent(rows)
+    not_done += one_model_on_risk(it, changed_paths(repo, it), cfg.review.risk_globs)
     not_done += RC.helpers_out(events, item_id, inside) + RC.not_settled(refused)
     follow = [f"{b['id']} (bug, open)" for b in filed["bugs"] if b["open"]]
     follow += [f"{t['id']} (task, open)" for t in filed["tasks"] if t["open"]]

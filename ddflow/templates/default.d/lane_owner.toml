@@ -1,0 +1,6 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[lane_owner]
+record_on_claim = true
+ttl_s = 5400
+fence = "refuse"
+sessions_dir = ""

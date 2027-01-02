@@ -225,13 +225,14 @@ def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout, monkeyp
     env = {"DDFLOW_CADENCE_MAX_MISSED": "6"}
 
     reads = Counter()
-    real_read = L.read_toml
+    real_read = L._layer_text  # every read of a layer, joined or file by file
 
     def counted(path):
-        reads[Path(path)] += 1
+        if Path(path).parent == d:  # not the project's own two files
+            reads[Path(path)] += 1
         return real_read(path)
 
-    monkeypatch.setattr(L, "read_toml", counted)
+    monkeypatch.setattr(L, "_layer_text", counted)
     real_packaged = _packaged.packaged
 
     # Fail-before control: disabling only the established decorator gives 5N reads.
@@ -386,3 +387,86 @@ def test_the_conflict_names_the_file_that_defined_the_table_not_one_that_only_he
     with pytest.raises(L.DropinError) as e:
         L.read_dropin_dir(tmp_path)
     assert "02.toml" in str(e.value) and "01.toml" not in str(e.value)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "says"),
+    [
+        ("lease.toml", "[lease]\nttl_s = = 1\n", "lease.toml"),
+        ("other.toml", "[lease]\nttl_s = 2\n", "other.toml"),
+        ("lease.toml", "<<<<<<< a\n[lease]\n=======\n>>>>>>> b\n", "lease.toml"),
+    ],
+    ids=["malformed", "table-twice", "conflict"],
+)
+def test_the_quick_read_of_all_files_still_names_the_one_at_fault(
+    tmp_path, layout, capsys, name, text, says
+):
+    d = tmp_path / "default.d"
+    _put(d, "agent.toml", '[agent]\nid = ""\n')
+    _put(d, "lease.toml", "[lease]\nttl_s = 1\n")
+    _put(d, name, text)
+    layout(tmp_path / "default.toml", d)
+    assert _packaged.packaged() == {}
+    assert says in capsys.readouterr().err
+
+
+def test_a_key_before_any_table_is_never_taken_into_the_file_before_it(tmp_path, layout):
+    d = tmp_path / "default.d"
+    _put(d, "a.toml", "[lease]\nttl_s = 7\n")
+    _put(d, "b.toml", "heartbeat_s = 9\n")
+    layout(tmp_path / "default.toml", d)
+    assert _packaged.packaged() == {"lease": {"ttl_s": 7}, "heartbeat_s": 9}
+
+
+@pytest.mark.parametrize(
+    "second",
+    ['[lease]\nttl_s = 7\nnote = """\n', '[lease]\nttl_s = 7\n"""\n[lease]\nheartbeat_s = 9\n'],
+    ids=["gone", "partly-back"],
+)
+def test_an_open_string_never_swallows_the_file_after_it(tmp_path, layout, capsys, second):
+    """Each file is bad TOML, and the two joined are good: the second would vanish in a string."""
+    d = tmp_path / "default.d"
+    _put(d, "agent.toml", '[agent]\nid = """open\n')
+    _put(d, "lease.toml", second)
+    layout(tmp_path / "default.toml", d)
+    assert _packaged.packaged() == {}
+    assert "agent.toml" in capsys.readouterr().err
+
+
+def test_a_file_that_is_no_text_is_named(tmp_path, layout, capsys):
+    d = tmp_path / "default.d"
+    _put(d, "agent.toml", '[agent]\nid = ""\n')
+    (d / "lease.toml").write_bytes(b'[lease]\nnote = "\xff"\n')
+    layout(tmp_path / "default.toml", d)
+    assert _packaged.packaged() == {}
+    assert "lease.toml" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("[a]\nx = [\n", "[1]\n]\ny = 2\n"),
+        ("[a]\nk = [\n1,", "[2]\n]"),
+        ("[[x]]\na = 1\n", "[[x]]\nb = 2\n"),
+        ("[a]\nx = 1\n", "y = 2\n"),
+        ('[a]\nx = """\n', '[b]\ny = """\n'),
+        ('[a]\nx = """\n', '"""\n[ddflow-file-1]\n'),
+        ('[a]\nx = """\n', '"""\n["\\u0064dflow-file-1"]\n'),
+        ("[a]\nx = '''\n", "'''\n[ddflow-file-1]\n"),
+    ],
+    ids=[
+        "open-array",
+        "open-array-with-items",
+        "table-list-in-two",
+        "key-before-table",
+        "string",
+        "marker-written-in-a-file",
+        "marker-written-with-an-escape",
+        "marker-after-a-literal-string",
+    ],
+)
+def test_what_only_reads_joined_is_left_to_the_reader_of_single_files(tmp_path, first, second):
+    """The joined text of each pair is good TOML, yet the files do not say that one by one."""
+    (tmp_path / "a.toml").write_text(first)
+    (tmp_path / "b.toml").write_text(second)
+    assert L.read_joined(L.dropin_files(tmp_path)) == {}

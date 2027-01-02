@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.failed_before"
+new = '20'
+why = "How many test files that failed most often before a selected ci run takes beside the tests a change reaches, on top of [gates].unit_tests_max_files. 0: none, as before."
+impact = "additive"

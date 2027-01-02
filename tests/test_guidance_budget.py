@@ -163,12 +163,7 @@ def test_a_pinned_rule_is_listed_even_when_the_charter_has_no_room():
 
 def test_the_cut_line_is_reserved_only_for_the_rules_after_the_one_listed():
     rules = [GuidanceRecord(id=f"r-{c}", kind="rule", title="t") for c in "ab"]
-    exact = (
-        CH.approx_tokens(CH.HEADING)
-        + CH.approx_tokens(CH.LEAD)
-        + CH.approx_tokens("- [r-a] t")
-        + CH.approx_tokens(CH._more(rules[1:]))
-    )
+    exact = CH.approx_tokens("\n".join([CH.HEADING, "", CH.LEAD, "- [r-a] t", CH._more(rules[1:])]))
     got = CH.lines(rules, tokens=exact, title_chars=100)
     # reserving the cut line for BOTH rules would have dropped the first one
     assert got == ["- [r-a] t", "- [r-b] t"]

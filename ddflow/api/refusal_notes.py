@@ -2,8 +2,8 @@
 
 The command line (`surfaces.cli_parser`), the MCP server (`surfaces.mcp._refusals`) and the edit
 guard (`api.setup.hooks`) call this after the answer is settled. It is best effort: it changes no
-answer and no exit code, and it writes only for an agent of an adopted project. A command that the
-forbidden-commands hook refused is not noted again: that hook records it itself."""
+answer and no exit code, and it writes only for an agent of an adopted project. A command that a
+forbidden-commands guard refused is not noted again: that hook or runner records it itself."""
 
 from __future__ import annotations
 
@@ -61,15 +61,16 @@ def at_the_end(root: Path, agent: str, command: str) -> str:
 
 
 def _answered(command: str, reason: str, outcome: str) -> bool:
-    """Whether ``command`` did what was asked though its exit was not 0 (B50dcd4c8a4): a look that
-    answers "no", or an approval request that was asked for and filed. What was refused (exit 3) of
-    a look is a refusal, and so is a request that a gate files by itself."""
+    """Whether a refusal is already answered or recorded: a look that answers "no", an approval
+    request filed as asked, or a runner's explicit record marker."""
     try:
         first, *rest = shlex.split(command) or [""]
     except ValueError:  # over MCP the arguments are not quoted
         first, *rest = command.split() or [""]
     options = set(takewhile(lambda w: w != "--", rest))
     if outcome == RF.REFUSED:
+        if reason_in(reason).startswith(RF.RUNNER_RECORDED):
+            return True
         asked = ("--approval", "request") in pairwise(rest)
         asked = asked or bool(options & {"--approval=request", "approval=request"})
         return asked and _FILED.search(reason) is not None

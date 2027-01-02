@@ -303,19 +303,24 @@ def _pytest_runs(
     except OSError:  # there may be a run in it: nobody can say
         return [], [Path(lane_path).name]
     for base in (e for e in entries if e.name.startswith("pytest-of-")):
-        if base.is_symlink() or not base.is_dir():
-            continue
         try:
+            if not is_folder(base):
+                continue
             children = sorted(counted(base.iterdir(), each))
+            out += [d for d in children if _RUN_DIR.fullmatch(d.name) and is_folder(d)]
         except FileNotFoundError:
             continue  # removed meanwhile (another clean): nothing left to name
         except OSError:
             unreadable.append(base.name)
-            continue
-        out += [
-            d for d in children if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink()
-        ]
     return out, unreadable
+
+
+def is_folder(d: Path) -> bool:
+    """A folder, and no link to one. `Path.is_dir` says no when it may not ask; this raises."""
+    try:
+        return stat.S_ISDIR(d.lstat().st_mode)
+    except FileNotFoundError:  # it has gone meanwhile
+        return False
 
 
 #: The marker a running pytest leaves in its own base temp: ``.run-<pid>``.
@@ -337,3 +342,30 @@ def run_in_progress(run_dir: Path, marks: list[Path] | None = None) -> bool:
         if pid.isdigit() and (Path(f"/proc/{pid}").exists() or not Path("/proc/self").exists()):
             return True
     return False
+
+
+class NotOurs(OSError):
+    """Something in a tree belongs to another user; the message is its path in the tree."""
+
+
+def look(
+    d: Path, since: float, now: float, each: Callable[[], None], mine: int | None = None
+) -> int | None:
+    """The bytes under ``d``, or None when anything there changed after ``since``. A file dated after
+    ``now`` (a test's) is judged by the system's own record of its last change. ``each`` is called at each
+    entry; what it raises ends the look. `OSError` when anything there cannot be read: never passed over,
+    as a glob does. `NotOurs` at the first entry of another user than ``mine`` (None: nobody asks)."""
+    held, todo = 0, [d]
+    while todo:
+        p = todo.pop()
+        each()
+        st = p.lstat()
+        if mine is not None and st.st_uid != mine:
+            raise NotOurs(str(p.relative_to(d)))
+        if (st.st_mtime if st.st_mtime <= now else st.st_ctime) > since:
+            return None
+        if stat.S_ISDIR(st.st_mode):
+            todo += counted(p.iterdir(), each)
+        else:
+            held += st.st_size
+    return held

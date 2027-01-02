@@ -5,11 +5,14 @@ empty is asked again by a request that no cache has seen (B58dbd5cedf)."""
 
 from __future__ import annotations
 
+import dataclasses
+import re
 import sys
 from collections.abc import Callable
 from typing import Any
 
 from ...adapters.entropy import DEFAULT as ENTROPY
+from ...adapters.reviewer_clients import EMPTY
 from ...core import unidiff
 from .engine import parse
 from .model import Reviewer
@@ -17,6 +20,10 @@ from .runner_race import _retryable
 
 #: How often a chunk that came back empty is asked again.
 _EMPTY_RETRIES = 2
+
+#: The most requests the halving of a few lost chunks may add to a round that answered too few
+#: (`Reviewer.halve_up_to`): 3 parts for each of 8.
+_MOST_EXTRA = 24
 
 
 def _marked(user: str, n: int) -> str:
@@ -43,7 +50,11 @@ def _retry_empty(
     answered nothing at all is asked once more only."""
     out = list(results)
     for n in range(1, _EMPTY_RETRIES + 1):
-        lost = [i for i, (content, err) in enumerate(out) if not content and not err]
+        lost = [
+            i
+            for i, (content, err) in enumerate(out)
+            if not content and (not err or err.startswith(EMPTY))
+        ]
         if not lost or (n > 1 and len(lost) == len(out)):
             break
         again = sys.modules[__package__]._race(
@@ -59,19 +70,53 @@ def _retry_empty(
     return out
 
 
+#: What `split_diff` keeps free beside the ``@@`` line of a hunk that it cuts.
+_HUNK_SPARE = 9
+
+
+def _holds_change(piece: str) -> bool:
+    """Whether a hunk of ``piece`` adds or removes a line. Only below the first ``@@`` of a file: there
+    ``+++ i;`` is the added line ``++ i;``, and above it the name of the file."""
+    hunks = (s.partition("\n@@")[2] for s in unidiff.sections(piece))
+    return any(re.search(r"(?m)\n[+-]", h) for h in hunks)  # a line of its own, not the `@@` line
+
+
 def _halves(piece: str) -> list[str]:
-    """``piece`` in two (by file, then by hunk, as `split_diff` always does), or [] when it
-    does not split into parts that together carry every file header: halves missing a file
+    """``piece`` in two or three (by file, then by hunk, as `split_diff` always does), with room for the
+    header that each piece of a file carries: without it a small change was cut to shreds (Bf8933b8f09).
+    A piece that holds context and no change is left out, since there is nothing in it to review; so one
+    piece can be the answer, smaller than the whole. [] when it does not split into parts that together carry every file header: halves missing a file
     would let the chunk count as reviewed without it (split_diff no longer drops a hunkless
     section, B779270c994; this stays as the invariant check, not as a workaround). No header at
     all is not "every header kept": there is nothing to check the halves against (roborev)."""
     _split_diff = sys.modules[__package__].split_diff
 
-    pieces = _split_diff(piece, max(1, (len(piece) + 1) // 2))
+    heads = [len(s.split("\n@@ ")[0]) for s in unidiff.sections(piece)]
+    marks = [len(m) for m in re.findall(r"(?m)^@@ .*\n", piece)]
+    # Half of everything, and half a header and half an `@@` line more: what is cut in the middle of a
+    # file, or of a hunk, carries them a second time.
+    again = max(heads, default=0) // 2 + max(marks, default=0) // 2 + _HUNK_SPARE
+    room = (len(piece) + 1) // 2 + again
+    pieces = _split_diff(piece, max(1, min(room, len(piece) - 1)))
     headers = unidiff.headers(piece)
     if len(pieces) <= 1 or not headers or not all(any(h in p for p in pieces) for h in headers):
         return []
-    return pieces
+    changed = [p for p in pieces if "\n@@ " not in p or _holds_change(p)]
+    lost = [h for h in headers if not any(h in p for p in changed)]
+    kept: list[str] = []
+    for p in pieces:  # a file with context only keeps one piece
+        if p in changed or any(h in p for h in lost):
+            kept.append(p)
+            lost = [h for h in lost if h not in p]
+    return kept
+
+
+def _halving(rev: Reviewer, too_few: bool, rounds: int) -> tuple[Reviewer, dict[str, int]]:
+    """(who is asked, the bounds) of a halving retry. When ``too_few`` chunks were answered, the few
+    lost ones (`Reviewer.halve_up_to`) get one round, without copies and of `_MOST_EXTRA` requests."""
+    if not too_few:
+        return rev, {"rounds": rounds}
+    return dataclasses.replace(rev, hedge=1), {"rounds": 1, "most": _MOST_EXTRA}
 
 
 def _retry_truncated(
@@ -83,7 +128,9 @@ def _retry_truncated(
     started: float,
     *,
     rounds: int = 1,
+    most: int = 0,
     partial: dict[int, list[str]] | None = None,
+    pieces: dict[int, int] | None = None,
     **race_kw: Any,
 ) -> list[tuple[str, str]]:
     """Give a chunk that ran out of budget, or of time, on EVERY copy another go in halves.
@@ -101,6 +148,8 @@ def _retry_truncated(
     unchanged. A chunk some parts of which never came back is unreviewed with the reason
     and how many parts did; the replies of the parts that did are put in ``partial[i]`` so
     their findings are kept (bug B587e607ad9: a ~4.5k-char chunk looped for 1800 s twice).
+    ``pieces[i]`` gets in how many pieces chunk ``i`` (from 0) was sent again; ``render(piece, n, (k, of))`` names
+    each. ``most`` (> 0) bounds the requests of a round: a chunk whose parts no longer fit stays lost.
     """
     lost = [i for i, (_c, err) in enumerate(results) if _retryable(err)]
     if not lost:
@@ -109,12 +158,14 @@ def _retry_truncated(
     parts: dict[int, list[list[str]]] = {i: [[chunks[i], *results[i]]] for i in lost}
     tried: set[int] = set()
     for _rnd in range(max(1, rounds)):  # below 1 is read as 1: a lost chunk gets one go
-        todo, grown = _halve_lost(lost, parts)
+        todo, grown = _halve_lost(lost, parts, most)
         if not todo:
             break
         parts = grown
         tried.update(i for i, _k in todo)
-        users = [render(parts[i][k][0], i + 1) for i, k in todo]
+        users = [render(parts[i][k][0], i + 1, (k + 1, len(parts[i]))) for i, k in todo]
+        if pieces is not None:
+            pieces.update({i: len(parts[i]) for i, _k in todo})
         _race_ = sys.modules[__package__]._race
 
         again = _race_(rev, system, users, started, **race_kw)
@@ -122,7 +173,7 @@ def _retry_truncated(
             parts[i][k][1:] = [content, err]
         if not any(_answered(content, err) for content, err in again):
             break  # nothing came back: a further halving round would pay for the same wall
-    return _joined(results, lost, parts, tried, partial)
+    return _joined(results, lost, parts, tried, partial, most)
 
 
 def _answered(content: str, err: str) -> bool:
@@ -131,17 +182,18 @@ def _answered(content: str, err: str) -> bool:
 
 
 def _halve_lost(
-    lost: list[int], parts: dict[int, list[list[str]]]
+    lost: list[int], parts: dict[int, list[list[str]]], most: int = 0
 ) -> tuple[list[tuple[int, int]], dict[int, list[list[str]]]]:
     """(the (chunk, part) pairs to send, every lost chunk's parts after halving): each part
-    lost to size is replaced by its halves; one that does not split stays as it was."""
+    lost to size is replaced by its halves; one that does not split, or whose halves would make
+    more than ``most`` (> 0) requests, stays as it was."""
     todo: list[tuple[int, int]] = []
     grown: dict[int, list[list[str]]] = {}
     for i in lost:
         cur: list[list[str]] = []
         for piece, content, err in parts[i]:
             pieces = _halves(piece) if _retryable(err) else []
-            if not pieces:
+            if not pieces or 0 < most < len(todo) + len(pieces):
                 cur.append([piece, content, err])
                 continue
             for sub in pieces:
@@ -151,7 +203,7 @@ def _halve_lost(
     return todo, grown
 
 
-def _joined(results, lost, parts, tried, partial) -> list[tuple[str, str]]:
+def _joined(results, lost, parts, tried, partial, most=0) -> list[tuple[str, str]]:
     """Each lost chunk's parts joined back into one reply, or its error with what the retry
     did; the replies of the parts that did come back go to ``partial``."""
     out = list(results)
@@ -166,7 +218,11 @@ def _joined(results, lost, parts, tried, partial) -> list[tuple[str, str]]:
         # An empty or off-contract part has no error of its own: report the original failure.
         why = err or results[i][1]
         if i not in tried:
-            note = "not retried: the chunk does not split"
+            fits = not _halves(mine[0][0]) or not most
+            why_not = (
+                "the chunk does not split" if fits else "the requests of this retry are used up"
+            )
+            note = f"not retried: {why_not}"
         elif len(mine) > 1 or good:
             note = f"retried in {len(mine)} part(s), {len(good)} reviewed; the rest is unreviewed"
         else:

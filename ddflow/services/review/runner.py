@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import env as ENV
+from ...adapters.reviewer_clients import EMPTY
 from ...config import Config, ConfigConflict
 from ...core import blobref as B
 from ...core.digest import content_digest
@@ -27,15 +28,18 @@ from . import checklist as CK
 from . import echo_probe as EP
 from . import login as LG
 from . import parse_claim as PC
+from . import piece_claim as PI
 from .engine import (
     DID_NOT_CONVERGE,
     TRUNCATED,
     _chunk_budget,
     chunk_files,
+    cut_note,
     diff_fence,
     ensure_running,
     parse,
     strip_hunk_context,
+    unread,
 )
 from .model import (
     ERROR,
@@ -48,6 +52,7 @@ from .model import (
     classify_exhaustion,
     finding_digest,
 )
+from .retry import carried
 from .runner_race import (  # noqa: F401  (the names this module's callers and tests still read here)
     AUTO_CONCURRENCY_CEILING,
     _bounded,
@@ -60,6 +65,7 @@ from .runner_retry import (  # noqa: F401  (the names this module's callers and 
     _answered,
     _answered_too_few,
     _halves,
+    _halving,
     _not_retried,
     _retry_empty,
     _retry_truncated,
@@ -108,7 +114,7 @@ def _preflight(
 
 
 #: The reasons `_absorb_chunk` gives a reply that is not a review.
-EMPTY_COMPLETION = "empty completion"
+EMPTY_COMPLETION = EMPTY
 OFF_CONTRACT = "came back OFF CONTRACT:"
 
 
@@ -127,7 +133,7 @@ def _absorb_chunk(
     The three not-a-review cases are kept distinct because their remedies differ:
     a transport error (endpoint, key, binary), an EMPTY completion, and an
     OFF-CONTRACT reply — thousands of tokens of deliberation with no STATUS block in
-    them. Only the last is easy to mistake for a review, which is why length is never
+    them, or one that declares more findings than can be read. Only the last is easy to mistake for a review, which is why length is never
     treated as a verdict.
     """
 
@@ -135,6 +141,7 @@ def _absorb_chunk(
         res.unreviewed.append({"chunk": index, "files": list(files or []), "reason": why})
 
     if err:
+        res.chunks_off_contract += err.startswith(EMPTY)
         lost(err)
         # The parts of a chunk that did come back: their findings are real, the chunk is
         # still unreviewed (and says so), so nothing is claimed that was not looked at.
@@ -154,16 +161,19 @@ def _absorb_chunk(
         return None
     all_raw.append(content)
     findings, on_contract = parse(content)
-    if not on_contract:
-        res.chunks_off_contract += 1
-        lost(f"{OFF_CONTRACT} {len(content)} chars with no STATUS: block. Not counted as reviewed.")
-        return None
-    res.chunks_reviewed += 1
-    res.reviewed.append(index)
+    # Also of a reply that is no complete review: what it does say is not dropped.
     for f in findings:
         f.chunk = index
         f.digest = finding_digest(f.severity, f.location, f.title, f.detail)
     res.findings.extend(findings)
+    if not on_contract:
+        res.chunks_off_contract += 1
+        lost(
+            f"{OFF_CONTRACT} {len(content)} chars with {unread(content)}. Not counted as reviewed."
+        )
+        return None
+    res.chunks_reviewed += 1
+    res.reviewed.append(index)
     return findings
 
 
@@ -388,8 +398,9 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             res.status, res.reason = ERROR, str(exc)
             return res
 
-        def render(chunk: str, i: int) -> str:
+        def render(chunk: str, i: int, piece: tuple[int, int] = (0, 0)) -> str:
             # ONE renderer for the first pass and the truncation retry, so they cannot drift.
+            # ``piece``: which of how many, of a part that is sent again in pieces.
             return PR.render(
                 user_tmpl,
                 intent=intent,
@@ -401,6 +412,8 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
                 manifest=manifest,
                 manifest_fence=diff_fence(manifest),
                 chunk_files=", ".join(chunk_files(chunk)),
+                cut="" if piece[1] else cut_note(chunks, i, chunk),
+                piece=PI.piece_note(chunk, *piece) if piece[1] else "",
             )
 
         try:
@@ -464,22 +477,25 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
         retried = [wanted[k] - 1 for k, (_c, err) in enumerate(first) if _retryable(err)]
         progress.round_started = time.time()
         partial: dict[int, list[str]] = {}
+        pieces: dict[int, int] = {}  # by position in `wanted`: in how many a part was sent again
         dropped = _answered_too_few(first, retry_min_answered)
-        if dropped:
+        if dropped and len(retried) > rev.halve_up_to:
             results = _not_retried(first, dropped, progress._say, rev.name)
         else:
+            asked, bounds = _halving(rev, bool(dropped), split_rounds)
             results = _retry_truncated(
-                rev,
+                asked,
                 system,
                 [chunks[n - 1] for n in wanted],
                 first,
-                lambda chunk, k: render(chunk, wanted[k - 1]),
+                lambda chunk, k, piece: render(chunk, wanted[k - 1], piece),
                 started,
                 on_tick=lambda _parts: progress.tick(retried, " on retry"),
                 tree=tree,
                 tick_s=tick_s,
-                rounds=split_rounds,
+                **bounds,
                 partial=partial,
+                pieces=pieces,
                 secret_patterns=secret_patterns,
                 origin=res.origin,
             )
@@ -494,6 +510,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     res.elapsed_s = time.time() - started
     if source is not None:
         PC.set_aside(res, chunks, files, source)
+    PI.note(res, chunks, {wanted[k]: count for k, count in pieces.items()})
     _settle(res)
     _stamp_raised_by(res, res.findings)
     return res
@@ -511,8 +528,10 @@ def _settle(res: ReviewResult) -> None:
     """Status and reason from coverage: every chunk, some, or none."""
     _name_unreviewed(res)
     res.degraded = classify_exhaustion(res.reason) if res.reason else ""
-    misread = any(u["reason"] == PC.MISREAD for u in res.unreviewed)
-    if res.chunks_reviewed == 0 and not misread:  # a misread chunk did bring an answer: it is kept
+    # a misread chunk did bring an answer, and so did one that is off contract with findings
+    whys = [u["reason"] for u in res.unreviewed]
+    said = res.findings and any(why.startswith(OFF_CONTRACT) for why in whys)
+    if res.chunks_reviewed == 0 and not said and PC.MISREAD not in whys:
         res.status = UNAVAILABLE
         res.reason = res.reason or "no chunk produced a usable review"
     elif res.chunks_reviewed < res.chunks_total:
@@ -525,9 +544,10 @@ def _settle(res: ReviewResult) -> None:
 
 
 def diff_digest(diff: str) -> str:
-    """What a chunk number refers to: the diff as reviewers are sent it."""
+    """What a chunk number refers to: the diff as reviewers are sent it, and the rule by which it
+    is cut. Change the number with `_split_hunk`: a recorded chunk is then not taken for another."""
 
-    return content_digest(strip_hunk_context(diff), errors="replace")
+    return content_digest(f"cut 2\n{strip_hunk_context(diff)}", errors="replace")
 
 
 def _in_rerun_cut(prior: dict[str, Any], f: dict[str, Any]) -> bool:
@@ -603,6 +623,7 @@ def merge_rerun(prior: dict[str, Any], res: ReviewResult) -> str:
     kept = {int(n) for n in prior["reviewed"]} - again
     res.reviewed = sorted(kept | set(res.reviewed))
     res.chunks_reviewed = len(res.reviewed)
+    res.retried = [*carried(prior, again), *res.retried]
     own = res.findings
     _stamp_raised_by(res, own)
     res.findings = sorted(
@@ -632,9 +653,7 @@ def merge_rerun(prior: dict[str, Any], res: ReviewResult) -> str:
     # Off-contract chunks are among the unreviewed, by the reason `_absorb_chunk` gives
     # them; counted again so the merged coverage does not drop the earlier ones.
     res.chunks_off_contract = sum(
-        1
-        for u in res.unreviewed
-        if u["reason"] == EMPTY_COMPLETION or u["reason"].startswith(OFF_CONTRACT)
+        1 for u in res.unreviewed if u["reason"].startswith((EMPTY, OFF_CONTRACT))
     )
     res.reason = ""
     _settle(res)

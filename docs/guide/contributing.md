@@ -72,9 +72,14 @@ irreversible:
 * the tag, `ddflow/__init__.py` (the one declared version), `server.json`'s version **and
   every OCI identifier's tag** must agree — a `:0.1.0` left behind while `version` moved on publishes a manifest
   pointing at the previous image, installable and wrong;
-* the full suite, plus the slow end-to-end scenarios, which `-m 'not slow'` otherwise
-  excludes from every ordinary run;
-* the wheel must **install into a clean venv and run**, and carry its templates —
+* the slow end-to-end scenarios, which `-m 'not slow'` otherwise excludes from every ordinary
+  run, the compatibility matrix and an upgrade dry run from the previous release. The full suite
+  is not among them: on GitHub's four cores it would take about 17 hours (an estimate), and a job ends after 6
+  (decided by the operator, Q3fbc40c0af). It runs on the commit before the push, by the [pre-push hook](#what-ci-checks).
+  GitHub cannot see whether it did: release from a clone that has the hook, and never with
+  `--no-verify`;
+* the wheel must **install into a clean venv and run**, and carry its templates
+  (`scripts/ci/build-probe.sh`, in the workflow and before each push) —
   `uv build` succeeding proves the metadata parses, not that `ddflow help` works;
 * the image must answer `initialize` over stdio. A built image that cannot is a broken
   release every marketplace will happily offer.
@@ -207,17 +212,8 @@ Point them at whatever you have:
 ddflow reviewers presets            # 19 ready-made provider settings
 ddflow reviewers add --preset ollama --model qwen3:8b
 ddflow reviewers detect --write     # probe local ports, register what is serving (machine-local)
-ddflow reviewers test               # does it read all it is sent? then a tiny diff
+ddflow reviewers test               # send a known-buggy diff, check the reply
 ```
-
-**Does the reviewer read all of it?** A server that drops pieces of a prompt still answers "no
-findings". `ddflow reviewers test NAME` therefore sends a made-up text as long as one review
-chunk, with marked lines at its start, middle and end, and compares the copies that come back
-(three requests, one at a time). Exit 1 means text was lost: every review by that reviewer is then
-`unavailable` until a test comes back whole. Exit 2 means it could not tell: the model gave no
-answer or copied nothing. To have reviews repeat the probe by themselves, set `read_probe_hours` in
-the reviewer's entry to how old the last one may be; `0`, the default, leaves it to the command.
-`read_probe_tries` (3) is the number of requests, and the length follows `max_chunk_chars`.
 
 Four backends, because "any LLM" means four wire formats in practice:
 
@@ -467,6 +463,12 @@ modify/delete conflict, say), the delta is the item's whole own change on top of
 merged-in main commit, or, with several merge bases, everything since the reviewed head. A
 delta of the item's tree or branch whose diff cannot be produced is refused with the
 reason, never reported as "nothing changed".
+
+When the item changed nothing of its own since the review, but the base branch changed a file the
+item changes too, `merge` calls the review stale. `--delta` then sends exactly what the base
+changed in those files, and asks whether the item is still right on top of it. Such a round is on
+record (`base_round` in the gate evidence) and does not count against `review.max_rounds`; a delta
+with a change of the item's own counts as before.
 
 **A re-review sees the whole diff and what was said last time** (decision
 D-gate-economy 3). Once a gate has a recorded review, a plain `ddflow review T1 --gate

@@ -678,11 +678,12 @@
       approvals.stale_after_s = 21600   [default]
           How many seconds a request may wait for a person before `ddflow approvals
           relay` expires it as stale, with the reason recorded (default 21600, six
-          hours; 0 turns it off). The window to ANSWER stays `[agent].ask_ttl_s`: this
-          is the shorter tidy-up for a control agent's relay, so a request nobody
-          answered does not linger in the person's batch. The relay also withdraws a
-          request that an identical approved command or an identical newer request
-          made moot; it never approves one.
+          hours; 0 turns it off). Only an approval whose lane no longer runs is
+          expired so, never a question. The window to ANSWER stays
+          `[agent].ask_ttl_s`: this is the shorter tidy-up for a control agent's
+          relay, so a request nobody answered does not linger in the person's batch.
+          The relay also withdraws a request that an identical approved command or an
+          identical newer request made moot; it never approves one.
       approvals.expiry_warn_s = 600   [default]
           How many seconds before the end of its use window `ddflow approvals log`
           starts to say an approved-but-unspent request will expire unused (default
@@ -1216,18 +1217,19 @@
           interaction with what the base has become is tested (a parallel merge's
           effect). Empty (default): the repository's default branch.
       ci.ruff_autofix = True   [default]
-          Whether the `ci` gate auto-corrects ruff lint/format drift it finds on an
-          item's branch before it can merge. When a `ddflow ci run` for an item fails
-          on the PRE-COMMIT ruff hooks (`ruff check`, `ruff format --check`) and this
-          is on, the run also runs `ruff check --fix` then `ruff format` over the
-          changed Python files in the item's own worktree and records the corrections
-          (``reformatted``/``fixed`` files) in the gate evidence; the gate stays
-          failed until the agent commits them and re-runs, so a file with drift cannot
-          reach the merge (the recurring `git push` pre-commit failure, Bci-ruff-
-          format-check-ci-lint-*). Ruff is run as `uv run ruff` when the project has a
-          `uv.lock` (the pinned venv the `repo: local` hooks use), else as `ruff` when
-          it is on PATH; with neither the correction is recorded unavailable. false:
-          only report the failure.
+          Whether a `ddflow ci run` auto-corrects ruff lint/format drift it finds on
+          an item's branch before it can merge. When a `ddflow ci run` you start for
+          an item fails on the PRE-COMMIT ruff hooks (`ruff check`, `ruff format
+          --check`) and this is on, the run also runs `ruff check --fix` then `ruff
+          format` over the changed Python files in the item's own worktree and names
+          each file it changed in its output, its log and the gate evidence; the gate
+          stays failed until the agent commits them and re-runs, so a file with drift
+          cannot reach the merge (the recurring `git push` pre-commit failure, Bci-
+          ruff-format-check-ci-lint-*). Ruff is run as `uv run ruff` when the project
+          has a `uv.lock` (the pinned venv the `repo: local` hooks use), else as
+          `ruff` when it is on PATH; with neither the correction is recorded
+          unavailable. `ddflow gate run <id> ci` never writes in the tree it judges:
+          it names the commands to run. false: a `ci run` only names them too.
       ci.pins_precheck = True   [default]
           Before the default CI command runs, check the project's pinned outputs
           (`ddflow pins regenerate --check`, the recipes in `[pins].recipes_file`) in
@@ -1547,6 +1549,22 @@
           Recorded in the gate evidence as `always` (count, files) and `always_s` (the
           seconds they cost); an empty closure still runs the whole suite (which holds
           them). Empty list: only the selection (and any `ALWAYS = True` file) runs.
+      ci.failed_before = 20   [default]
+          How many test files a selected `ddflow ci run` of an ordinary change (no hub
+          module, no test infrastructure) takes beside the tests the change reaches:
+          those that failed for the most items before, whatever the items changed
+          (default 20; 0 = none). They catch what breaks far from the change. They
+          come ON TOP of `[gates].unit_tests_max_files`; the run's record and `ddflow
+          tests` say how many files are above it.
+      ci.failed_before_new = 5   [default]
+          One in this many of the places `failed_before` fills, and of those a hub
+          change fills, goes to a test file added lately, which had no time to fail
+          (default 5; 0 = none).
+      ci.failed_before_keep = 50   [default]
+          A change that reaches more files than `[gates].unit_tests_max_files` runs
+          this percentage of that bound, the nearest first, beside the `failed_before`
+          files (default 50; 100 = all of it). Tests it changes or that declare
+          `GOVERNS` always run.
       ci.preflight = []   [default]
           Globs of the cheap test files a `ddflow ci run` runs FIRST, on the merged
           tree: the static rules (a file size, a layout, a list that must be complete)
@@ -1846,6 +1864,31 @@
       digest.spotcheck_min = 1   [default]
           How many gates passed on refutation, not yet completed, make one spot-check
           entry in the operator queue. 0 turns that entry off.
+      digest.eta_window = '7d'   [default]
+          The window the pace of a phase estimate is measured over: items finished in
+          it, against what is left. A duration such as 7d or 72h; a project younger
+          than this is measured since its first item. Too few finished items (fewer
+          than [metrics].min_samples) give no pace.
+      digest.eta_disagree = 3.0   [default]
+          A phase estimate is called 'low confidence' when its two methods (the
+          longest chain and the pace) differ by more than this many times. A number of
+          1 or more.
+      digest.watch = ''   [default]
+          Phases `ddflow digest` always shows with an estimate, comma separated and in
+          this order, even when nothing moved in them. A finished one is named as done
+          instead. Phases with work in flight or finished in the window are shown
+          without being named.
+      digest.phases = 8   [default]
+          The most phases `ddflow digest` shows with an estimate; the rest are
+          counted. Each costs one forecast. 0 shows none.
+      digest.next = 3   [default]
+          How many of the items the scheduler would offer next `ddflow digest` names;
+          the rest are counted. At least 1.
+      digest.sections = 'main, lanes, jobs, progress, bugs'   [default]
+          Which `ddflow delta` sections `ddflow digest` adds below the queue and the
+          phases, comma separated and in this order. Empty adds none. 'recovery' (what
+          `ddflow recover` would do) is left out because it is a lead's work and slow
+          on a long log; the lanes that stopped unfinished are in 'lanes'.
       dispatch.enabled = True   [default]
           Whether dispatch advice and launching are enabled (default true, which
           launches nothing by itself: `dispatch.mode` still says propose). False
@@ -6222,16 +6265,13 @@
           tests/file_size_baseline.txt). An organisation that wants the limit held for
           every clone sets and locks it in its shared config. 0 turns the check off.
       quality.default_toml_max_bytes = 46500   [default]
-          The packaged `ddflow/templates/default.toml` may be up to this many BYTES.
-          It is a generated catalog of every knob, default and doc, not a hand-held
-          source file, so it does not share the r-small-files `max_file_bytes` bound;
-          `tests/test_default_toml.py` fails when it grows past this and `ddflow pins
-          regenerate --only default-toml` re-emits it. The default leaves about 10
-          percent headroom over the generated file, so lanes adding knobs in parallel
-          do not each overflow it (B-default-toml-size-bound-lane-race); DX-default-
-          toml-slim shrinks the file itself. At least 1: unlike `max_file_bytes`, 0
-          has no off-meaning here (the generated file is never empty, so `assert size
-          < 0` would always fail the size test).
+          Each file of the packaged defaults (`ddflow/templates/default.d/`, one per
+          section and per default gate) must stay under this many BYTES. They are
+          generated, not hand-held source files, so they do not share the r-small-
+          files `max_file_bytes` bound; `tests/test_default_toml.py` fails when one
+          reaches it, and also when the files together say more than the declarations
+          do. At least 1: unlike `max_file_bytes`, 0 has no off-meaning here (a
+          generated file is never empty).
       quota.stale_after_s = 900   [default]
           Seconds after which a vendor percent reading counts as stale (default 900).
           A reading is also stale once its window's reset has passed. A stale figure
@@ -7576,8 +7616,9 @@
       session.agent_brief_max_chars = 9000   [default]
           Ceiling, in UTF-8 bytes (characters, for ASCII text), on the launch brief
           `ddflow brief --for-agent NAME ITEM` renders for a subagent. Over it, the
-          lessons and then the decisions are cut (down to a pointer); the standard
-          sections are only ever left out by `agent_brief_off`. 0 means no ceiling.
+          lessons are cut; the standard sections are only ever left out by
+          `agent_brief_off`, and the decisions have their own room,
+          `agent_brief_decision_chars`. 0 means no ceiling.
       session.agent_brief_budget_share = 0.1   [default]
           The share of the session start budget (`context_budget_tokens`, or the
           running agent type's entry in `[session.context_budget]`) the launch brief
@@ -7601,14 +7642,20 @@
           only for a project whose own instruction file already says it.
       session.agent_brief_decisions = 6   [default]
           How many of the decisions that govern the item's files the launch brief
-          quotes (the pinned ones first, then those whose own globs overlap the
-          item's, operators' before agents'); `ddflow decision applicable ITEM` lists
-          all.
+          quotes in full at most (the pinned ones first, then those whose own globs
+          overlap the item's, operators' before agents'); the others are named.
+      session.agent_brief_decision_chars = 8000   [default]
+          The room, in UTF-8 bytes, the launch brief has for the decisions that govern
+          the item, beside `agent_brief_max_chars`: up to half of it for the key ones
+          in full, the rest for the titles of the others. Every one is named by its id
+          whatever that takes. At most the brief's own cap, so a small window gets
+          less; 0 = the ids alone.
       session.agent_brief_pin_decisions = []   [default]
           Decision ids every launch brief (`ddflow brief --for-agent`) quotes first,
           whatever files the item declares: the project's standing decisions. They are
-          never cut by the decision count; the character ceiling cuts them last.
-          Unknown ids are ignored.
+          never cut by the decision count; one too long for
+          `agent_brief_decision_chars` is named and not quoted. Unknown ids are
+          ignored.
       session.report_commits = 20   [default]
           How many commit shas `ddflow report ITEM` lists for the landing before it
           says how many more there were.

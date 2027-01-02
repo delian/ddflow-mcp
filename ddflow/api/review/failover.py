@@ -77,6 +77,7 @@ def run_reviewers(
     *,
     rerun: bool = False,
     retry: Callable[[Any, list[str]], RV.ReviewResult] | None = None,
+    prefer: Callable[[list[Any]], list[Any]] = list,
 ) -> Iterator[tuple[Any, RV.ReviewResult]]:
     """Yield (reviewer, result), one at a time, so a caller that refuses on one result stops
     the later reviewers from being run. A `gate_order` entry for the gate names its reviewers
@@ -85,12 +86,14 @@ def run_reviewers(
     yields ONE pair, the reviewer that answered (or the last failure), and its attempts and
     members go to ``evidence["failover"]``. An explicit order with no eligible reviewer
     records its requested names and reason there without yielding a result. A ``rerun``
-    of recorded chunks asks the reviewer that ran them and never fails over."""
+    of recorded chunks asks the reviewer that ran them and never fails over. ``prefer`` puts the
+    reviewers in the order to ask them in (`second.Second`); it adds none and drops none."""
     rc = cfg.review
     if rerun:
         chain, rest, requested = [], list(revs), None
     else:
         chain, rest, requested = reviewer_order(revs, gate, cfg)
+        chain, rest = prefer(chain), prefer(rest)
     if requested is not None and not chain:
         evidence["failover"] = {
             "chain": [],
@@ -115,6 +118,7 @@ def run_reviewers(
     evidence["failover"] = {**out.evidence, "chain": [r.name for r in chain]}
     by_name = {r.name: r for r in chain}
     answer = out.answer
+    RP.keep_findings(answer, out.results)
     if retry is not None and rc.retry_unreviewed and answer.status == RV.PARTIAL:
         tried = {a.get("reviewer") for a in out.evidence.get("attempts", ())}
         tried.add(answer.reviewer)

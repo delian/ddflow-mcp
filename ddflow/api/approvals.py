@@ -19,6 +19,7 @@ from ..services import actors as A
 from ..services.approvals import advice as AD
 from ..services.approvals import audit as AU
 from ..services.approvals import class_states as CS
+from ..services.approvals import evidence as EV
 from ..services.approvals import gate_skip as GS
 from ..services.approvals import hints as HI
 from ..services.approvals import policy as PO
@@ -116,7 +117,11 @@ def approvals_pending(repo: Path, *, agent: str = "") -> O.Outcome:
     _log, _cfg, st = _load(repo, agent)
     now = time.time()
     rows = V.waiting_for_a_person(st, now)
-    out_rows = [{**r, "answer": _answer_form(r)} for r in rows]
+    # the text carries the reason cut to `[approvals].reason_chars`; `show` has the whole of it
+    out_rows = [
+        {**{k: v for k, v in r.items() if k != "agent_reason"}, "answer": _answer_form(r)}
+        for r in rows
+    ]
     text = "\n".join(_pending_line(r, now) for r in rows) or "no approval requests pending"
     return O.ok("approvals.pending", approvals_pending=out_rows, text=text)
 
@@ -177,13 +182,18 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
             who += f" at {row['answered_at'][:19]}"
         tail += f"\n  answered: {who}"
         if question:
+            tail += f" ({Q.OWN_WORDS})" if Q.own_words(row) else ""
             tail += "\n  answer  : " + _answer_fence(row, cfg)
         if (usable := _usable_until(row)) is not None:
             tail += f"\n  usable until {clock.iso_at(usable)}"
     head = row["text"]
+    approval = _row(row, now)
     if question:
         head = fence("question", ask_id, head, Origin(AGENT, row["requested_by"]))
-    return O.ok("approvals.show", approval=_row(row, now), text=head + tail)
+    elif agent_reason := row.get("agent_reason"):
+        head = EV.full_reason(head, agent_reason)
+        approval["agent_reason"] = agent_reason
+    return O.ok("approvals.show", approval=approval, text=head + tail)
 
 
 def _answer_fence(row: dict[str, Any], cfg) -> str:

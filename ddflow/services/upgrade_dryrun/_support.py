@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from itertools import count
 from pathlib import Path
 from typing import Any
 
 from ...core import digest as D
+from ...infra import fsio
 from ...infra import proc as P
-from ._model import HAND_EDIT
+from ...infra import tomlcfg as TC
+from ._model import HAND_EDIT, CouldNotRun
 from ._read import folded_state, state_digests, users_part
 
 
@@ -150,14 +153,33 @@ def _pipeline(shown: P.Captured) -> list[str]:
         return []
 
 
-def _first_phase(repo: Path) -> str:
-    st = folded_state(repo)
-    for item in st.items.values():
-        if item.kind == "phase":
+def _open_phase(repo: Path, ddflow: Callable[..., P.Captured]) -> str:
+    """The first phase of the project that takes a new task; with none, one that ``ddflow`` (a run of
+    it in the copy) makes."""
+    items = folded_state(repo).items
+    for item in items.values():
+        if item.kind == "phase" and not item.terminal and not item.removed:
             return item.id
-    return "P1"
+    own = next(f"DRY-P{n}" for n in count() if f"DRY-P{n}" not in items)
+    made = ddflow("phase", "add", own, "--title", "dry run")
+    if made.returncode != 0:
+        raise CouldNotRun(f"no phase is open and none could be made: {made.stderr or made.error}")
+    return own
 
 
 def state_part_digest(repo: Path) -> str:
     """One digest of the user's records, folded from a project's log the way the log reads it."""
     return D.of_obj(users_part(state_digests(repo)))
+
+
+def require_no_check(clone: Path, work: Path) -> None:
+    """The rehearsal skips its gates, and a skipped check lands nothing: its scratch ``clone`` asks
+    for none (`[merge].checks`). Only a file in ``work``, the folder the rehearsal makes and deletes,
+    where its links lead: a project's own checks are never switched off here."""
+    cfg = TC.layer_path(Path(clone), "file").resolve()
+    if not cfg.is_relative_to(Path(work).resolve()):
+        raise CouldNotRun(
+            f"{cfg} is not of this rehearsal: the checks it asks for stay as they are"
+        )
+    text = cfg.read_text(encoding="utf-8") if cfg.is_file() else ""
+    fsio.replace_text(cfg, TC.upsert(text, "merge.checks", "[]"))

@@ -153,15 +153,11 @@ def precommit_hooks_running(
     return armed, broken
 
 
-# -- a YAML reader for .pre-commit-config.yaml ------------------------------------------
-#
-# PyYAML is not a dependency and should not become one to read one file (pyproject.toml
-# says why the dependency list is one line; `adopt._add_aider_read` edits YAML as text for
-# the same reason). This reads the subset pre-commit configs are written in: block
-# mappings and sequences (indented or compact), flow `[..]`/`{..}`, plain, single- and
-# double-quoted scalars, `|`/`>` block scalars, comments. Every scalar stays a string.
-# Anchors, aliases, tags and anything else it does not know raise UnreadableYaml, which the
-# caller reports as "could not read" -- never guessed into a pass.
+# -- a stdlib YAML reader for .pre-commit-config.yaml ------------------------------
+# PyYAML stays optional. This reads pre-commit's block/flow collections, quoted/plain
+# scalars, block scalars and comments; every scalar remains a string. Anchors, aliases,
+# tags and other unsupported YAML raise UnreadableYaml, so the caller reports "could not
+# read" instead of guessing a pass.
 
 
 class UnreadableYaml(ValueError):
@@ -181,6 +177,7 @@ class _YamlReader:
         self.lines = text.splitlines()
         self.i = 0
         self.started = False
+        self.ended = False
 
     def document(self):
         node = self.node(0)
@@ -189,13 +186,18 @@ class _YamlReader:
         return node
 
     def _peek(self) -> tuple[int, str] | None:
-        """(indent, content without comment) of the next meaningful line, or None."""
+        """Next (indent, content) or None."""
         while self.i < len(self.lines):
             raw = self.lines[self.i]
             s = _strip_comment(raw.strip())
-            if self.started and s in ("---", "..."):
+            m = raw == raw.lstrip() and s
+            if (self.started and m == "---") or (self.ended and s and m != "..."):
                 raise UnreadableYaml(f"line {self.i + 1}: more than one YAML document")
-            if s and s not in ("---", "...") and not s.startswith("%"):
+            if m == "---":
+                self.started = True
+            elif m == "...":
+                self.ended = True
+            elif s and not s.startswith("%"):
                 self.started = True
                 lead = raw[: len(raw) - len(raw.lstrip())]
                 if "\t" in lead:
@@ -303,13 +305,17 @@ def _fold(lines: list[str]) -> str:
     """A `>` block scalar's lines, folded: a single break becomes a space, a blank line
     a break, and lines around a more-indented one keep their breaks."""
     out = lines[0] if lines else ""
+    last = lines[0] if lines else ""
     for prev, line in itertools.pairwise(lines):
         if not line:
             out += "\n"
-        elif not prev or line[0] == " " or prev[0] == " ":
-            out += ("\n" if prev else "") + line
-        else:
-            out += " " + line
+            continue
+        if line[:1] == " " or last[:1] == " ":
+            out += "\n"
+        elif prev:
+            out += " "
+        out += line
+        last = line
     return out
 
 
@@ -452,28 +458,30 @@ def _flow(s: str, k: int) -> tuple[object, int]:
     if s[k] in "&*!":
         raise UnreadableYaml("anchors, aliases and tags are not supported")
     if s[k] not in "[{":
-        end = k
-        while end < len(s) and s[end] not in ",]}" and s[end : end + 2] not in (": ", ":"):
-            end += 1
+        m = re.search(r"[,\]\}]|:(?=$|[ ,{}\[\]])", s[k:])
+        end = k + m.start() if m else len(s)
         return _plain(s[k:end]), end
     close, k = ("]" if s[k] == "[" else "}"), k + 1
-    items: list = []
-    pairs: dict = {}
+    out = [] if close == "]" else {}
     while True:
         k = _skip_spaces(s, k)
         if k >= len(s):
             raise UnreadableYaml("unterminated flow collection")
         if s[k] == close:
-            return (items if close == "]" else pairs), k + 1
+            return out, k + 1
         v, k = _flow(s, k)
         k = _skip_spaces(s, k)
-        if close == "}":
-            if not isinstance(v, str) or s[k : k + 1] != ":":
-                raise UnreadableYaml("expected `key:` in a flow mapping")
-            pairs[v], k = _flow(s, k + 1)
+        if isinstance(v, str) and s[k : k + 1] == ":":
+            mapped, k = _flow(s, k + 1)
+            if close == "}":
+                out[v] = mapped
+            else:
+                out.append({v: mapped})
             k = _skip_spaces(s, k)
+        elif close == "}":
+            raise UnreadableYaml("expected `key:` in a flow mapping")
         else:
-            items.append(v)
+            out.append(v)
         if s[k : k + 1] == ",":
             k += 1
         elif s[k : k + 1] != close:

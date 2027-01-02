@@ -94,6 +94,8 @@ def test_stdlib_renderer_matches_jinja_on_the_shipped_templates():
             "manifest": "- a.py (+1 -0): new file",
             "manifest_fence": "```",
             "chunk_files": "a.py",
+            "cut": "a.py goes on in part 2.",
+            "piece": "This is piece 1 of 2 of part 1.",
         },
         "session_brief_header": {"recovery": []},
     }

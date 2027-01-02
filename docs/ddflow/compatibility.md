@@ -87,8 +87,8 @@ release, is checked by name only).
 | `services.auth.STORE_VERSION` | 1 | the user-level token store (`auth/<project>.json`, hashes only, never in the project) | rarely | a store of another version verifies nothing: every token is refused until the operator pairs again |
 | `services.quota.STORE_VERSION` | 1 | the user-level `quotas.json` (usage quotas) | when the file shape changes | a newer file is read for the fields this version knows and kept whole when this one writes; an older or missing version is refused |
 | `services.meters_vendor.SNAPSHOT_VERSION` | 1 | the user-level `vendor-usage.json`, the vendor percent taken from a statusline or stream-json event | when the file shape changes | derived data: a file of another version reads as unavailable, and the next event replaces it |
-| `services.swarm.lanehooks_plugin.VERSION` | 3 | the lane-private pre-tool hook plugin template the swarm lanehooks write into a lane's home (`ddflow-lane-hook.js`, SW-lane-hooks) | when the template text changes: its digest is what the operator approves once per template | none to run: the plugin is written per lane from the template and removed with the lane; a lane keeps its own copy until it is next (re)rendered, and opencode 2.x cannot load a copy below version 2; version 3 bounds the wait for one check by `[hooks].plugin_timeout_s` (read at each lane launch), and its new digest needs a new approval before a lane is launched with it |
-| `services.swarm.projectplugin.VERSION` | 6 | the project-level hook plugin template (`ddflow-project-hook.js`) written into a project's harness plugin directory | when the template text changes: its digest is what the operator approves (the approval names `version` and `plugin_digest`) | none to run: the file carries our marker, is rewritten from the template on re-install and removed on uninstall; an older copy keeps working on kilo and opencode 1.x until re-installed, but opencode 2.x cannot load a copy below version 4, so re-install is required there; a Kilo copy below version 5 sets no `KILO_SESSION_ID` until re-installed; on opencode 2.x a copy below version 6 notes a compaction when its summary is prepared, not when it is applied |
+| `services.swarm.lanehooks_plugin.VERSION` | 4 | the lane-private pre-tool hook plugin template the swarm lanehooks write into a lane's home (`ddflow-lane-hook.js`, SW-lane-hooks) | when the template text changes: its digest is what the operator approves once per template | none to run: the plugin is written per lane from the template and removed with the lane; a lane keeps its own copy until it is next (re)rendered, and opencode 2.x cannot load a copy below version 2; version 3 bounds the wait for one check by `[hooks].plugin_timeout_s` (read at each lane launch), and its new digest needs a new approval before a lane is launched with it |
+| `services.swarm.projectplugin.VERSION` | 7 | the project-level hook plugin template (`ddflow-project-hook.js`) written into a project's harness plugin directory | when the template text changes: its digest is what the operator approves (the approval names `version` and `plugin_digest`) | none to run: the file carries our marker, is rewritten from the template on re-install and removed on uninstall; an older copy keeps working on kilo and opencode 1.x until re-installed, but opencode 2.x cannot load a copy below version 4, so re-install is required there; a Kilo copy below version 5 sets no `KILO_SESSION_ID` until re-installed; on opencode 2.x a copy below version 6 notes a compaction when its summary is prepared, not when it is applied |
 
 The local state files that carry NO version are the markers and caches under `.ddflow/local/`
 (`upgrade-notice.json`, `upgrade-start.json`, `release-check.json`, `companion-probes.json`, the
@@ -147,6 +147,22 @@ outside the markers; a block stamped at a newer format level is never rewritten.
 whole line starting in column 0: a pair shown that way (even inside a fenced example) counts as
 a block, while one indented or quoted inside a sentence does not; the refresh backs the original
 up first (`.ddflow/backups/`).
+
+### A gate that was running when the version moved
+
+A `gate run` holds the code it started with. If the log is stamped by a newer minor or major
+while the command runs, that process is refused like any other older writer, and the rule above
+does not change for it. Its finished result is not lost:
+
+- as soon as the command ends, the result is kept under `.ddflow/local/handover/`;
+- the refused process starts a fresh one of the ddflow now installed, which records the result
+  instead of running the command, with the same checks as a normal run (it does not sync the
+  branch first);
+- with no newer ddflow installed here, the refusal stands and names the kept file. After the
+  upgrade, the same `ddflow gate run` records it without running the command again;
+- a kept result is taken up only when the log holds that agent's `gate.started` for it and no
+  outcome since;
+- the lease of a long command is renewed through a fresh process in the same way.
 
 ## Enforcement
 

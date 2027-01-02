@@ -183,7 +183,14 @@ def select(
     return unavailable(f"none of {list(binaries)} is installed (PATH, {list(extra_dirs)})")
 
 
-def instructions(agent: str, item: str, worktree: Path, *, ask_wait_s: int = 90) -> str:
+def instructions(
+    agent: str,
+    item: str,
+    worktree: Path,
+    *,
+    ask_wait_s: int = 90,
+    ran_anyway: Mapping[str, str] | None = None,
+) -> str:
     return _tpl.DEFAULT.render_from(
         paths.package_dir() / "templates",
         "harness/opencode/instructions.md.j2",
@@ -191,6 +198,7 @@ def instructions(agent: str, item: str, worktree: Path, *, ask_wait_s: int = 90)
         item=item,
         worktree=str(worktree),
         ask_wait_s=ask_wait_s,
+        ran_anyway={e: b for e, b in (ran_anyway or {}).items() if e},
     )
 
 
@@ -498,9 +506,13 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
                    allow_unverified_harness=allow_unverified)  # fmt: skip
     if isinstance(ep, Result):
         return ep
+    desc = descriptor if descriptor is not None else harnessreg.get(b.name)
+    ran_anyway = desc.headless.ran_anyway_errors if desc and desc.headless else {}
     instr = write_instructions(
         home,
-        instructions(agent, item, worktree, ask_wait_s=conf.agent.ask_wait_s),
+        instructions(
+            agent, item, worktree, ask_wait_s=conf.agent.ask_wait_s, ran_anyway=ran_anyway
+        ),
     )
     eff = _effective_mcp(b.name, descriptor)
     _merge_config(

@@ -221,15 +221,54 @@ def _join_body_lines(body: str) -> str:
     return "".join(out)
 
 
-def _strip_continuations(text: str) -> str:
+def _join_dquoted(text: str, n: int, i: int, out: list[str], comments: bool = False) -> int:
+    """Copy the `"..."` that opens at `i` to `out` without its continuations; the index after
+    it. With ``comments`` a `$(...)` in it is read as a command line: its comments stay whole."""
+    out.append('"')
+    j = i + 1
+    while j < n and text[j] != '"':
+        if text[j] == "\\" and j + 1 < n and text[j + 1] == "\n":
+            j += 2  # a continuation inside the double quote: dropped
+        elif text[j] == "\\":
+            out.append(text[j : j + 2])
+            j += 2
+        elif comments and text.startswith("$(", j):
+            end = min(_sub_body(text, n, [], set(), j), n)
+            out.append("$(" + _strip_continuations(text[j + 2 : end], comments))
+            j = end
+        else:  # includes a `'`, which is literal inside a double quote
+            out.append(text[j])
+            j += 1
+    if j < n:
+        out.append('"')
+        j += 1
+    return j
+
+
+def _starts_word(out: list[str]) -> bool:
+    """What has been read so far, continuations gone, ends where a word may start: nothing, or
+    a `_COMMENT_BOUNDARY` char that no backslash quotes."""
+    if not out:
+        return True
+    last = out[-1]
+    return last[-1] in _COMMENT_BOUNDARY and not last.startswith("\\")
+
+
+def _strip_continuations(text: str, comments: bool = False) -> str:
     """`text` with a backslash-newline removed (a line continuation joins a `$` / backtick over
     the break, so it is still a command substitution). A single quote keeps its backslash; `'`
-    inside a `"..."` is literal."""
+    inside a `"..."` is literal. With ``comments`` a comment is kept as it stands: bash continues
+    none, so the line after it is a command of its own."""
     out: list[str] = []
     i, n = 0, len(text)
     while i < n:
         c = text[i]
-        if _ansi_at(text, n, i):
+        if comments and c == "#" and _starts_word(out):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(text[i:j])
+            i = j
+        elif _ansi_at(text, n, i):
             j = _ansi_c_end(text, n, i)
             out.append(text[i:j])
             i = j
@@ -238,21 +277,7 @@ def _strip_continuations(text: str) -> str:
             out.append(text[i:] if j < 0 else text[i : j + 1])
             i = n if j < 0 else j + 1
         elif c == '"':
-            out.append('"')
-            j = i + 1
-            while j < n and text[j] != '"':
-                if text[j] == "\\" and j + 1 < n and text[j + 1] == "\n":
-                    j += 2  # a continuation inside the double quote: dropped
-                elif text[j] == "\\":
-                    out.append(text[j : j + 2])
-                    j += 2
-                else:  # includes a `'`, which is literal inside a double quote
-                    out.append(text[j])
-                    j += 1
-            if j < n:
-                out.append('"')
-                j += 1
-            i = j
+            i = _join_dquoted(text, n, i, out, comments)
         elif c == "\\" and i + 1 < n and text[i + 1] == "\n":
             i += 2
         elif c == "\\" and i + 1 < n:  # an escape: the quoted char is not a quote opener

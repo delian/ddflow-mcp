@@ -4,6 +4,7 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+import copy
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -32,6 +33,7 @@ from ...services.cleanup import (  # noqa: F401  (re-exported)
 from ...services.gates import deferred_outcome as DO
 from ...services.gates import measured as GM
 from ...services.gates import stale_head as SH
+from ...services.logview import log_view
 from .._base import _load
 from ..ci import check_after_merge
 from ..schedule_tick import lazy as _schedule_tick
@@ -57,6 +59,7 @@ from .merge_notes import (  # noqa: F401  (re-exported: callers and tests read t
     _landed_anyway,
     _record_red_proof_deferral,
     _red_proof_deferred,
+    _say_uncounted,
 )
 from .merge_pins import before_landing, landable
 from .merge_records import (
@@ -176,6 +179,7 @@ def _source(
     return found if stale is None else stale
 
 
+@log_view()  # one load, also for a caller that is no command
 def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may override, plus where it stands
     repo: Path,
     item: str,
@@ -228,6 +232,9 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     it = _require(st, item, "worktree.merged", cfg.lease.grace_s, log.clone_id(create=False))
     if isinstance(it, O.Outcome):
         return it
+    # The item as it was judged: the one in ``st`` is brought forward by what this merge itself
+    # writes, and by the end of its lease.
+    it = copy.deepcopy(it)
     if (contested := LS.contest_refusal(it, "worktree.merged", "merged")) is not None:
         return contested  # B2809f4213b: before any git action
     held = LS.foreign_live_lease(log, cfg, item, caller=agent)
@@ -541,6 +548,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     # Last: the after-merge check may record a result of its own.
     _schedule_tick(repo, via="merge", agent=agent)  # lazy, never raises; its events ride the commit
     committed = EC.commit_at(log, cfg, "merge", f"merge {item}")
+    uncounted = _say_uncounted(say, it)  # last, beside the result
     return O.ok(
         "worktree.merged",
         id=item,
@@ -564,5 +572,6 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         lease_released=freed,
         **_when(refreshed, export_refresh=refreshed),
         **({"red_proof": proof.evidence()} if proof else {}),
+        **uncounted,
         **committed,
     )

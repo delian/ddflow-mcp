@@ -29,6 +29,15 @@ Verify absence in the reviewed revision before claiming that any of these is mis
 When the surrounding source is unavailable, report defects supported by the evidence shown.
 
 ## Diff (part {{ chunk_index }} of {{ chunk_total }})
+{% if cut %}
+
+{{ cut }} Nothing is missing at that cut: the rest is in the other part. Anything else that is
+incomplete is a defect.
+{% endif %}
+{% if piece %}
+
+{{ piece }}
+{% endif %}
 
 {{ fence }}diff
 {{ diff }}

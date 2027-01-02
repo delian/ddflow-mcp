@@ -28,6 +28,7 @@ from ...services.gates.testcmd import coverage_of
 from ...services.guidance import inject as GI
 from ...services.guidance import retrieve as RT
 from ...services.review import checklist as CK
+from ...services.two_models import two_model_notes
 from ...views.markdown import new_reports_line
 from .._base import _load, missing_item_hint
 from ..lifecycle.claim import _new_report_count
@@ -226,7 +227,8 @@ def status(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
             lines.append("\n" + governing.text.rstrip())
     _lines = _coverage_notes(it, s)
     lines.extend(_lines)
-    lines.extend(f"\n  NOTE: {note}" for note in G.tier_notes(it, gates))
+    notes = (*two_model_notes(it), *G.tier_notes(it, gates))
+    lines.extend(f"\n  NOTE: {note}" for note in notes)
 
     readme = readme_report(st, cfg, item, repo=repo)
     if readme:

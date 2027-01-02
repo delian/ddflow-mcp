@@ -25,7 +25,7 @@ from .contention import text as contention_text
 from .estimate import build as estimate_build
 from .estimate import has_figures as estimate_ok
 from .estimate import text as estimate_text
-from .facts import collect
+from .facts import collect, collect_spans
 from .forecast import forecast as forecast_view
 from .grid import sample as grid_sample
 from .grid import utilisation
@@ -262,11 +262,11 @@ def run(  # noqa: C901, PLR0911, PLR0913 -- one view dispatch and its optional s
         return _queue(state, cfg, queue, phase, full)
     if view in ("swarm", "suitewaste", "killed", "contention", "estimate"):
         return _own_fold(view, events, state, cfg, now, phase, floor, probes)
+    if view == "forecast":
+        f = forecast_view(collect_spans(events, state, now, cfg), state, cfg, now, phase)
+        return Answer(f["available"], f["reason"], metrics=f, text=text_forecast(f))
     facts = collect(events, state, now, cfg)
     ctx = Context(facts, cfg, now, floor, phase)
-    if view == "forecast":
-        f = forecast_view(facts, state, cfg, now, phase)
-        return Answer(f["available"], f["reason"], metrics=f, text=text_forecast(f))
     if view == "retro":
         return _retro(item, events, facts, state)
     if view == "stages":

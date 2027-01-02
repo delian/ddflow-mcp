@@ -30,6 +30,7 @@ from . import approval as AP
 from . import logblobs as LB
 from .approvals import consume as CN
 from .approvals.canon import Canon
+from .ask.engine import denial
 from .gates import baseline_red as BR
 from .gates.defs import required_gates
 
@@ -88,6 +89,18 @@ def auto_superseded(auto: dict, cfg=None) -> bool:
     )
 
 
+def _said_no(state: State, item: str, gate: str) -> dict | None:
+    canon = Canon(verb="approve.partial", agent="ddflow", item=item, target=gate)
+    return denial(state, canon.subject())
+
+
+def denied(state: State, item: str, gate: str) -> str:
+    """The request by which a person said no to accepting ``gate``'s partial, "" when they did
+    not: then no automatic acceptance stands, only a later one of their own."""
+    said = _said_no(state, item, gate)
+    return said["id"] if said else ""
+
+
 def person_only(it: Item, gate: str, cfg=None) -> bool:
     """Is ``gate`` a measured baseline-red partial that only a person may accept now?
 
@@ -112,9 +125,17 @@ def accepted(state: State, it: Item, gate: str, cfg=None) -> AP.Verdict:
     and the measurement allows it) or by a person?"""
     if refusal(it, gate):
         return AP.Verdict(False, refusal(it, gate))
-    if ids := auto_ids(it, gate, cfg):
+    said_no = _said_no(state, it.id, gate)
+    if not said_no and (ids := auto_ids(it, gate, cfg)):
         return AP.Verdict(True, f"accepted-baseline-red automatically: {', '.join(ids[:5])}")
-    return AP.check(state, subject(it.id, gate), digest(it, gate))
+    theirs = AP.check(state, subject(it.id, gate), digest(it, gate))
+    if not said_no:
+        return theirs
+    when = said_no.get("revoked_at") or said_no["answered_at"]
+    if theirs.ok and theirs.row and theirs.row["at"] > when:
+        return theirs
+    why = "that approval is older" if theirs.ok else theirs.reason
+    return AP.Verdict(False, f"a person denied accepting it ({said_no['id']}): {why}")
 
 
 def grant(
