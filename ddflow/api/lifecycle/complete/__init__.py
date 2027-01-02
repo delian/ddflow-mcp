@@ -40,6 +40,7 @@ _SUBMODULE_OF = {
     "_held_refusal": "checks",
     "_others_lease": "checks",
     "_phase_suite": "checks",
+    "_preview_regression_closure": "checks",
     "_refuted_extra": "checks",
     "_umbrella_children": "checks",
     "_close_arg_refusal": "closing",
