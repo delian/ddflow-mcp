@@ -172,11 +172,12 @@ def judge(marks: list[tuple[str, str]], reply: str) -> tuple[str, str]:
 
 
 def run(rev: Reviewer, **race_kw: Any) -> Probe:
-    """Ask ``rev`` `read_probe_tries` times, one request at a time; the first loss ends it. All but
-    the last request begin alike and end differently, so that no cached reply can answer them."""
+    """Ask ``rev`` `read_probe_tries` times, one request at a time; the first loss, or no answer,
+    ends it. All but the last request begin alike and end differently, so that no cached reply can
+    answer them. One reply that shows nothing leaves the whole probe open, unless another shows a loss."""
     one = dataclasses.replace(rev, hedge=1, max_concurrency=1)
     tries = max(1, rev.read_probe_tries)
-    chars, shared = _chunk_budget(rev), ENTROPY.token_hex()
+    chars, shared, unclear = _chunk_budget(rev), ENTROPY.token_hex(), ""
     for n in range(1, tries + 1):
         seed = ENTROPY.token_hex() if n == tries and n > 1 else shared
         body, marks = text(seed, chars)
@@ -186,9 +187,10 @@ def run(rev: Reviewer, **race_kw: Any) -> Probe:
         if error or not reply:
             return Probe(UNKNOWN, error or "the reply was empty", n, answered=False)
         state, detail = judge(marks, reply)
-        if state != READ:
+        if state == LOST:
             return Probe(state, detail, n)
-    return Probe(READ, "", tries)
+        unclear = unclear or detail
+    return Probe(UNKNOWN if unclear else READ, unclear, tries)
 
 
 def _identity(rev: Reviewer) -> str:

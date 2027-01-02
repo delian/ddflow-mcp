@@ -164,6 +164,18 @@ def test_a_model_that_copies_nothing_is_said_and_not_held_against_it(tmp_path, m
     assert not any("came back" in x for x in said)
 
 
+@pytest.mark.parametrize("later", ["a loss", "a copy"])
+def test_one_reply_that_shows_nothing_does_not_end_the_probe(tmp_path, model, later):
+    if later == "a loss":
+        model.lose = _drop(r"== ", 3)
+    copy = model.says
+    model.says = lambda text: "What is this?" if len(model.probes) == 1 else copy(text)
+    got: list = []
+    _probed(tmp_path, read_probe=got.append)
+    assert len(model.probes) == 3 == got[0].requests
+    assert got[0].lost if later == "a loss" else got[0].unclear, "two good copies of three"
+
+
 def test_text_around_the_copied_lines_is_no_loss(tmp_path, model):
     model.says = lambda text: "Here:\n" + "\n".join(f"- `{x}`" for x in TAGGED.findall(text))
     assert _probed(tmp_path).status == RV.REVIEWED
