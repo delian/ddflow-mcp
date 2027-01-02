@@ -34,6 +34,10 @@ When the surrounding source is unavailable, report defects supported by the evid
 {{ cut }} Nothing is missing at that cut: the rest is in the other part. Anything else that is
 incomplete is a defect.
 {% endif %}
+{% if piece %}
+
+{{ piece }}
+{% endif %}
 
 {{ fence }}diff
 {{ diff }}
