@@ -94,6 +94,7 @@ def _refresh_outcome(tree: Path, plan: Adoption, off: list[str]) -> O.Outcome:
         "agents": adopted_agents(tree, docs_dir=plan.docs),
         "tree": str(tree),
         "refresh_docs": True,
+        "plan": plan.plan,
         "companions_ready": [],
         "companions_absent": [],
         "text": "",
@@ -143,6 +144,12 @@ def setup(
     """
 
     plan = plan or Adoption()
+    if plan.plan and not plan.refresh_docs:  # before anything is read or written
+        why = (
+            "a plan covers only a docs refresh (--refresh-docs --plan): ddflow cannot preview a "
+            "whole adoption, so nothing was written"
+        )
+        return O.refused("setup", why, actions=[], agents=[], text="")
     log, cfg, _st = _load(repo, agent)
     try:
         # An older ddflow must not rewrite what a newer one wrote (the managed blocks and

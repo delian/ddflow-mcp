@@ -1,0 +1,2 @@
+bytes = 194
+reason = "the merge queue looks for ignored files before it merges the base"

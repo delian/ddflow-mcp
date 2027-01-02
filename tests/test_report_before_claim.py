@@ -129,7 +129,7 @@ def test_a_record_made_before_the_claim_settles_what_was_refused_there(two):
     rid = RO.ident("ddflow claim T1", "the lane cap")
     EventLog(two, LANE).append("session.note", "s1", {"text": f"{rid}: the cap was reached"})
     _claim(two, "T1")
-    assert f"[{rid}, the lane's reason: the cap was reached]" in _text(two)
+    assert f"[{rid}, the lane's reason: {rid}: the cap was reached]" in _text(two)
 
 
 def test_the_kept_report_gives_only_the_number_of_them(two):
