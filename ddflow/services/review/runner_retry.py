@@ -6,6 +6,7 @@ empty is asked again by a request that no cache has seen (B58dbd5cedf)."""
 from __future__ import annotations
 
 import dataclasses
+import re
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -69,19 +70,45 @@ def _retry_empty(
     return out
 
 
+#: What `split_diff` keeps free beside the ``@@`` line of a hunk that it cuts.
+_HUNK_SPARE = 9
+
+
+def _holds_change(piece: str) -> bool:
+    """Whether a hunk of ``piece`` adds or removes a line. Only below the first ``@@`` of a file: there
+    ``+++ i;`` is the added line ``++ i;``, and above it the name of the file."""
+    hunks = (s.partition("\n@@")[2] for s in unidiff.sections(piece))
+    return any(re.search(r"(?m)\n[+-]", h) for h in hunks)  # a line of its own, not the `@@` line
+
+
 def _halves(piece: str) -> list[str]:
-    """``piece`` in two or three (by file, then by hunk, as `split_diff` always does), or [] when it
-    does not split into parts that together carry every file header: halves missing a file
+    """``piece`` in two or three (by file, then by hunk, as `split_diff` always does), with room for the
+    header that each piece of a file carries: without it a small change was cut to shreds (Bf8933b8f09).
+    A piece that holds context and no change is left out, since there is nothing in it to review; so one
+    piece can be the answer, smaller than the whole. [] when it does not split into parts that together carry every file header: halves missing a file
     would let the chunk count as reviewed without it (split_diff no longer drops a hunkless
     section, B779270c994; this stays as the invariant check, not as a workaround). No header at
     all is not "every header kept": there is nothing to check the halves against (roborev)."""
     _split_diff = sys.modules[__package__].split_diff
 
-    pieces = _split_diff(piece, max(1, (len(piece) + 1) // 2))
+    heads = [len(s.split("\n@@ ")[0]) for s in unidiff.sections(piece)]
+    marks = [len(m) for m in re.findall(r"(?m)^@@ .*\n", piece)]
+    # Half of everything, and half a header and half an `@@` line more: what is cut in the middle of a
+    # file, or of a hunk, carries them a second time.
+    again = max(heads, default=0) // 2 + max(marks, default=0) // 2 + _HUNK_SPARE
+    room = (len(piece) + 1) // 2 + again
+    pieces = _split_diff(piece, max(1, min(room, len(piece) - 1)))
     headers = unidiff.headers(piece)
     if len(pieces) <= 1 or not headers or not all(any(h in p for p in pieces) for h in headers):
         return []
-    return pieces
+    changed = [p for p in pieces if "\n@@ " not in p or _holds_change(p)]
+    lost = [h for h in headers if not any(h in p for p in changed)]
+    kept: list[str] = []
+    for p in pieces:  # a file with context only keeps one piece
+        if p in changed or any(h in p for h in lost):
+            kept.append(p)
+            lost = [h for h in lost if h not in p]
+    return kept
 
 
 def _halving(rev: Reviewer, too_few: bool, rounds: int) -> tuple[Reviewer, dict[str, int]]:
@@ -103,6 +130,7 @@ def _retry_truncated(
     rounds: int = 1,
     most: int = 0,
     partial: dict[int, list[str]] | None = None,
+    pieces: dict[int, int] | None = None,
     **race_kw: Any,
 ) -> list[tuple[str, str]]:
     """Give a chunk that ran out of budget, or of time, on EVERY copy another go in halves.
@@ -120,7 +148,8 @@ def _retry_truncated(
     unchanged. A chunk some parts of which never came back is unreviewed with the reason
     and how many parts did; the replies of the parts that did are put in ``partial[i]`` so
     their findings are kept (bug B587e607ad9: a ~4.5k-char chunk looped for 1800 s twice).
-    ``most`` (> 0) bounds the requests of a round: a chunk whose parts no longer fit stays lost.
+    ``pieces[i]`` gets in how many pieces chunk ``i`` (from 0) was sent again; ``render(piece, n, (k, of))`` names
+    each. ``most`` (> 0) bounds the requests of a round: a chunk whose parts no longer fit stays lost.
     """
     lost = [i for i, (_c, err) in enumerate(results) if _retryable(err)]
     if not lost:
@@ -134,7 +163,9 @@ def _retry_truncated(
             break
         parts = grown
         tried.update(i for i, _k in todo)
-        users = [render(parts[i][k][0], i + 1) for i, k in todo]
+        users = [render(parts[i][k][0], i + 1, (k + 1, len(parts[i]))) for i, k in todo]
+        if pieces is not None:
+            pieces.update({i: len(parts[i]) for i, _k in todo})
         _race_ = sys.modules[__package__]._race
 
         again = _race_(rev, system, users, started, **race_kw)
