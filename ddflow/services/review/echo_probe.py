@@ -134,41 +134,40 @@ def _tidy(line: str) -> str:
     return " ".join(line.split())
 
 
-def _copied(line: str, reply_line: str) -> bool:
-    """Whether ``reply_line`` is a copy of ``line`` at all, good or bad, and not only a mention of its
-    tag: it has at least half of its words."""
-    words, there = line.split(), set(reply_line.split())
-    return 2 * sum(w in there for w in words) >= len(words)
+def _whole(line: str, lines: list[str], sent: list[str]) -> bool:
+    """Whether a reply line holds ``line`` and no second marked line: two in one have run together."""
+    return any(line in x and not any(o in x for o in sent if o != line) for x in lines)
 
 
-def _best(mark: tuple[str, str], tags: list[str], lines: list[str]) -> tuple[str, bool]:
-    """(the copy of a marked line that came back, "" for none; whether it is whole). Lines that ran
-    together are no whole copy: a good one holds no other tag."""
-    tag, line = mark[0], _tidy(mark[1])
-    copies = [x for x in lines if tag in x and _copied(line, x)]
-    for x in copies:
-        if line in x and not any(other in x for other in tags if other != tag):
+def _damaged(tag: str, line: str, lines: list[str], tags: list[str]) -> tuple[str, bool]:
+    """(what came back in place of ``line``, "" for nothing; whether it is sure to be a copy). Sure is
+    a line with half of its words. One of its own that ends in this tag, and names no other, may be."""
+    words = line.split()
+    there = [x for x in lines if tag in x]
+    for x in there:
+        if 2 * sum(w in x.split() for w in words) >= len(words):
             return x, True
-    return (copies[0] if copies else ""), False
+    ends = (x for x in there if x.rstrip("`*_.)\"'").endswith(tag))
+    return next((x for x in ends if not any(o in x for o in tags if o != tag)), ""), False
 
 
 def judge(marks: list[tuple[str, str]], reply: str) -> tuple[str, str]:
-    """(state, what differs) of one reply. Text around a copied line is no difference."""
-    lines, tags = [_tidy(x) for x in reply.splitlines()], [tag for tag, _line in marks]
-    got = [(mark, *_best(mark, tags, lines)) for mark in marks]
-    named = [next((x for x in lines if tag in x), "") for tag in tags]
-    if not any(copy for _mark, copy, _whole in got) and 2 * sum(map(bool, named)) < len(tags):
+    """(state, what differs) of one reply. Text around a copied line is no difference. A reply that
+    copies no line for sure, and has less than half of the tags at the end of a line, shows nothing."""
+    lines = [_tidy(x) for x in reply.splitlines()]
+    tags, sent = [tag for tag, _line in marks], [_tidy(line) for _tag, line in marks]
+    wrong, sure, maybe = [], 0, 0
+    for tag, line in zip(tags, sent, strict=True):
+        place = tag[2:].partition("-")[0]
+        if _whole(line, lines, sent):
+            sure += 1
+            continue
+        copy, certain = _damaged(tag, line, lines, tags)
+        sure, maybe = sure + certain, maybe + bool(copy)
+        back = f"came back as {copy[:_QUOTED]!r}" if copy else "did not come back"
+        wrong.append(f"a line at the {place} {back}; sent was {line[:_QUOTED]!r}")
+    if not sure and 2 * maybe < len(marks):
         return UNKNOWN, "the reply holds none of the marked lines"
-    wrong = []
-    for ((tag, line), best, whole), mention in zip(got, named, strict=True):
-        copy = best or mention
-        place, sent = tag[2:].partition("-")[0], _tidy(line)[:_QUOTED]
-        if not copy:
-            wrong.append(f"a line at the {place} did not come back: {sent!r}")
-        elif not whole:
-            wrong.append(
-                f"a line at the {place} was sent as {sent!r} and came back as {copy[:_QUOTED]!r}"
-            )
     return (LOST, "; ".join(wrong)) if wrong else (READ, "")
 
 
@@ -246,12 +245,13 @@ def reading_problem(
         asked(got)
         note = ""
         # no answer, or no copy, takes nothing back that an earlier probe showed
-        if got.answered and not (got.state == UNKNOWN and row.get("state") == LOST):
+        held = row.get("state") == LOST or "unreadable" in row
+        if got.answered and not (got.state == UNKNOWN and held):
             note = _keep(repo, rev, got)
         say(f"  [{rev.name}] {got.line()}{note}")
         if got.state != UNKNOWN:
             row = {"state": got.state, "at": CLOCK.wall(), "detail": got.detail}
-    elif why := row.get("unreadable"):
+    if why := row.get("unreadable"):
         return (
             f"reading state unknown: {why}. It may have been a loss: `ddflow reviewers test "
             f"{rev.name}` asks again"

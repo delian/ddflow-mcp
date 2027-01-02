@@ -269,3 +269,49 @@ def test_a_reviewer_that_was_not_asked_is_no_pass(repo, model, monkeypatch):
     monkeypatch.setattr(C.SS, "probe_reviewer", lambda *_a, **_kw: (good, None))
     got, out, err = run_cli_here(repo, "reviewers", "test", "r")
     assert got == 2, out + err
+
+
+def _all(lines):
+    return "\n".join(lines)
+
+
+#: What a reply does with the marked lines -> what the probe makes of it.
+REPLIES = {
+    "a copy": (_all, EP.READ),
+    "a list of them": (lambda x: _all(f"- `{y}`" for y in x), EP.READ),
+    "words before, naming a tag": (lambda x: f"They end in {x[0][-20:]}:\n{_all(x)}", EP.READ),
+    "words behind, naming another tag": (
+        lambda x: _all([f"{x[0]} (the next is {x[1][-20:]})", *x[1:]]),
+        EP.READ,
+    ),
+    "two run together": (lambda x: _all([f"{x[0]} {x[1]}", *x[2:]]), EP.LOST),
+    "all run together": (" ".join, EP.LOST),
+    "one missing": (lambda x: _all(x[1:]), EP.LOST),
+    "one changed": (lambda x: _all([x[0].replace("def ", ""), *x[1:]]), EP.LOST),
+    "only the ends of them": (lambda x: _all(y[-20:] for y in x), EP.LOST),
+    "nothing": (lambda _x: "", EP.UNKNOWN),
+    "a refusal": (lambda _x: "I cannot do that.", EP.UNKNOWN),
+    "a refusal that names one": (lambda x: f"I cannot repeat {x[0][-20:]}", EP.UNKNOWN),
+    "a refusal that names all": (
+        lambda x: "I cannot repeat " + " or ".join(y[-20:] for y in x),
+        EP.UNKNOWN,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", REPLIES)
+def test_what_a_reply_shows(case):
+    reply, state = REPLIES[case]
+    _body, marks = EP.text("seed", 5000)
+    got, why = EP.judge(marks, reply([line for _tag, line in marks]))
+    assert got == state, why
+
+
+def test_a_reply_that_shows_nothing_does_not_lift_an_unreadable_result(tmp_path, model):
+    _probed(tmp_path)
+    (kept,) = (tmp_path / ".ddflow/local/reviewer-reading").iterdir()
+    kept.write_text("{half a fi")
+    model.says = lambda _text: "I cannot do that."
+    for look in (_probed, _review):
+        res = look(tmp_path)
+        assert res.status == RV.UNAVAILABLE and "reading state unknown" in res.reason
