@@ -52,7 +52,7 @@ def _recorded(repo: Path) -> list[str]:
 
 @pytest.mark.parametrize("how", ["--no-ff", "--ff-only"])
 def test_a_merge_taken_up_after_main_moved_names_its_own_landing(item, how):
-    repo, tree = item
+    repo = item[0]
     git(repo, "merge", "-q", how, "--no-edit", "ddflow/T1")  # landed; the record died
     landed = git(repo, "rev-parse", "HEAD")
     _commit(repo, "later.txt", "unrelated\n")
@@ -65,7 +65,7 @@ def test_a_merge_taken_up_after_main_moved_names_its_own_landing(item, how):
 
 @pytest.mark.parametrize("others", ["later.txt", "a.py"], ids=["elsewhere", "the item's file"])
 def test_after_a_re_claim_and_a_sync_it_names_the_first_landing(item, others):
-    repo, _tree_ = item
+    repo = item[0]
     code, out, err = run_cli(repo, "merge", "T1")
     assert code == 0, out + err
     (first,) = _recorded(repo)
@@ -82,7 +82,7 @@ def test_after_a_re_claim_and_a_sync_it_names_the_first_landing(item, others):
 
 
 def test_new_work_landed_after_a_re_claim_is_its_own_landing(item):
-    repo, _tree_ = item
+    repo = item[0]
     assert run_cli(repo, "merge", "T1")[0] == 0
     git(repo, "commit", "-qam", "events", "--allow-empty")
     tree = _tree(repo, "T1")
@@ -100,7 +100,7 @@ def test_new_work_landed_after_a_re_claim_is_its_own_landing(item):
 
 def test_rebased_work_landed_after_a_re_claim_is_its_own_landing(item):
     """A rebase gives the branch's commits new ids: its reflog still holds that it made them."""
-    repo, _tree_ = item
+    repo = item[0]
     assert run_cli(repo, "merge", "T1")[0] == 0
     git(repo, "commit", "-qam", "events", "--allow-empty")
     tree = _tree(repo, "T1")
@@ -117,8 +117,9 @@ def test_rebased_work_landed_after_a_re_claim_is_its_own_landing(item):
     assert _recorded(repo)[-1] == landed
 
 
-def test_with_no_reflog_left_the_known_landing_is_named(item):
-    repo, _tree_ = item
+def test_with_no_reflog_left_the_merge_is_refused_and_records_nothing_new(item):
+    """`merge` cannot tell which commits the branch made, and says so before recording."""
+    repo = item[0]
     assert run_cli(repo, "merge", "T1")[0] == 0
     (first,) = _recorded(repo)
     git(repo, "commit", "-qam", "events", "--allow-empty")
@@ -129,5 +130,5 @@ def test_with_no_reflog_left_the_known_landing_is_named(item):
 
     code, out, err = run_cli(repo, "merge", "T1")
 
-    assert code == 0, out + err
-    assert _recorded(repo)[-1] == first
+    assert code == 3 and "no reflog" in out + err, out + err
+    assert _recorded(repo) == [first]

@@ -25,18 +25,18 @@ _MADE_HERE = ("commit:", "commit (amend):", "cherry-pick:", "revert:")
 
 def _worked_since(repo: Path, branch: str, since: str, head: str) -> bool:
     """Was a commit of the branch's own made after ``since`` and landed in ``head``? ddflow's own
-    files apart. True when git cannot tell."""
+    files apart. A branch with no reflog left says nothing: the landing already known stands."""
     log = W.git(repo, "reflog", "show", "--format=%H %gs", branch, "--")
-    if not log.ok or not log.out.strip():
-        return True
+    if not log.ok:
+        return False
+    rebased = False  # newest first: a commit older than a rebase landed under another id
     for line in log.out.splitlines():
         sha, _, said = line.partition(" ")
-        if (
-            not said.startswith(_MADE_HERE)
-            or _holds(repo, since, sha)
-            or not _holds(repo, head, sha)
-        ):
+        rebased = rebased or said.startswith("rebase")
+        if not said.startswith(_MADE_HERE) or _holds(repo, since, sha):
             continue
+        if not rebased and not _holds(repo, head, sha):
+            continue  # made, then taken back
         files = W.git(repo, "show", "--name-only", "--pretty=format:", sha)
         if not files.ok or any(f and not is_state(f) for f in files.out.splitlines()):
             return True
