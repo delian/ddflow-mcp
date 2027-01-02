@@ -28,8 +28,6 @@ from ...views import human
 from .. import mcp_snapshot
 from .._base import _load
 from ..knowledge import session_note
-from .config_landing import Plan, Spent, land, not_the_operators
-from .config_landing import plan as landing_plan
 
 
 @dataclass
@@ -256,12 +254,12 @@ def _approval_stamp(
     target: _Target,
     approval: str,
     marked: bool,
-    lands: Plan | None = None,
-) -> Spent:
+    lands: CC.Plan | None = None,
+) -> CC.Spent:
     """The refusal, or the stamp and the use of the operator's approval of this write, which with
     ``lands`` is committed to main at once."""
     if not marked:
-        return Spent(
+        return CC.Spent(
             _config_refused(
                 "--approval is an agent's route; a person configures it directly",
                 key=edit.set or "append-toml",
@@ -269,7 +267,7 @@ def _approval_stamp(
             )
         )
     if cfg.sources.get("agent.id") == "derived":
-        return Spent(
+        return CC.Spent(
             _config_refused(
                 "config approval requires a named agent. Set --agent or DDFLOW_AGENT to your "
                 "own identity and use it for both the request and the later application.",
@@ -287,9 +285,9 @@ def _approval_stamp(
             "own with `--approval request`"
         )
     elif lands is not None:
-        why = not_the_operators(row)
+        why = CC.not_the_operators(row)
     if why:
-        return Spent(_config_refused(f"refusing: {why}", key=edit.set, value=edit.value))
+        return CC.Spent(_config_refused(f"refusing: {why}", key=edit.set, value=edit.value))
     approval_target = edit.set or edit.append_toml
     canon = Canon(
         verb="config.set",
@@ -315,11 +313,11 @@ def _approval_stamp(
         # the unprefixed "to ask the operator" steering message: every refusal is already
         # prefixed here -- adding "refusing: " stacked it
         # (B-config-phase-doubled-refusing-prefix).
-        return Spent(_config_refused(decision.message, key=edit.set, value=edit.value))
-    return Spent(stamp=decision.stamp, use=decision.use)
+        return CC.Spent(_config_refused(decision.message, key=edit.set, value=edit.value))
+    return CC.Spent(stamp=decision.stamp, use=decision.use)
 
 
-def _landing(repo: Path, cfg, edit: ConfigEdit, target: _Target) -> Plan | str | None:
+def _landing(repo: Path, cfg, edit: ConfigEdit, target: _Target) -> CC.Plan | str | None:
     """The commit to main this approved write is made with, why it cannot be made now, or None for
     a write that is none of main's (`configcommit.applies`), or adds a block and no one setting."""
     if not edit.set or target.layer != "file" or target.label or not CC.applies(repo, cfg):
@@ -329,7 +327,7 @@ def _landing(repo: Path, cfg, edit: ConfigEdit, target: _Target) -> Plan | str |
     )
     if dry.error:
         return str(dry.error)
-    return landing_plan(repo, edit.set, CW._literal(_set_value(edit.set, edit.value)), dry.text)
+    return CC.plan(repo, edit.set, CW._literal(_set_value(edit.set, edit.value)), dry.text)
 
 
 def _tree_note(target: _Target) -> str:
@@ -473,11 +471,10 @@ def _change(
     where: Path | None,
     agent: str,
     approval: str,
+    marked: bool,
 ) -> O.Outcome:
-    """Write ``edit``: a person's as it is, an agent's with the operator's ``approval``."""
+    """Write ``edit``: a person's as it is, an agent's (``marked``) with the operator's ``approval``."""
     log, cfg, state = loaded
-    # Asked once, and only for a write: it decides both the approval route and the guards.
-    marked = bool(AP.agent_marker(agent))
     target = _target(repo, layer, where)
     # Machine-local keys (parallelism, reviewers, companions) default to the local layer:
     # this machine's own answer must not reach the committed file silently (DX-machine-local-keys).
@@ -501,11 +498,11 @@ def _change(
             agent=agent,
         )
 
-    def spend() -> Spent:
+    def spend() -> CC.Spent:
         return _approval_stamp(log, cfg, state, edit, target, approval, marked, lands)
 
     if approval and lands is not None and approval != CN.REQUEST:
-        done = land(
+        done = CC.land(
             repo,
             cfg,
             lands,
@@ -516,10 +513,10 @@ def _change(
             give_back=lambda use, why: CN.give_back(log, approval, use, why=why),
         )
     else:
-        spent = spend() if approval else Spent(stamp={})
-        if spent.refused is not None:  # an Outcome that refused is falsy
+        spent = spend() if approval else None
+        if spent and spent.refused is not None:  # an Outcome that refused is falsy
             return spent.refused
-        done = write(spent.stamp or {})
+        done = write((spent and spent.stamp) or {})
     if done:  # the MCP shim reads its settings from there: the next connection has them
         mcp_snapshot.refresh_limits(repo)
     return done
@@ -553,8 +550,11 @@ def configure(
     log, cfg, state = _load(repo, agent)
     layer = _default_layer(cfg, edit)
     if edit.set or edit.append_toml:
+        # Asked once, and only for a write: it decides both the approval route and the guards.
+        marked = bool(AP.agent_marker(agent))
+        held = (log, cfg, state)
         return _change(
-            repo, edit, (log, cfg, state), layer, where=where, agent=agent, approval=approval
+            repo, edit, held, layer, where=where, agent=agent, approval=approval, marked=marked
         )
 
     explained = cfg.explain()

@@ -16,7 +16,6 @@ from helpers import git
 from test_approvals_mcp import person_approves
 
 from ddflow.api.setup import config as A
-from ddflow.api.setup import config_landing as CL
 from ddflow.core import outcome as O
 from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
@@ -174,7 +173,7 @@ def test_no_standing_rule_puts_a_setting_onto_main(proj):
     out = _set(proj, ask)
     assert out.exit == O.REFUSED and "standing rule" in out.reason
     assert _head(proj) == head and _value(proj) is None
-    assert CL.not_the_operators({"id": "Q", "policy": False, "via": "harness"}) == ""
+    assert CC.not_the_operators({"id": "Q", "policy": False, "via": "harness"}) == ""
 
 
 def test_an_approval_that_did_not_say_it_covers_no_commit(proj, monkeypatch):
