@@ -8,12 +8,18 @@ from pathlib import Path
 from ...infra.fsio import NewerContent, RegionError, atomic_write, replace_text
 from ._refused import Refused
 from ._rules import (
+    AGENTS_MD,
     BLOCK,
+    CLAUDE_MD,
+    CURRENT,
+    DUPLICATE,
     LEGACY_BEGIN,
     LEGACY_END,
+    STALE,
     _stamped,
     block_body,
     block_edited,
+    block_newer,
     block_spans,
     has_legacy_block,
 )
@@ -127,3 +133,125 @@ def _upsert_block(path: Path, section: str, label: str = "") -> str:
     prefix = existing.rstrip() + "\n\n" if existing.strip() else f"# {path.parent.name}\n\n"
     replace_text(path, prefix + section.strip() + "\n")
     return f"{'appended to' if existing.strip() else 'created'} {name}"
+
+
+# -- CLAUDE.md ------------------------------------------------------------
+#
+# `CLAUDE.md`: a short file that imports `AGENTS.md`, where the managed block is (D-ai-import).
+#
+# Claude Code reads `AGENTS.md` by itself only while no `CLAUDE.md` exists, and it follows an
+# `@AGENTS.md` import in one (https://code.claude.com/docs/en/memory#agents-md). A `CLAUDE.md` of a
+# person's own that does not import it gets the block, as it always did: whether Claude Code sees
+# their `AGENTS.md` is theirs to decide.
+
+IMPORT = f"@{AGENTS_MD}"
+
+#: What to do with the file: nothing, take the block out, write the import, or keep the block in it.
+AS_IS, DROP, CREATE, CONVERT, KEEP = "as_is", "drop", "create", "convert", "keep"
+
+_IMPORT = re.compile(rf"(?<!\S)@(?:\./)?{re.escape(AGENTS_MD)}(?!\S)")
+#: Where Claude Code follows no import: a comment, a fenced block (one left open runs to the end), a code
+#: span, which ends with its paragraph.
+_INERT = re.compile(
+    r"<!--.*?(?:-->|\Z)"
+    r"|<(?P<tag>pre|code|script|style|textarea)(?:\s[^>]*)?>.*?(?:</(?P=tag)>|\Z)"
+    r"|^ {0,3}(?P<fence>`{3,}|~{3,}).*?(?:^ {0,3}(?P=fence)[`~]*[ \t]*$|\Z)"
+    r"|(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=ticks)(?!`)",
+    re.DOTALL | re.MULTILINE | re.IGNORECASE,
+)
+
+
+def _imports_source(text: str) -> bool:
+    """Whether ``text`` surely imports `AGENTS.md`. An import after four spaces or a tab, anywhere on its
+    line, may be code (in a list, in a quote) and is not relied on: taking code for an import would
+    leave the rules unread, the other mistake only repeats them."""
+    return any(
+        not re.search(r" {4}|\t", line[: found.start()])
+        for line in _INERT.sub("\0", text).splitlines()
+        for found in _IMPORT.finditer(line)
+    )
+
+
+def _outside(text: str) -> str:
+    """``text`` without its managed blocks."""
+    for lo, hi in reversed(block_spans(text)):
+        text = text[:lo] + text[hi:]
+    return text
+
+
+def _title(path: Path) -> str:
+    return f"# {path.parent.name}"
+
+
+def _importing(path: Path) -> str:
+    return f"{_title(path)}\n\n{IMPORT}\n"
+
+
+def plan_claude_md(path: Path) -> str:
+    """Which of the five ``path`` needs. KEEP whenever anything is unusual: unreadable, one file with
+    `AGENTS.md`, broken markers, or a block a newer ddflow wrote."""
+    source = path.with_name(AGENTS_MD)
+    if not path.exists():
+        return CREATE
+    try:
+        if source.exists() and path.samefile(source):
+            return KEEP
+        text = path.read_text(encoding="utf-8")
+        mine = _outside(text)
+        newer = any(block_newer(text[lo:hi]) for lo, hi in block_spans(text))
+    except (OSError, UnicodeDecodeError, RegionError):
+        return KEEP
+    if newer:
+        return KEEP
+    if _imports_source(mine):
+        return DROP if mine != text else AS_IS
+    # Nothing beside ddflow's own block but the title adopt writes (the operator, Qbf8ca7d142)
+    return CONVERT if mine.strip() in ("", _title(path)) else KEEP
+
+
+def claude_md_state(path: Path, state: str) -> str:
+    """What `rules_status` says of ``path``, whose block alone would be ``state``: a file that imports
+    `AGENTS.md` needs no block, and one the next refresh rewrites is behind."""
+    todo = plan_claude_md(path)
+    if todo == AS_IS:
+        return CURRENT
+    return STALE if todo in (DROP, CONVERT) and state != DUPLICATE else state
+
+
+def _source_holds_the_block(path: Path) -> bool:
+    try:
+        return BLOCK.owns(path.with_name(AGENTS_MD).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, RegionError):
+        return False
+
+
+def write_claude_md(path: Path, section: str) -> str:
+    """Bring ``path`` up to date, after `AGENTS.md` was written: without a block there, the block
+    belongs here."""
+    todo = plan_claude_md(path) if _source_holds_the_block(path) else KEEP
+    if todo == KEEP:
+        return _upsert_block(path, section, CLAUDE_MD)
+    if todo == AS_IS:
+        return f"{CLAUDE_MD} imports {AGENTS_MD}, which holds the managed block"
+    if todo == CREATE:
+        replace_text(path, _importing(path))
+        return f"created {CLAUDE_MD}: it imports {AGENTS_MD}"
+    text, note = path.read_text(encoding="utf-8"), ""
+    if any(block_edited(text[lo:hi]) for lo, hi in block_spans(text)):  # kept, not lost
+        aside = local_edits_path(path)
+        atomic_write(aside, path.read_bytes())
+        note = f" (your edits are kept in {aside.name})"
+    if todo == CONVERT:
+        replace_text(path, _importing(path))
+        return f"rewrote {CLAUDE_MD}: it imports {AGENTS_MD}{note}"
+    replace_text(path, _outside(text))
+    return (
+        f"removed the managed block from {CLAUDE_MD}: it imports {AGENTS_MD}, which holds it{note}"
+    )
+
+
+def write_rules_file(path: Path, section: str) -> str:
+    """Bring `AGENTS.md` or `CLAUDE.md` up to date; `AGENTS.md` goes first."""
+    if path.name == CLAUDE_MD:
+        return write_claude_md(path, section)
+    return _upsert_block(path, section, path.name)

@@ -13,7 +13,7 @@ from ._rules import project_section
 from ._scaffold import init_files
 from ._skills import write_delegate_skill
 from ._targets import AGENT_TARGETS, NATIVE_RULES
-from ._upsert import _upsert_block
+from ._upsert import write_rules_file
 
 
 def adopt(
@@ -79,7 +79,7 @@ def adopt(
         path = repo / name
         if name == "CLAUDE.md" and not path.exists() and "claude" not in agents:
             continue
-        actions.append(_upsert_block(path, section, name))
+        actions.append(write_rules_file(path, section))
 
     if install_hooks:
         actions.append(E.install(repo))

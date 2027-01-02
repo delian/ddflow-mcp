@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "claude-md-imports-agents-md"
+why = "`ddflow adopt` made a CLAUDE.md that held only its own block. Claude Code stops reading AGENTS.md once a CLAUDE.md exists, unless it imports it, so a project's own AGENTS.md was hidden from it (bug Badopt-claudemd-no-agents-import). A CLAUDE.md that did import AGENTS.md got the block a second time (bug Badopt-block-twice-via-import)."
+effect = "A new CLAUDE.md holds a title and `@AGENTS.md`; the block is in AGENTS.md. Changed rule: until now a refresh never touched a CLAUDE.md beyond ddflow's own block. Now the next refresh replaces the whole file by that import when it holds nothing but ddflow's block and the title adopt gave it, even if the block was edited. The old file is saved first in .ddflow/backups/, and an edited block also as CLAUDE.md.local-edits. A CLAUDE.md with any other text is never replaced: it keeps its text and its block, and one that imports AGENTS.md loses only the block."
+impact = "breaking"

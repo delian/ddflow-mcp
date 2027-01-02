@@ -975,3 +975,4 @@ files = [
 [about_installing]
 "tests/test_agent_brief_suite_rule.py" = "Reached main (68801c8cc4, fix-B35539e4ce2) while this ratchet was in review; not about installing: move it to the shared helper and delete this line."
 "tests/test_adopt_plan_writes_nothing.py" = "About what adopt writes, and that a plan writes nothing: each test runs the verb itself."
+"tests/test_adopt_claudemd_import.py" = "About what adopt and its refresh write into CLAUDE.md: each test runs the verb itself."
