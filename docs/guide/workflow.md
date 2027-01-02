@@ -1520,6 +1520,10 @@ part that matters.
   next `pre-commit install` would discard the edit): it advises a `repo: local` hook in
   `.pre-commit-config.yaml` (`ddflow precommit` proposes it), says nothing needs installing
   when the framework already runs ddflow's check, and `--force` replaces the generated hook.
+* **A merge lands over uncommitted files that already say what it writes** (B9fb87286df). When every
+  uncommitted file in its way is the same as the merge result, content, mode and staged version,
+  `ddflow merge` lands and names them; if the merge then fails they are put back as they were. One that
+  differs stops it, untouched and named: whoever made that change lands it first.
 * **Hooks say which ddflow wrote them.** A git hook, a Claude hook command and the
   frozen-files block `onboard` adds to `.pre-commit-config.yaml` are each a stamped
   region (`# ddflow:begin hooks/pre-commit ddflow=<version> fmt=<level> sha=<digest>` ...

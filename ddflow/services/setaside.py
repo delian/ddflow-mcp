@@ -37,6 +37,7 @@ from ..infra.worktree._inway import (
     SUBMODULE,
     Blob,
     _behind_link,
+    _checkout,
     _commit,
     _diff,
     _git,
@@ -47,6 +48,7 @@ from ..infra.worktree._inway import (
     _is_there,
     _name,
     _on_disk,
+    _stage,
     written,
 )
 from .cleanup.salvage import MANIFEST, REF_PREFIX
@@ -93,10 +95,6 @@ class Aside:
     unstaged: list[str] = field(default_factory=list)
     #: what could not be tidied up afterwards, and the next step; the work itself is back
     left: str = ""
-
-
-def _raw(name: str) -> bytes:
-    return name.encode("utf-8", "surrogateescape")
 
 
 def _flagged(tree: Path) -> set[str]:
@@ -224,7 +222,7 @@ def away(tree: Path, base: str, home: Path, *, rebase: bool = False) -> Aside | 
                 _drop_empty((tree / f.path).parent, tree)
         for f in files:
             _clear(tree, f.path)
-        _checkout(tree, [f for f in files if f.head or f.staged or f.announced])
+        _checkout(tree, {f.path: f.head for f in files if f.head or f.staged or f.announced})
     except (G.GitError, OSError) as exc:
         if aside.folder.name:
             _undo(aside, tree)
@@ -332,23 +330,6 @@ def _write(at: Path, data: bytes, mode: str) -> None:
         return
     at.write_bytes(data)
     at.chmod(at.stat().st_mode | 0o111 if mode == EXECUTABLE else at.stat().st_mode & ~0o111)
-
-
-def _stage(tree: Path, blobs: dict[str, Blob | None]) -> None:
-    if blobs:
-        none = f"0 {'0' * len(_git(tree, 'rev-parse', 'HEAD').out)}"
-        lines = (
-            _raw(f"{b.mode} {b.sha}\t{p}\0" if b else f"{none}\t{p}\0") for p, b in blobs.items()
-        )
-        _git(tree, "update-index", "-z", "--index-info", input=b"".join(lines))
-
-
-def _checkout(tree: Path, files: list[File]) -> None:
-    """Index and tree as the commit has these ``files``, which are gone from the tree."""
-    _stage(tree, {f.path: f.head for f in files})
-    names = b"".join(_raw(f"{f.path}\0") for f in files if f.head)
-    if names:
-        _git(tree, "checkout-index", "--index", "-z", "--stdin", input=names)
 
 
 def _merged(tree: Path, path: str, base: Blob | None, mine: Blob | None, new: Blob | None):
