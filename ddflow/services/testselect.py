@@ -79,7 +79,6 @@ from . import changes as CH
 from . import testidents as TI
 from . import testreach as TR
 from . import testrunner as TRN
-from .ci import named_reads as NR
 from .ci import testscope_reads as READS
 from .testrunner import pyproject as PP
 from .testrunner import pytest_runner as PT
@@ -400,10 +399,10 @@ def _read_paths(
 ) -> list[Selected]:
     """Pick the tests that read a changed path (`testscope_reads`, when ``on``); the ones over the
     fan-out cap come back as ``cut`` entries (never silently dropped). Also picked: the tests that ask for
-    one by its name (`named_reads`), unless more than ``names`` do."""
+    one by its name (`testidents.in_tree`), unless more than ``names`` do."""
     if not on:
         return []
-    pick.many(NR.in_tree(tree, code, tests, names), RANK_DECLARED, routed=True)
+    pick.many(TI.in_tree(tree, code, tests, names), RANK_DECLARED, routed=True)
     local = Path(tree) / READS_CACHE.parts[0] / READS_CACHE.parts[1]
     # the cache lives in the checkout's local layer, and is never the reason one is created
     index = READS.build(tree, tests, cache=Path(tree) / READS_CACHE if local.is_dir() else None)
