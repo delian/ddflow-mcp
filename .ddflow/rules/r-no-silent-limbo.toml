@@ -1,0 +1,20 @@
+id = "r-no-silent-limbo"
+title = "No silent limbo: every wait has a resumer or an operator question"
+tags = ["principle", "recovery", "watchdog", "lifecycle", "approvals", "parallel", "swarm", "remote", "offline", "safety"]
+scope = "project"
+priority = 100
+created = "2026-11-26T16:41:52.716701+00:00"
+updated = "2026-12-25T21:36:42.278771+00:00"
+enforcement = "block"
+
+OPERATOR 2026-11-26. Ownerless pause is not a terminal state. Done, deliberately abandoned, or a named evidence-backed terminal waiting state are valid outcomes; a silently parked open item is not.
+
+Every open item not actively executing must carry its machine-readable blocker, next operation, active resumer, bounded deadline/retry budget and resume route. Missing any of these is a queue-health defect requiring an owner/filed bug, not indefinite silence. Dependencies must have active block owners; unrelated independent work proceeds. Every person-only decision is surfaced immediately in the operator's chat, as a plain message with the exact approval id, digest, expiry and visible waiting reason, never a hidden indefinite wait; it is repeated while it is open, and a question dialog is opened only when nothing else is left to do.
+
+An unleased paused/orphan worktree with committed work must be rebound/resumed through the normal bounded safe route when technically actionable. A live peer must never be stolen. If a code fault, dependency cycle, review/approval mismatch, lock or infrastructure defect blocks safe progress, file/reuse and assign its repair; repeated identical attempts do not become another silent wait. After budget exhaustion, change root-cause strategy or surface the exact operator choice rather than continually parking.
+
+Stop/session-end must distinguish local process exit from queue continuity: settle owned jobs/logs, ensure every uncompleted item has either a live resume owner or an exact surfaced pending decision, and never pause/release another item's worktree through a shared identity. Stop may halt the local worker, but must not erase queue ownership/resumption bookkeeping.
+
+NEVER force gates, waive findings without executable evidence, auto-consume an approval, treat unavailable as passed, discard a clean branch or starve a live claim to look unblocked.
+
+RECOVERY ACCEPTANCE: regression fixtures prove unleased paused work enters a bounded resume/owner route, invalid approvals become new exact requests or explicit refusals, missing test/reviewer outcomes are honest, live peers are untouched, independent chains continue, and final state identifies blocker/owner/next action/deadline for each open item. All behavior/config remains generic and changeable across agents, swarms, online/offline and remote/no-filesystem modes. Complements r-alert-owner-next-call and r-bounded-everything.

@@ -1,0 +1,9 @@
+id = "r-independent-guidance-budgets"
+title = "Independent guidance budgets"
+scope = "project"
+priority = 50
+globs = ["ddflow/services/guidance/**", "tests/test_memory_retrieval.py", "tests/test_guidance_*.py"]
+created = "2026-11-30T15:24:50.871827+00:00"
+updated = "2026-11-30T15:24:50.871840+00:00"
+
+Pinned guidance has an independent ceiling and must not consume the budgets reserved for decisions, lessons, memories, research notes or path-scoped rules. Claim and gate doors combine category budgets without starving any governing category.
