@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -81,10 +80,13 @@ def test_the_change_that_broke_the_fence_test_selects_it_now():
     assert {"tests/test_provenance_fencing.py", "tests/test_prompts.py"} <= set(found)
 
 
-def test_a_run_of_a_documents_change_finds_it_too(tmp_path):
+@pytest.mark.parametrize("index, found", [("on", True), ("off", False)])
+def test_a_run_of_a_documents_change_finds_it_too(tmp_path, monkeypatch, index, found):
     """`[gates].inert_change_tier`: a prompt is a document by its ending, and a test still reads it."""
     tree = _tree(tmp_path, {"tests/test_a.py": BY_NAME})
-    for args in (["init", "-q"], ["add", "-A"]):
-        subprocess.run(["git", *args], cwd=tree, check=True)
-    picked, cut = docsonly.tests_reading(Config(), tree, [PROMPT])
-    assert picked == {"tests/test_a.py": f"asks for {PROMPT} by its name"} and cut == {}
+    monkeypatch.setattr(docsonly.GIT, "files", lambda *_a, **_k: ["tests/test_a.py", PROMPT])
+    cfg = Config()
+    cfg.gates.unit_tests_reads_index = index
+    picked, cut = docsonly.tests_reading(cfg, tree, [PROMPT])
+    assert picked == ({"tests/test_a.py": f"asks for {PROMPT} by its name"} if found else {})
+    assert cut == {}
