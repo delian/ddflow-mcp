@@ -31,6 +31,7 @@ agent_brief_min_chars = 4000
 agent_brief_lean_chars = 6000
 agent_brief_off = []
 agent_brief_decisions = 6
+agent_brief_decision_chars = 8000
 agent_brief_pin_decisions = []
 report_commits = 20
 report_note_chars = 200
