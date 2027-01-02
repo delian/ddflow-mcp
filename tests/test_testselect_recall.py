@@ -11,8 +11,8 @@ stays high. A merge whose answer is the whole suite (a hub changed) has perfect 
 
 Bounded (`SCAN` merges, a few processes outside xdist, no network) and skipped when git history is
 not there: a shallow clone, a tarball, or `DDFLOW_SKIP_HISTORY_REPLAY=1`. An xdist worker replays
-in-process, stops between merges at `XDIST_REPLAY_BUDGET_S`, and skips rather than scoring a partial
-window: no nested process pool competes with the outer xdist workers (Bd4807f7c0e).
+in-process, stops between merges at `XDIST_REPLAY_BUDGET_S`, and then judges the losses of what it replayed
+but skips the average, which needs the whole window: no nested process pool competes with the outer xdist workers (Bd4807f7c0e).
 """
 
 from __future__ import annotations
@@ -50,29 +50,13 @@ CLOCK = AC.DEFAULT
 #: Merges whose co-changed test the precise selection loses and that no route a test spells
 #: reaches: the earlier selector held it through ``ddflow.config`` (a hub of 100+ importers), by luck
 #: of an unrelated knob file changing alongside (B81e0e941df); a test that reads a template or a
-#: pin as text; a test cut at the selection budget. Pinned by sha and path with the reason, so a new
+#: pin as text. Pinned by sha and path with the reason, so a new
 #: loss fails; not a recall miss to fix, a route the bound gave up on purpose.
 UNROUTABLE = {
     "af8410da tests/test_tallies.py": "drives `task add` through the CLI, imports no changed module",
     "d4b8da67 tests/test_local_config_surfaces.py": (
         "reads the charter and manual templates as text, imports nothing it checks; it declares "
         "GOVERNS for them from fix-Ba01bc3a1ae on"
-    ),
-    "e91c08a1 tests/test_uc_surf_setup_ops_transcript.py": (
-        "the pin transcript, cut at the selection budget; `ddflow pins regenerate` re-records it "
-        "and ci's always-run guards cover the change"
-    ),
-    "977bb788 tests/test_reviewer_quota_failover.py": (
-        "shed-degraded re-probe's behaviour tests, cut at the selection budget"
-    ),
-    # TEMPORARY: remove with the selector fix (B-recall-replay-red-hidden-by-xdist-skip).
-    "e612ee9f tests/test_complete_holder_guard.py": (
-        "the holder refusal's own tests, cut at the selection budget; unseen while the replay "
-        "skipped under xdist (B-recall-replay-red-hidden-by-xdist-skip)"
-    ),
-    "ccc024bd tests/test_spawn_run.py": (
-        "`ddflow spawn --run`'s end-to-end lane test: reaches the changed "
-        "`ddflow/services/lanes/registry` by direct import, cut at the selection budget"
     ),
 }
 #: A test that drives the program in a SUBPROCESS (`run_cli(...)`, `subprocess.run`) imports
@@ -336,30 +320,37 @@ def _one(sha: str) -> tuple[int, int, list[str], list[str]] | None:
     return None if rows is None else _replayed(sha, *rows)
 
 
-def _replay_results(shas: list[str]) -> list[tuple[int, int, list[str], list[str]]]:
-    """Replay every merge, or skip an xdist run before its partial window can be scored."""
-    if AE.DEFAULT.get("PYTEST_XDIST_WORKER"):
-        started = CLOCK.monotonic()
-        results = []
-        for completed, sha in enumerate(shas):
-            if completed and CLOCK.monotonic() - started >= XDIST_REPLAY_BUDGET_S:
-                elapsed = CLOCK.monotonic() - started
-                pytest.skip(
-                    f"xdist in-process history replay budget {XDIST_REPLAY_BUDGET_S:g}s "
-                    f"exhausted after {elapsed:.1f}s and {completed}/{len(shas)} merges"
-                )
-            result = _one(sha)
-            if result is not None:
-                results.append(result)
-        return results
-    with ProcessPoolExecutor(max_workers=WORKERS) as pool:
-        return [r for r in pool.map(_one, shas) if r is not None]
+def _replay_results(shas: list[str]) -> tuple[list[tuple[str, tuple]], str]:
+    """(merge, what its replay gave) for each, the newest first, and why the rest was not replayed
+    ("" when all were): an xdist run stops at its budget."""
+    if not AE.DEFAULT.get("PYTEST_XDIST_WORKER"):
+        with ProcessPoolExecutor(max_workers=WORKERS) as pool:
+            return [
+                (s, r) for s, r in zip(shas, pool.map(_one, shas), strict=True) if r is not None
+            ], ""
+    started = CLOCK.monotonic()
+    results = []
+    for completed, sha in enumerate(shas):
+        elapsed = CLOCK.monotonic() - started
+        if completed and elapsed >= XDIST_REPLAY_BUDGET_S:
+            return results, (
+                f"xdist in-process history replay budget {XDIST_REPLAY_BUDGET_S:g}s "
+                f"exhausted after {elapsed:.1f}s and {completed}/{len(shas)} merges"
+            )
+        result = _one(sha)
+        if result is not None:
+            results.append((sha, result))
+    return results, ""
 
 
 def test_the_selection_holds_the_tests_recent_merges_changed_with_their_source():
+    """A lost test is a failure whatever part of the window was replayed, so it is judged before
+    anything is skipped: a replay that ran out of time hid one (B-recall-replay-red-hidden-by-xdist-skip).
+    Only the average needs the whole window."""
     shas = _merges()
     assert len(shas) <= SCAN, f"{len(shas)} merges replayed, the bound is {SCAN}"
-    results = _replay_results(shas)
+    replayed, unfinished = _replay_results(shas)
+    results = [r for _, r in replayed]
     total = sum(r[0] for r in results)
     held = sum(r[1] for r in results)
     lost = [x for r in results for x in r[2]]
@@ -367,8 +358,6 @@ def test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
     # A blind (subprocess-driving) loss is not scored, so it never counts as a fresh route
     # miss: it is listed in `residual` with a `(blind: ...)` cause, not hidden (B2822f97531).
     blind = {x[: x.index(" (blind:")] for x in residual if "(blind:" in x}
-    if len(results) < 2 or total == 0:
-        pytest.skip("too few replayable merges in this history")
     report = f"recall {held}/{total} over {len(results)} merges; misses: {residual}"
     # Exactly the pinned losses: a new one fails, and so does a pinned one the selector now
     # routes (drop its entry then), so the pin cannot go stale or hide a fresh miss.
@@ -376,9 +365,13 @@ def test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
     assert not unexpected, (
         f"the precise selection lost tests the earlier selector held: {unexpected}; {report}"
     )
-    in_window = {sha[:8] for sha in shas if _replay(sha) is not None}  # scored, not just asked for
-    stale = [k for k in UNROUTABLE if k.split()[0] in in_window and k not in lost]
+    scored = {sha[:8] for sha, _ in replayed}
+    stale = [k for k in UNROUTABLE if k.split()[0] in scored and k not in lost]
     assert not stale, f"pinned as unroutable, but the selection holds them now: {stale}"
+    if unfinished:
+        pytest.skip(f"{unfinished}; no loss in those, the average is not judged")
+    if len(results) < 2 or total == 0:
+        pytest.skip("too few replayable merges in this history")
     assert held / total >= ABSOLUTE_FLOOR, report
 
 
@@ -405,6 +398,14 @@ def test_xdist_replay_is_in_process_and_bounded(monkeypatch):
     monkeypatch.setattr(module, "_one", slow_replay)
     monkeypatch.setattr(module, "ProcessPoolExecutor", NestedPoolRefused)
     with pytest.raises(pytest.skip.Exception, match="history replay budget"):
+        module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
+
+    def slow_loss(_sha: str):
+        clock.advance(3600)
+        return 1, 0, ["fixture- tests/test_lost.py"], []
+
+    monkeypatch.setattr(module, "_one", slow_loss)  # the same budget, and a test is lost
+    with pytest.raises(AssertionError, match="precise selection lost"):
         module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
 
 
