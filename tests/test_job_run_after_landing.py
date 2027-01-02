@@ -65,3 +65,18 @@ def test_an_item_not_landed_still_needs_the_claim(landed):
     code, out, err = run_cli(landed, "job", "run", "T2", "true", agent="lane")
 
     assert code == 3 and "ddflow claim T2` first" in out + err, out + err
+
+
+def test_an_item_with_resources_is_told_the_claim_that_keeps_the_landing(landed):
+    """Resources are taken by a claim only; one that binds no tree reopens nothing."""
+    assert run_cli(landed, "update", "T1", "--resources", "gpu:1")[0] == 0
+
+    code, out, err = run_cli(landed, "job", "run", "T1", "true", agent="lane")
+    said = out + err
+    assert code == 3 and "ddflow claim T1 --no-worktree" in said, said
+
+    code, out, err = run_cli(landed, "claim", "T1", "--no-worktree", agent="lane")
+    assert code == 0, out + err
+    code, out, err = run_cli(landed, "job", "run", "T1", "true", agent="lane")
+    assert code == 0, out + err
+    assert "item.reworked" not in _kinds(landed)

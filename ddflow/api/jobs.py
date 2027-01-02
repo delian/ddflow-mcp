@@ -90,10 +90,16 @@ def _landed(log, it) -> O.Outcome | None:
     (B-jobrun-complete-not-claimed-after-merge)."""
     if not it.resources and _merged_by(log.read_all(), it.id) == log.agent_id:
         return None
+    claim = (
+        f" A job of it takes its resources by a claim: `ddflow claim {it.id} --no-worktree`, "
+        f"which keeps the landing."
+        if it.resources
+        else ""
+    )
     why = (
         f"{it.id} is merged ({it.merged_sha[:12]}) and awaits completion: `ddflow complete "
-        f"{it.id}` needs no lease. Do not claim it: a claim reopens the landing and clears its "
-        f"gates."
+        f"{it.id}` needs no lease. Do not claim it with a tree: that reopens the landing and "
+        f"clears its gates.{claim}"
     )
     return O.refused("job.started", why, id="")
 
