@@ -12,7 +12,6 @@ from .. import git as G
 from .. import worktree as _W
 from . import _inway as WAY
 from . import _mergeleft as LEFT
-from ._landover import over_same
 from ._locate import Worktree, _ignore_inside, list_worktrees, repo_root, scratch_tree
 from ._merge_provenance import (
     _commit_oid,
@@ -146,7 +145,7 @@ def _merge_into(
         )
     if where is not None:
         land = partial(_merge_at, root, cfg, source, message, base_sha)
-        return over_same(root, source, land(), land)
+        return WAY.over_same(root, source, land(), land)
     wt_root.mkdir(parents=True, exist_ok=True)
     _ignore_inside(root, wt_root)
     with scratch_tree(root, target, prefix=_throwaway_prefix(target), under=wt_root) as s:

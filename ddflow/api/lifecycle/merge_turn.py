@@ -26,7 +26,7 @@ def _say_waiting(say, wait_s: float):
 def _landed_note(repo: Path, wt, landed_before: str, branch_head: str, r) -> str:
     """What a clean merge has to say, mostly ""; else the note `_landed_anyway` has for a failure that landed."""
     if r.ok:
-        return getattr(r, "note", "")  # `_landover.Landed` has one; its module loads on demand
+        return getattr(r, "note", "")  # a `_inway.Landed` has one
     return _landed_anyway(repo, wt, landed_before, branch_head, r)
 
 

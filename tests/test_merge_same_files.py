@@ -9,7 +9,7 @@ import pytest
 from test_merge_ignored_files import _merge, _state
 from test_sync_command import _claimed, _git, _land
 
-from ddflow.infra.worktree import _landover as SAME
+from ddflow.infra.worktree import _inway as SAME
 
 NEW = "one\ntwo, and the operator's line\nthree\n"
 
