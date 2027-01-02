@@ -31,7 +31,7 @@ CI_MAX_TAILS_RANGE = (0, 10_000)
 CI_TAIL_LINES_RANGE = (1, 10_000)
 CI_LINE_CHARS_RANGE = (1, 100_000)
 #: The most places `[ci].failed_before` may ask for.
-CI_FAILED_BEFORE_MAX = 10_000
+CI_FAILED_BEFORE_RANGE = (0, 10_000)
 #: `[ci].keep_log`'s values.
 CI_KEEP_LOG_MODES = ("off", "failed", "always")
 
@@ -40,7 +40,7 @@ def _one_in(v: object) -> str:
     """One in one would leave no place for a file that failed."""
     if v == 0 and type(v) is int:
         return ""
-    return (why := int_between(2, CI_FAILED_BEFORE_MAX)(v)) and f"{why}, or 0 for none"
+    return (why := int_between(2, CI_FAILED_BEFORE_RANGE[1])(v)) and f"{why}, or 0 for none"
 
 
 @declare("ci")
@@ -283,7 +283,7 @@ class CiConfig:
     failed_before: int = knob(
         20,
         doc="How many test files a selected `ddflow ci run` of an ordinary change (no hub module, no test infrastructure) takes beside the tests the change reaches: those that failed for the most items before, whatever the items changed (default 20; 0 = none). They catch what breaks far from the change. They come ON TOP of `[gates].unit_tests_max_files`; the run's record and `ddflow tests` say how many files are above it.",
-        check=int_between(0, CI_FAILED_BEFORE_MAX),
+        check=int_between(*CI_FAILED_BEFORE_RANGE),
     )
     failed_before_new: int = knob(
         5,
