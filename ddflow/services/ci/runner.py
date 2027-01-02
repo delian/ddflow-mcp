@@ -118,7 +118,7 @@ def _merge_refused(cmd: str, sha: str, failure) -> Result:
 
 
 def _plan(  # noqa: PLR0913 -- one keyword per facet of the run being planned
-    cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_item, landed
+    cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_item, landed=""
 ):
     """The check command scoped to ``tree``'s diff, and the scope an item's run plans in it
     (``_default_on_the_diff`` then ``CS.plan``). For a full-suite or named-command run both keep
