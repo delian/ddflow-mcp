@@ -222,8 +222,21 @@ Point them at whatever you have:
 ddflow reviewers presets            # 19 ready-made provider settings
 ddflow reviewers add --preset ollama --model qwen3:8b
 ddflow reviewers detect --write     # probe local ports, register what is serving (machine-local)
-ddflow reviewers test               # send a known-buggy diff, check the reply
+ddflow reviewers test               # does it read all it is sent? then a tiny diff
 ```
+
+**Does the reviewer read all of it?** A server that drops pieces of a prompt still answers "no
+findings". `ddflow reviewers test NAME` therefore first sends a made-up text as long as one review
+piece, with marked lines at its start, in the middle and at its end, and compares the copies that come
+back. It does so three times, one request after another (`read_probe_tries` in the reviewer's entry),
+and no text of your project is in it.
+
+- **Exit 1:** text was lost. Every review by that reviewer is `unavailable` until a test comes back
+  whole.
+- **Exit 2:** could not tell. The reviewer gave no answer or copied nothing, or it was not asked at all.
+
+If the kept result of the last test cannot be read, the reviewer is held back as well: it may have been
+a loss. Nothing runs this check by itself.
 
 Four backends, because "any LLM" means four wire formats in practice:
 
