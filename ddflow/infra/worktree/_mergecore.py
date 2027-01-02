@@ -168,7 +168,8 @@ def _merge_attempt(tree: Path, args: list[str], cfg: Config) -> G.GitResult:
             GIT_REFUSED,
             r.out,
             f"{r.err or r.out}\n\nNothing was merged (the item's branch was not judged). "
-            f"Commit or move those uncommitted changes, then re-run the merge.",
+            f"They are somebody's work in {tree}: whoever made them lands them first, through an item "
+            "or, for a file in [chore].globs, with `ddflow chore commit`. Then merge again.",
             attempted=False,
         )
     return r

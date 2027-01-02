@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from ...config import Config
@@ -143,7 +144,8 @@ def _merge_into(
             attempted=False,
         )
     if where is not None:
-        return _merge_at(root, cfg, source, message, base_sha)
+        land = partial(_merge_at, root, cfg, source, message, base_sha)
+        return WAY.over_same(root, source, land(), land)
     wt_root.mkdir(parents=True, exist_ok=True)
     _ignore_inside(root, wt_root)
     with scratch_tree(root, target, prefix=_throwaway_prefix(target), under=wt_root) as s:
