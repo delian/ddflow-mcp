@@ -119,7 +119,8 @@ def test_one_file_under_both_names_keeps_its_block(repo: Path, target: str):
 def test_the_block_stays_while_agents_md_could_not_take_it(repo: Path):
     (repo / "AGENTS.md").write_bytes(b"\xff\xfe not text")
     (repo / "CLAUDE.md").write_text(f"{IMPORT}\n\n{project_section()}")
-    run_cli(repo, "adopt", "--agents", "claude")
+    code, out, err = run_cli(repo, "adopt", "--agents", "claude")
+    assert code == 1 and "SKIPPED AGENTS.md" in out + err, out + err
     assert BLOCK.owns((repo / "CLAUDE.md").read_text())
 
 
@@ -190,4 +191,12 @@ def test_a_block_a_newer_ddflow_wrote_stays_even_beside_a_second_one(repo: Path)
     text = f"{IMPORT}\n\n{newer}\n{project_section()}"
     (repo / "CLAUDE.md").write_text(text)
     run_cli(repo, "adopt", "--refresh-docs")
+    assert (repo / "CLAUDE.md").read_text() == text
+
+
+def test_two_lone_backticks_in_two_paragraphs_do_not_hide_an_import(repo: Path):
+    """A code span ends with its paragraph: Claude Code follows this import, so no block is added."""
+    text = f"Use the ` key.\n\n{IMPORT}\n\nThe ` key again.\n"
+    (repo / "CLAUDE.md").write_text(text)
+    _adopt(repo)
     assert (repo / "CLAUDE.md").read_text() == text

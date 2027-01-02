@@ -22,9 +22,10 @@ IMPORT = f"@{SOURCE}"
 AS_IS, DROP, CREATE, CONVERT, KEEP = "as_is", "drop", "create", "convert", "keep"
 
 _IMPORT = re.compile(rf"(?<!\S)@(?:\./)?{re.escape(SOURCE)}(?!\S)")
-#: Where Claude Code follows no import: a comment, a fenced block (one left open runs to the end), a code span.
+#: Where Claude Code follows no import: a comment, a fenced block (one left open runs to the end), a code
+#: span, which ends with its paragraph.
 _INERT = re.compile(
-    r"<!--.*?-->|^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)|(`+)(?!`).*?(?<!`)\2(?!`)",
+    r"<!--.*?-->|^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)|(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\2(?!`)",
     re.DOTALL | re.MULTILINE,
 )
 
