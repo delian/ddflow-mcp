@@ -163,6 +163,11 @@ MAY_DIFFER = {
     "ddflow.surfaces.vocabulary:_tools": "the names `doctor` looks for in texts",
     "ddflow.api.upgrade_live:_FACTORY": "what `upgrade` rewrites names with",
     "ddflow.infra.store._foldseed:_SEEDS": "this process's own fold, by address",
+    # Memos keyed by id(State), dropped when the State is collected: no module registers in them,
+    # their keys are addresses (never equal in two processes), and what is still alive at exit
+    # is a matter of the collector.
+    "ddflow.infra.store._foldseed:_RECORDED": "the lease times of this process's own folds",
+    "ddflow.api._base:_FOLDED_FROM": "what this process's own folds were folded from",
 }
 #: The registries other modules fill and a reader asks. (A registry of a module that only the whole
 #: process loads has no reader here: whoever reads it imports it.)
