@@ -58,8 +58,8 @@ def test_adopt_writes_nothing_for_a_suspended_agent(repo, agent):
 def _assert_adopted_drift_rule_parity(repo: Path, agent: str) -> None:
     rules_paths = [repo / "AGENTS.md"]
     claude_rules = repo / "CLAUDE.md"
-    if claude_rules.is_file():
-        rules_paths.append(claude_rules)
+    if claude_rules.is_file():  # it imports the file that holds the rules
+        assert "@AGENTS.md" in claude_rules.read_text(encoding="utf-8").splitlines()
     if native := NATIVE_RULES.get(agent):
         native_path = repo / native.path
         if native.form == FORM_AIDER:

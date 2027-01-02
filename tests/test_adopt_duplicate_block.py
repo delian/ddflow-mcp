@@ -24,6 +24,9 @@ LEGACY = f"{LEGACY_BEGIN}\nOLD RULES an older ddflow wrote\n{LEGACY_END}\n"
 
 
 def _adopted(repo: Path) -> Path:
+    (repo / "CLAUDE.md").write_text(
+        "# Mine\n"
+    )  # a person's own file, without the import: it gets a block
     assert run_cli(repo, "adopt", "--agents", "claude")[0] == 0
     return repo
 

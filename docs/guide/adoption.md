@@ -488,10 +488,16 @@ could be the wrong one:
 
 ## Keeping AGENTS.md true
 
-`ddflow adopt` writes a managed block into **AGENTS.md** (and **CLAUDE.md**, and each
-agent's native rules file). That block is what tells an agent it must **claim an item
+`ddflow adopt` writes a managed block into **AGENTS.md** (and into each agent's native rules
+file). That block is what tells an agent it must **claim an item
 before editing** — and every coordination guarantee here rests on that, because an agent
 that does not claim has its work destroyed by a parallel one.
+
+Claude Code reads `AGENTS.md` by itself only while there is no `CLAUDE.md`
+([its documentation](https://code.claude.com/docs/en/memory#agents-md)), so the **CLAUDE.md** that
+`adopt` makes holds a title and the import `@AGENTS.md`. A `CLAUDE.md` of your own stays yours: if it
+imports `AGENTS.md`, ddflow adds nothing to it; if it does not, it gets the block, and whether to add
+the import is your choice.
 
 Nothing used to check it again. Adoption is judged by `.ddflow/config.toml` existing, so a
 deleted `AGENTS.md`, a block someone stripped, or a block written by an older ddflow all

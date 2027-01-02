@@ -182,3 +182,12 @@ def test_the_plan_calls_a_block_adopt_just_wrote_current(repo: Path):
     """It compared the block with text it had not stripped, so every plan said `would update`."""
     _adopt(repo)
     assert "AGENTS.md is current" in _adopt(repo, "--refresh-docs", "--plan")
+
+
+def test_a_block_a_newer_ddflow_wrote_stays_even_beside_a_second_one(repo: Path):
+    _adopt(repo)
+    newer = re.sub(r" fmt=\d+", " fmt=99", project_section(), count=1)
+    text = f"{IMPORT}\n\n{newer}\n{project_section()}"
+    (repo / "CLAUDE.md").write_text(text)
+    run_cli(repo, "adopt", "--refresh-docs")
+    assert (repo / "CLAUDE.md").read_text() == text

@@ -390,6 +390,8 @@ def rules_status(repo: Path, *, docs_dir: str = "docs/ddflow") -> list[RulesStat
     # is what `setup_todo` and the handshake's adoption offer are for. Reporting it here
     # would put "AGENTS.md does not exist" in front of an operator who has not asked for
     # AGENTS.md — which is noise, and noise on every call.
+    from ._claude_md import claude_md_state  # deferred: it reads the blocks through this module
+
     if not has_been_adopted(repo, docs_dir=docs_dir):
         return []
     out: list[RulesState] = []
@@ -402,10 +404,11 @@ def rules_status(repo: Path, *, docs_dir: str = "docs/ddflow") -> list[RulesStat
             out.append(RulesState(name, MISSING))
             continue
         text = path.read_text("utf-8", errors="replace")
+        state = _block_state(text, want)
         out.append(
             RulesState(
                 name,
-                _block_state(text, want),
+                claude_md_state(path, state) if name == "CLAUDE.md" else state,
                 block_edited(text),
                 _stamped(text),
                 block_newer(text),

@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from ...infra.fsio import RegionError, atomic_write, replace_text
-from ._rules import BLOCK, block_edited, block_newer, block_spans
+from ._rules import BLOCK, CURRENT, DUPLICATE, STALE, block_edited, block_newer, block_spans
 from ._upsert import _upsert_block, local_edits_path
 
 NAME, SOURCE = "CLAUDE.md", "AGENTS.md"
@@ -51,9 +51,10 @@ def plan_claude_md(path: Path) -> str:
             return KEEP
         text = path.read_text(encoding="utf-8")
         mine = _outside(text)
+        newer = any(block_newer(text[lo:hi]) for lo, hi in block_spans(text))
     except (OSError, UnicodeDecodeError, RegionError):
         return KEEP
-    if block_newer(text):
+    if newer:
         return KEEP
     held = mine != text
     if _IMPORT.search(_INERT.sub("", mine)):
@@ -67,6 +68,15 @@ def _untouched(path: Path, text: str, mine: str) -> bool:
     if len(block_spans(text)) != 1 or mine.strip() not in ("", _title(path)):
         return False
     return BLOCK.stamp(text) is not None and BLOCK.state(text) in ("current", "older")
+
+
+def claude_md_state(path: Path, state: str) -> str:
+    """What `rules_status` says of ``path``, whose block alone would be ``state``: a file that imports
+    `AGENTS.md` needs no block, and one the next refresh rewrites is behind."""
+    todo = plan_claude_md(path)
+    if todo == AS_IS:
+        return CURRENT
+    return STALE if todo in (DROP, CONVERT) and state != DUPLICATE else state
 
 
 def _source_holds_the_block(path: Path) -> bool:
