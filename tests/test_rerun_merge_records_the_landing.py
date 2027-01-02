@@ -132,3 +132,19 @@ def test_with_no_reflog_left_the_merge_is_refused_and_records_nothing_new(item):
 
     assert code == 3 and "no reflog" in out + err, out + err
     assert _recorded(repo) == [first]
+
+
+def test_a_commit_a_rebase_dropped_is_no_new_work(item):
+    repo = item[0]
+    assert run_cli(repo, "merge", "T1")[0] == 0
+    (first,) = _recorded(repo)
+    git(repo, "commit", "-qam", "events", "--allow-empty")
+    tree = _tree(repo, "T1")
+    _commit(tree, "a.py", "a = 3\n")
+    _commit(repo, "later.txt", "unrelated\n")
+    git(tree, "rebase", "-q", "--onto", "main", "HEAD")  # nothing is replayed: the commit is gone
+
+    code, out, err = run_cli(repo, "merge", "T1")
+
+    assert code == 0, out + err
+    assert _recorded(repo)[-1] == first

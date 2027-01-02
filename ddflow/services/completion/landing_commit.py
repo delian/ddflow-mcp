@@ -23,20 +23,24 @@ def _holds(repo: Path, commit: str, head: str) -> bool:
 _MADE_HERE = ("commit:", "commit (amend):", "cherry-pick:", "revert:")
 
 
+def _replayed(repo: Path, commit: str, head: str) -> bool:
+    """Is the change of ``commit`` in ``head`` under another id (a rebase, a pick)?"""
+    seen = W.git(repo, "cherry", head, commit, f"{commit}^")
+    return seen.ok and seen.out.startswith("-")
+
+
 def _worked_since(repo: Path, branch: str, since: str, head: str) -> bool:
     """Was a commit of the branch's own made after ``since`` and landed in ``head``? ddflow's own
     files apart. A branch with no reflog left says nothing: the landing already known stands."""
     log = W.git(repo, "reflog", "show", "--format=%H %gs", branch, "--")
     if not log.ok:
         return False
-    rebased = False  # newest first: a commit older than a rebase landed under another id
     for line in log.out.splitlines():
         sha, _, said = line.partition(" ")
-        rebased = rebased or said.startswith("rebase")
         if not said.startswith(_MADE_HERE) or _holds(repo, since, sha):
             continue
-        if not rebased and not _holds(repo, head, sha):
-            continue  # made, then taken back
+        if not (_holds(repo, head, sha) or _replayed(repo, sha, head)):
+            continue  # made, then taken back or dropped
         files = W.git(repo, "show", "--name-only", "--pretty=format:", sha)
         if not files.ok or any(f and not is_state(f) for f in files.out.splitlines()):
             return True
