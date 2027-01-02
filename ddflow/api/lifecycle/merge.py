@@ -397,7 +397,7 @@ def _record_stranded(
     on the target now; its pre-merge range is unknown, so no move or reconcile is derived."""
     log = _patient(log, cfg)
     branch_head = W.rev(repo, wt.branch)
-    sha = landing_commit(repo, wt.base, branch_head, it.reopened_merge, it.globs)
+    sha = landing_commit(repo, wt.base, wt.branch, branch_head, it.reopened_merge)
     if not it.merged_sha:
         _record_landing(
             log, item, wt, gates, borrowed=kw["borrowed"], outside=kw["outside"], sha=sha,

@@ -8,10 +8,8 @@ Ports and adapters: git only, through `infra.worktree`."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from pathlib import Path
 
-from ...core import globs as G
 from ...core.bookkeeping import is_state
 from ...infra import worktree as W
 
@@ -20,25 +18,40 @@ def _holds(repo: Path, commit: str, head: str) -> bool:
     return W.git(repo, "merge-base", "--is-ancestor", head, commit).ok
 
 
-def _worked_since(repo: Path, since: str, head: str, paths: Sequence[str]) -> bool:
-    """Did a commit between ``since`` and ``head``, merges apart, write the item's files (with
-    no declared globs: anything but ddflow's own files)? True when git cannot tell."""
-    seen = W.git(repo, "log", "--no-merges", "--name-only", "--pretty=format:", f"{since}..{head}")
-    if not seen.ok:
+#: How a branch's reflog names a commit made ON it. A merge, a reset or a fast-forward moves the
+#: branch onto work made elsewhere, which commit ancestry cannot tell from its own.
+_MADE_HERE = ("commit:", "commit (amend):", "cherry-pick:", "revert:")
+
+
+def _worked_since(repo: Path, branch: str, since: str, head: str) -> bool:
+    """Was a commit of the branch's own made after ``since`` and landed in ``head``? ddflow's own
+    files apart. True when git cannot tell."""
+    log = W.git(repo, "reflog", "show", "--format=%H %gs", branch, "--")
+    if not log.ok or not log.out.strip():
         return True
-    changed = [f for f in seen.out.splitlines() if f and not is_state(f)]
-    return any(not paths or any(G.match(f, g) for g in paths) for f in changed)
+    for line in log.out.splitlines():
+        sha, _, said = line.partition(" ")
+        if (
+            not said.startswith(_MADE_HERE)
+            or _holds(repo, since, sha)
+            or not _holds(repo, head, sha)
+        ):
+            continue
+        files = W.git(repo, "show", "--name-only", "--pretty=format:", sha)
+        if not files.ok or any(f and not is_state(f) for f in files.out.splitlines()):
+            return True
+    return False
 
 
-def landing_commit(repo: Path, base: str, head: str, earlier: str, paths: Sequence[str]) -> str:
-    """The commit of ``base`` that landed ``head``.
+def landing_commit(repo: Path, base: str, branch: str, head: str, earlier: str) -> str:
+    """The commit of ``base`` that landed ``head``, the tip of ``branch``.
 
-    ``earlier`` is the landing the item was re-claimed after: when the branch holds no work of
-    its own since, that is still the landing (it may only have been synced onto the target).
+    ``earlier`` is the landing the item was re-claimed after: when no commit of the branch's
+    own has landed since, that is still the landing (it may only have been synced onto the target).
     Else the oldest commit of the target's own line that holds ``head``, or ``head`` itself when
     the target was fast-forwarded to it. The target's tip when none holds it (a squash)."""
     tip = W.rev(repo, base) or ""
-    if earlier and _holds(repo, head, earlier) and not _worked_since(repo, earlier, head, paths):
+    if earlier and _holds(repo, head, earlier) and not _worked_since(repo, branch, earlier, head):
         return W.rev(repo, earlier) or earlier
     newer = W.git(repo, "rev-list", "--first-parent", base, f"^{head}")
     if not head or not newer.ok:

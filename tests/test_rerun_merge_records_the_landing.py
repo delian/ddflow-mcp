@@ -63,14 +63,15 @@ def test_a_merge_taken_up_after_main_moved_names_its_own_landing(item, how):
     assert _recorded(repo) == [landed]
 
 
-def test_after_a_re_claim_and_a_sync_it_names_the_first_landing(item):
+@pytest.mark.parametrize("others", ["later.txt", "a.py"], ids=["elsewhere", "the item's file"])
+def test_after_a_re_claim_and_a_sync_it_names_the_first_landing(item, others):
     repo, _tree_ = item
     code, out, err = run_cli(repo, "merge", "T1")
     assert code == 0, out + err
     (first,) = _recorded(repo)
     git(repo, "commit", "-qam", "events", "--allow-empty")
     tree = _tree(repo, "T1")  # the advised re-claim: the landed item is reworked
-    _commit(repo, "later.txt", "unrelated\n")
+    _commit(repo, others, "somebody else's, committed on main\n")
     git(tree, "merge", "-q", "--no-edit", "main")  # the branch now ends on main's own commit
 
     code, out, err = run_cli(repo, "merge", "T1")
