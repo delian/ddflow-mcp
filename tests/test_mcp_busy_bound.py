@@ -391,6 +391,7 @@ def _as_harness(monkeypatch) -> None:
     """The connection is a harness known by its session variable, whatever shell runs the suite:
     only then does a first call have a session to start."""
     known = [var for h in HR.load() if h.env for var in h.env.session_id]
+    assert known, "no packaged harness names a session variable: nothing would start a session"
     for var in known:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv(known[0], "busy-bound-probe")  # any one: the registry names them
