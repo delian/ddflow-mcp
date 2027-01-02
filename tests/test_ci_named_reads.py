@@ -8,7 +8,7 @@ import pytest
 
 from ddflow.config import Config
 from ddflow.services import docsonly, testselect
-from ddflow.services.ci import named_reads as NR
+from ddflow.services import testidents as NR
 
 ROOT = Path(__file__).resolve().parents[1]
 PROMPT = "pkg/templates/prompts/review_user.md"
