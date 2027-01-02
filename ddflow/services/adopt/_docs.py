@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 from pathlib import Path
 
@@ -9,22 +10,43 @@ from ...core import clock
 from ...infra import paths
 from ...infra.fsio import Managed, RegionError, atomic_write, replace_text
 from ..backups import make_backup
+from ._aider import _aider_lists_agents_md
 from ._native import _write_native_rule
 from ._refused import Refused
 from ._rules import (
+    AGENTS_MD,
+    CLAUDE_MD,
     CURRENT,
     DUPLICATE,
+    MISSING,
     NO_BLOCK,
+    NOT_BINDING,
+    RULES_FILES,
+    STALE,
+    RulesState,
     _block_state,
+    _stamped,
     adopted_agents,
+    block_count,
     block_edited,
+    block_newer,
     has_been_adopted,
     native_rule_text,
+    project_body,
     project_section,
-    rules_status,
 )
-from ._targets import AGENT_TARGETS, FORM_BLOCK, FORM_WHOLE, NATIVE_RULES
-from ._upsert import _section_body, _upsert_block, local_edits_path
+from ._targets import AGENT_TARGETS, FORM_AIDER, FORM_BLOCK, FORM_WHOLE, NATIVE_RULES
+from ._upsert import (
+    AS_IS,
+    CONVERT,
+    CREATE,
+    DROP,
+    _section_body,
+    claude_md_state,
+    local_edits_path,
+    plan_claude_md,
+    write_rules_file,
+)
 
 
 def _driver_pairs(
@@ -118,6 +140,95 @@ def driver_states(
     return out
 
 
+def rules_status(repo: Path, *, docs_dir: str = "docs/ddflow") -> list[RulesState]:
+    """Is every agent-facing rules file present and CURRENT?
+
+    Nothing checked this before. `adopt` writes the block idempotently and then nobody
+    looks again — so a deleted `AGENTS.md`, a block someone stripped, or a block written by
+    an older ddflow all left the agent reading rules that were absent, incomplete or wrong,
+    with every surface reporting the project as adopted because `.ddflow/config.toml`
+    existed. Adoption is judged by a config file; the INSTRUCTIONS are a separate fact.
+
+    `CLAUDE.md` is reported only if it already exists: creating it in a project that does
+    not use Claude Code would be noise, and its absence is not a defect.
+    """
+    # An UNADOPTED project has no rules file and should not be told it is missing one: that
+    # is what `setup_todo` and the handshake's adoption offer are for. Reporting it here
+    # would put "AGENTS.md does not exist" in front of an operator who has not asked for
+    # AGENTS.md — which is noise, and noise on every call.
+    if not has_been_adopted(repo, docs_dir=docs_dir):
+        return []
+    out: list[RulesState] = []
+    want = project_body(docs_dir).strip()
+    for name in RULES_FILES:
+        path = Path(repo) / name
+        if not path.is_file():
+            if name != AGENTS_MD:
+                continue  # not a defect — see the docstring
+            out.append(RulesState(name, MISSING))
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        state = _block_state(text, want)
+        out.append(
+            RulesState(
+                name,
+                claude_md_state(path, state) if name == CLAUDE_MD else state,
+                block_edited(text),
+                _stamped(text),
+                block_newer(text),
+                block_count(text),
+            )
+        )
+
+    # The NATIVE surfaces, which for some agents OUTRANK `AGENTS.md` and are therefore what
+    # actually binds. Cursor's precedence is Team Rules > Project Rules > User Rules >
+    # `.cursorrules` > `AGENTS.md`, so a project adopted for Cursor with a missing or drifted
+    # `.cursor/rules/ddflow.mdc` has an agent that does not follow the rules — while
+    # `AGENTS.md` sits there current and every check reported the project as fine. This was
+    # the whole point of writing the native file and it was the one file nobody verified.
+    #
+    # No BEGIN/END markers here: the frontmatter has to be first for the rule to bind, so
+    # the file is ddflow's entirely and `no_block` cannot apply. Missing, drifted, current.
+    want_native = native_rule_text(docs_dir)
+    want_block = want
+    for key in adopted_agents(repo, docs_dir=docs_dir):
+        rule = NATIVE_RULES.get(key)
+        if rule is None:
+            continue  # reads AGENTS.md directly, which the loop above already checked
+        path = Path(repo) / rule.path
+        if not path.is_file():
+            out.append(RulesState(rule.path, MISSING))
+            continue
+        got = path.read_text(encoding="utf-8", errors="replace")
+        if rule.form == FORM_AIDER:
+            # Not a rules file: the question is whether Aider is TOLD to load AGENTS.md.
+            listed = _aider_lists_agents_md(got)
+            out.append(RulesState(rule.path, CURRENT if listed else NOT_BINDING))
+            continue
+        if rule.form == FORM_BLOCK:
+            out.append(
+                RulesState(
+                    rule.path,
+                    _block_state(got, want_block),
+                    block_edited(got),
+                    _stamped(got),
+                    block_newer(got),
+                    block_count(got),
+                )
+            )
+            continue
+        if got == want_native:
+            out.append(RulesState(rule.path, CURRENT))
+        elif not re.match(r"---\n(?:(?!---$).*\n)*?alwaysApply:\s*true\s*(?:#.*)?\n", got, re.M):
+            # Checked BEFORE `stale`, because it is the more serious fault and a file that
+            # does not bind is usually also textually different. Drifted text still gets
+            # read; a rule with `alwaysApply: false` may never be loaded at all.
+            out.append(RulesState(rule.path, NOT_BINDING))
+        else:
+            out.append(RulesState(rule.path, STALE))
+    return out
+
+
 def driver_drift(
     repo: Path, *, docs_dir: str = "docs/ddflow", package_dir: Path | None = None
 ) -> list[str]:
@@ -156,6 +267,15 @@ def _plan_driver(mine: Path, tmpl: Path, rel: str) -> str:
     return f"would rewrite {rel}{note}"
 
 
+#: The plan's words for what `write_rules_file` does; the rest is planned like any managed block.
+_PLANNED = {
+    AS_IS: f"{CLAUDE_MD} is current",
+    DROP: f"would remove the managed block from {CLAUDE_MD}: it imports {AGENTS_MD}, which holds it",
+    CREATE: f"would create {CLAUDE_MD}: it imports {AGENTS_MD}",
+    CONVERT: f"would rewrite {CLAUDE_MD}: it imports {AGENTS_MD}",
+}
+
+
 def _wants_claude_pointer(path, agents) -> bool:
     """Whether the CLAUDE.md pointer is written: it already exists, or claude is adopted."""
     return path.exists() or "claude" in agents
@@ -177,15 +297,16 @@ def _plan_actions(
             continue
         out.append(_plan_driver(mine, tmpl, rel))
     section = project_section(docs_dir)
-    for name in ("AGENTS.md", "CLAUDE.md"):
+    for name in RULES_FILES:
         if only is not None and name not in only:
             continue
         path = repo / name
-        if name == "CLAUDE.md" and not _wants_claude_pointer(
+        if name == CLAUDE_MD and not _wants_claude_pointer(
             path, adopted_agents(repo, docs_dir=docs_dir)
         ):
             continue
-        out.append(_plan_block(path, section, name))
+        said = _PLANNED.get(plan_claude_md(path)) if name == CLAUDE_MD else None
+        out.append(said or _plan_block(path, section, name))
     for key in adopted_agents(repo, docs_dir=docs_dir):
         if key in skip:
             continue
@@ -206,7 +327,7 @@ def _plan_block(path: Path, section: str, name: str) -> str:
     except UnicodeDecodeError:
         return f"would skip {label}: it is not UTF-8 text"
     try:
-        state = _block_state(existing, _section_body(section))
+        state = _block_state(existing, _section_body(section).strip())
     except RegionError:
         return f"would skip {label}: fix the markers and re-run adopt"
     if state == CURRENT:
@@ -293,6 +414,8 @@ def _backup_docs(
     or "" when none differs (a no-op refresh leaves no backup)."""
     stale = driver_drift(repo, docs_dir=docs_dir, package_dir=package_dir)
     stale += [r.path for r in rules_status(repo, docs_dir=docs_dir) if r.needs_attention]
+    if plan_claude_md(Path(repo) / CLAUDE_MD) in (DROP, CONVERT):
+        stale.append(CLAUDE_MD)  # text of it goes: never without a copy
     files = [Path(repo) / rel for rel in dict.fromkeys(stale) if only is None or rel in only]
     files = [f for f in files if f.is_file()]  # a file about to be CREATED has no original
     if not files:
@@ -355,13 +478,13 @@ def refresh_docs(
             continue
         actions.append(_write_driver(mine, tmpl, rel))
     section = project_section(docs_dir)
-    for name in ("AGENTS.md", "CLAUDE.md"):
+    for name in RULES_FILES:
         if only is not None and name not in only:
             continue
         path = repo / name
-        if name == "CLAUDE.md" and not _wants_claude_pointer(path, agents):
+        if name == CLAUDE_MD and not _wants_claude_pointer(path, agents):
             continue
-        actions.append(_upsert_block(path, section, name))
+        actions.append(write_rules_file(path, section))
     for key in agents:
         if key in skip_agents:
             continue

@@ -71,6 +71,7 @@ from ._docs import (
     driver_drift,
     driver_states,
     refresh_docs,
+    rules_status,
 )
 from ._launch import (
     _DOCS_HINT,
@@ -117,7 +118,6 @@ from ._rules import (
     native_rule_text,
     project_body,
     project_section,
-    rules_status,
 )
 from ._scaffold import (
     _WORKTREES_IGNORED,
