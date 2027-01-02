@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from ddflow.services import harnessreg
+
 ROOT = Path(__file__).resolve().parent.parent
 # All 6 + 2 tests of the report; test_mcp_tool_profiles::test_the_default_is_the_lean_core
 # (the 9th) is baseline-red for another cause (B489f0dccef), so it cannot gate this one.
@@ -59,12 +61,16 @@ def test_a_test_may_still_set_the_variable_itself(monkeypatch: pytest.MonkeyPatc
 
 def test_the_identity_is_gone_before_collection() -> None:
     probe = ROOT / "tests" / f"_identity_collection_probe_{uuid.uuid4().hex}.py"
+    # every harness's session variable too, as the shell of any agent would export it
+    exported = [var for h in harnessreg.load() if h.env for var in h.env.session_id]
+    assert "OPENCODE_SESSION_ID" in exported
+    names = ["DDFLOW_AGENT", *exported]
     probe.write_text(
-        "import os\nSEEN = os.environ.get('DDFLOW_AGENT')\n\n"
-        "def test_seen_at_import():\n    assert SEEN is None, SEEN\n"
+        f"import os\nSEEN = {{n for n in {names!r} if n in os.environ}}\n\n"
+        "def test_seen_at_import():\n    assert not SEEN, SEEN\n"
     )
     try:
-        env = {**os.environ, "DDFLOW_AGENT": "lane-leak-probe"}
+        env = {**os.environ, **dict.fromkeys(names, "lane-leak-probe")}
         r = subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(probe)],
             cwd=ROOT,
