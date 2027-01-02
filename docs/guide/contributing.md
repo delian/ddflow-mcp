@@ -228,7 +228,7 @@ ddflow reviewers test               # does it read all it is sent? then a tiny d
 **Does the reviewer read all of it?** A server that drops pieces of a prompt still answers "no
 findings". `ddflow reviewers test NAME` therefore first sends a made-up text as long as one review
 piece, with marked lines at its start, in the middle and at its end, and compares the copies that come
-back. It does so three times, one request after another (`read_probe_tries` in the reviewer's entry),
+back. It does so up to three times, one request after another (`read_probe_tries` in the reviewer's entry),
 and no text of your project is in it.
 
 - **Exit 1:** text was lost. Every review by that reviewer is `unavailable` until a test comes back
