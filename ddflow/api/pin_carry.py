@@ -15,7 +15,7 @@ from ..services import pins_cover as PC
 from ..services import pins_same as PS
 from ..services.approvals import consume as CN
 from ..services.approvals.canon import Canon
-from ..services.logview import view_state
+from ..services.logview import log_view_of, view_events, view_state
 from .pin_evidence import Previews
 
 
@@ -45,7 +45,7 @@ def _shown(log, row: dict[str, Any]) -> PS.Change:
     want = PS.shown_in(row["text"])
     if not want:
         raise PS.CannotCompare("its request recorded no change to compare with")
-    for e in log.read_all():
+    for e in view_events(log):
         change = e.data.get("change") if e.kind == PC.EVENT else None
         if isinstance(change, dict) and PS.fingerprint(change) == want:
             return change
@@ -90,25 +90,28 @@ def already_asked(
     log, cfg: Config, repo: Path, state, canon: Canon, previews: Previews
 ) -> CN.Decision | None:
     """The request for this very change that waits for the person or was approved and not used,
-    asked before the pin files moved; None when there is none."""
-    for row in asks_of(state).values():
-        if row["type"] != APPROVAL or row["subject"] != canon.subject():
-            continue
-        was = asked_as(row, canon)
-        if was is None or was == canon or status(row) not in (PENDING, ANSWERED):
-            continue
-        waits = status(row) == PENDING and row["requested_by"] == canon.agent
-        if not waits and not CN.check(log, was, row["id"], cfg=cfg).ok:
-            continue
-        try:
-            if PS.difference(repo, _shown(log, row), _now(previews)):
+    asked before the pin files moved; None when there is none. The log is read once for all of
+    them: there is a row for every pin approval the project ever asked for."""
+    with log_view_of(log):
+        for row in asks_of(state).values():
+            if row["type"] != APPROVAL or row["subject"] != canon.subject():
                 continue
-        except PS.CannotCompare:
-            continue
-        said = "main moved, and the change is still the one this request shows."
-        if waits:
-            text = CN.route(row["id"], canon, new=False, repo=CN._route_repo(log))
-            return CN.Decision(False, f"refusing: {text} ({said})", ask_id=row["id"])
-        use = f"{row['id']} approved it: re-run this command with --approval {row['id']}"
-        return CN.Decision(False, f"refusing: {use} ({said})", ask_id=row["id"])
-    return None
+            was = asked_as(row, canon)
+            if was is None or was == canon or status(row) not in (PENDING, ANSWERED):
+                continue
+            try:
+                if PS.difference(repo, _shown(log, row), _now(previews)):
+                    continue
+            except PS.CannotCompare:
+                continue
+            # last: it looks the person's answer up where it was given, seconds for each
+            waits = status(row) == PENDING and row["requested_by"] == canon.agent
+            if not waits and not CN.check(log, was, row["id"], cfg=cfg).ok:
+                continue
+            said = "main moved, and the change is still the one this request shows."
+            if waits:
+                text = CN.route(row["id"], canon, new=False, repo=CN._route_repo(log))
+                return CN.Decision(False, f"refusing: {text} ({said})", ask_id=row["id"])
+            use = f"{row['id']} approved it: re-run this command with --approval {row['id']}"
+            return CN.Decision(False, f"refusing: {use} ({said})", ask_id=row["id"])
+        return None

@@ -31,7 +31,7 @@
 "tests/test_lane_capacity.py" = 1
 "tests/test_local_ticks.py" = 1
 "tests/test_lock_timeout_diagnosis.py" = 1
-"tests/test_mcp_busy_bound.py" = 4
+"tests/test_mcp_busy_bound.py" = 1
 "tests/test_mcp_hard_restart.py" = 2
 "tests/test_mcp_hard_restart_parts.py" = 1
 "tests/test_mcp_init_snapshot_hook.py" = 1

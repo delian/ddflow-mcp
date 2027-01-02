@@ -29,6 +29,9 @@ def _ns():
 #: Where an operator reads the manual step for an agent with no project config.
 _DOCS_HINT = "docs/ddflow/drivers/deltas/"
 
+#: What `launch` and `image` are when a caller leaves them out or empty, as `ddflow_setup` does.
+DEFAULT_LAUNCH, DEFAULT_IMAGE = "auto", "ghcr.io/OWNER/ddflow:latest"
+
 #: The module an agent spawns to get the MCP server, and the directory that must be on
 #: `PYTHONPATH` for it to import.
 #:
@@ -60,9 +63,7 @@ def _python() -> str:
     return launch_python()
 
 
-def _launch_entry(
-    launch: str = "auto", image: str = "ghcr.io/OWNER/ddflow:latest"
-) -> dict[str, object]:
+def _launch_entry(launch: str = DEFAULT_LAUNCH, image: str = DEFAULT_IMAGE) -> dict[str, object]:
     """How an MCP client should spawn ddflow.
 
     ``docker`` is the zero-toolchain option: the operator needs Docker and nothing
@@ -79,6 +80,7 @@ def _launch_entry(
       already; on Linux it does not exist without this flag.
     """
 
+    launch, image = launch or DEFAULT_LAUNCH, image or DEFAULT_IMAGE
     if launch == "auto" and not _ns()._running_from_source() and not _ns()._installed_from_index():
         # Installed, but not from an index: from git, a local path or an archive URL
         # (bug B8ff258154d). `uvx ddflow-mcp` resolves the name against PyPI, which is
@@ -157,7 +159,7 @@ def _installed_entry() -> dict[str, object]:
 
 
 def _register_mcp(
-    repo: Path, key: str, *, launch: str = "auto", image: str = "ghcr.io/OWNER/ddflow:latest"
+    repo: Path, key: str, *, launch: str = DEFAULT_LAUNCH, image: str = DEFAULT_IMAGE
 ) -> str:
     """Add the ddflow MCP server to one agent's config, preserving what is there.
 

@@ -295,9 +295,7 @@ def split_diff(diff: str, max_chars: int) -> list[str]:
 
 def cut_note(chunks: list[str], n: int, sent: str) -> str:
     """What part ``n`` (1-based) of ``chunks`` says of a file it holds only a part of, "" when its
-    files are whole. ``sent`` is the text that goes out: a half of the part when it is retried."""
-    if sent != chunks[n - 1]:
-        return "This part was cut again to fit: it can begin or end inside a function."
+    files are whole. ``sent`` is the text that goes out (a piece of a part has `piece_note`)."""
     files, said = chunk_files(sent), []
     before = chunk_files(chunks[n - 2]) if n > 1 else []
     after = chunk_files(chunks[n]) if n < len(chunks) else []

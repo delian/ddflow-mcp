@@ -1549,6 +1549,22 @@
           Recorded in the gate evidence as `always` (count, files) and `always_s` (the
           seconds they cost); an empty closure still runs the whole suite (which holds
           them). Empty list: only the selection (and any `ALWAYS = True` file) runs.
+      ci.failed_before = 20   [default]
+          How many test files a selected `ddflow ci run` of an ordinary change (no hub
+          module, no test infrastructure) takes beside the tests the change reaches:
+          those that failed for the most items before, whatever the items changed
+          (default 20; 0 = none). They catch what breaks far from the change. They
+          come ON TOP of `[gates].unit_tests_max_files`; the run's record and `ddflow
+          tests` say how many files are above it.
+      ci.failed_before_new = 5   [default]
+          One in this many of the places `failed_before` fills, and of those a hub
+          change fills, goes to a test file added lately, which had no time to fail
+          (default 5; 0 = none).
+      ci.failed_before_keep = 50   [default]
+          A change that reaches more files than `[gates].unit_tests_max_files` runs
+          this percentage of that bound, the nearest first, beside the `failed_before`
+          files (default 50; 100 = all of it). Tests it changes or that declare
+          `GOVERNS` always run.
       ci.preflight = []   [default]
           Globs of the cheap test files a `ddflow ci run` runs FIRST, on the merged
           tree: the static rules (a file size, a layout, a list that must be complete)
@@ -7600,8 +7616,9 @@
       session.agent_brief_max_chars = 9000   [default]
           Ceiling, in UTF-8 bytes (characters, for ASCII text), on the launch brief
           `ddflow brief --for-agent NAME ITEM` renders for a subagent. Over it, the
-          lessons and then the decisions are cut (down to a pointer); the standard
-          sections are only ever left out by `agent_brief_off`. 0 means no ceiling.
+          lessons are cut; the standard sections are only ever left out by
+          `agent_brief_off`, and the decisions have their own room,
+          `agent_brief_decision_chars`. 0 means no ceiling.
       session.agent_brief_budget_share = 0.1   [default]
           The share of the session start budget (`context_budget_tokens`, or the
           running agent type's entry in `[session.context_budget]`) the launch brief
@@ -7625,14 +7642,20 @@
           only for a project whose own instruction file already says it.
       session.agent_brief_decisions = 6   [default]
           How many of the decisions that govern the item's files the launch brief
-          quotes (the pinned ones first, then those whose own globs overlap the
-          item's, operators' before agents'); `ddflow decision applicable ITEM` lists
-          all.
+          quotes in full at most (the pinned ones first, then those whose own globs
+          overlap the item's, operators' before agents'); the others are named.
+      session.agent_brief_decision_chars = 8000   [default]
+          The room, in UTF-8 bytes, the launch brief has for the decisions that govern
+          the item, beside `agent_brief_max_chars`: up to half of it for the key ones
+          in full, the rest for the titles of the others. Every one is named by its id
+          whatever that takes. At most the brief's own cap, so a small window gets
+          less; 0 = the ids alone.
       session.agent_brief_pin_decisions = []   [default]
           Decision ids every launch brief (`ddflow brief --for-agent`) quotes first,
           whatever files the item declares: the project's standing decisions. They are
-          never cut by the decision count; the character ceiling cuts them last.
-          Unknown ids are ignored.
+          never cut by the decision count; one too long for
+          `agent_brief_decision_chars` is named and not quoted. Unknown ids are
+          ignored.
       session.report_commits = 20   [default]
           How many commit shas `ddflow report ITEM` lists for the landing before it
           says how many more there were.
