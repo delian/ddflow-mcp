@@ -150,6 +150,70 @@ def test_a_file_the_branch_removes_and_that_is_removed_here_too(both):
     assert not (repo / "gone.md").exists()
 
 
+def test_a_conflict_elsewhere_puts_them_back(both):
+    """git itself fails this one, after it was let past the files that are the same."""
+    repo, wt = both
+    _land(wt, "elsewhere.txt", "the branch says another thing\n")
+    _same(repo)
+    _git(repo, "add", "rules/new.toml")
+    before, index = _state(repo), _git(repo, "ls-files", "--stage")
+    r = _merge(repo, wt)
+    assert not r.ok and "elsewhere.txt" in r.err + r.out
+    assert _state(repo) == before and _git(repo, "ls-files", "--stage") == index
+    assert (repo / "doc.md").read_text() == NEW and not _left(repo)
+
+
+def _second_try(monkeypatch, answer) -> None:
+    from ddflow.infra.worktree import _merge as M
+
+    real, asked = M._merge_at, []
+
+    def merge_at(*a, **kw):
+        asked.append(1)
+        return real(*a, **kw) if len(asked) == 1 else answer(lambda: real(*a, **kw))
+
+    monkeypatch.setattr(M, "_merge_at", merge_at)
+
+
+def test_a_file_that_was_gone_and_is_written_by_a_failed_merge_is_named(both, monkeypatch):
+    repo, wt = both
+    _git(wt, "rm", "-q", "gone.md")
+    _git(wt, "commit", "-qm", "gone")
+    _same(repo)
+    (repo / "gone.md").unlink()
+
+    def fails(_real):
+        (repo / "gone.md").write_text("half a merge\n")
+        return SAME.G.GitResult(1, "", "no")
+
+    _second_try(monkeypatch, fails)
+    r = _merge(repo, wt)
+    assert not r.ok and "gone.md was written anew meanwhile" in r.err
+
+
+@pytest.mark.parametrize("what", ["_not_landed", "rmtree"])
+def test_trouble_after_the_landing_does_not_call_it_refused(both, monkeypatch, what):
+    repo, wt = both
+    _same(repo)
+
+    def broken(*_a, **_kw):
+        raise PermissionError("cannot look")
+
+    monkeypatch.setattr(SAME, what, broken)
+    r = _merge(repo, wt)
+    assert r.ok and "cannot look" in r.note and SAME.FOLDER in r.note
+    assert _git(repo, "show", "HEAD:doc.md") == NEW.strip()
+
+
+def test_it_does_not_look_for_a_free_folder_for_ever(both):
+    repo, wt = both
+    _same(repo)
+    for n in range(SAME.LEFTOVERS):
+        (repo / ".git" / SAME.FOLDER / str(n)).mkdir(parents=True)
+    r = _merge(repo, wt)
+    assert not r.ok and SAME.FOLDER in r.err and (repo / "doc.md").read_text() == NEW
+
+
 def test_what_somebody_writes_in_the_middle_is_not_overwritten(both, monkeypatch):
     repo, wt = both
     _same(repo)

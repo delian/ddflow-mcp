@@ -17,7 +17,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
-from itertools import count
 from pathlib import Path
 
 from ...adapters import git as G
@@ -38,6 +37,8 @@ from ._inway import (
 from ._mergecore import GIT_REFUSED, _overwritten
 
 FOLDER = "ddflow-same"
+#: How many folders of killed landings may be left before the next one is refused.
+LEFTOVERS = 20
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,9 @@ def _back(folder: Path, tree: Path, files: list[_Same]) -> str:
                     continue
                 at.parent.mkdir(parents=True, exist_ok=True)
                 kept.replace(at)
-            elif f.want is None and ours:  # it was gone before: only HEAD's version came back
+            elif f.want is None and not ours:
+                left.append(f"{f.path} was written anew meanwhile; it was gone before")
+            elif f.want is None:  # only HEAD's version came back
                 at.unlink(missing_ok=True)
             _stage(tree, {f.path: f.staged})
         except (G.GitError, OSError) as exc:
@@ -111,11 +114,11 @@ def _folder(tree: Path) -> Path:
     """A new folder for one landing; an older one is what a killed landing left."""
     home = Path(_git(tree, "rev-parse", "--absolute-git-dir").out) / FOLDER
     home.mkdir(exist_ok=True)
-    for n in count():
+    for n in range(LEFTOVERS):
         with suppress(FileExistsError):
             (home / str(n)).mkdir()
             return home / str(n)
-    raise AssertionError("count() does not end")
+    raise OSError(f"{home} holds {LEFTOVERS} folders of landings that were killed; look at them")
 
 
 def _said(r: G.GitResult, more: str) -> G.GitResult:
@@ -139,6 +142,18 @@ def _again(
     return r, "" if r.ok else _back(folder, tree, files)
 
 
+def _after(tree: Path, files: list[_Same], folder: Path) -> str:
+    """What to say of a landing over ``files``, and tidy up. It happened, whatever goes wrong here."""
+    said = f"{tree} had {named([f.path for f in files])} uncommitted, just as the merge writes it"
+    try:
+        if off := _not_landed(tree, files):
+            return f"{said}; the merge left another version of {off}, and yours is in {folder}"
+        rmtree(folder)
+    except (G.GitError, OSError) as exc:
+        return f"{said}; your copies are still in {folder}: {exc}"
+    return f"{said}: landed over it"
+
+
 def over_same(
     tree: Path, source: str, refused: G.GitResult, merge: Callable[[], G.GitResult]
 ) -> G.GitResult:
@@ -148,23 +163,16 @@ def over_same(
         return refused
     try:
         same, other = _judged(tree, source)
-        if other:
-            return _said(
-                refused, f"Not what the branch has there, or not as staged: {named(other)}."
-            )
-        if not same:
-            return refused
-        folder = _folder(tree)
-        r, left = _again(tree, same, folder, merge)
-        names = named([f.path for f in same])
-        if r.ok:
-            left = _not_landed(tree, same)
-            left = left and f"the merge left another version of {left}; yours is in {folder}"
+        folder = _folder(tree) if same and not other else None
     except (G.GitError, OSError) as exc:
-        return _said(refused, f"Could not tell whether the branch has the same there: {exc}")
-    if not left:
-        rmtree(folder)
-    if not r.ok:
-        return _said(r, left) if left else r
-    note = f"{tree} had {names} uncommitted, just as the merge writes it: landed over it"
-    return replace(r, note="; ".join(filter(None, [note, left])))
+        return _said(refused, f"Could not land over what the branch has too: {exc}")
+    if folder is None:
+        what = f"Not what the branch has there, or not as staged: {named(other)}."
+        return _said(refused, what) if other else refused
+    r, left = _again(tree, same, folder, merge)
+    if r.ok:
+        return replace(r, note=_after(tree, same, folder))
+    if left:
+        return _said(r, left)
+    rmtree(folder)
+    return r
