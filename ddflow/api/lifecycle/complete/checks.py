@@ -17,10 +17,26 @@ from ....services import identity as ID
 from ....services import leases as L
 from ....services import phase_suite as PS
 from ....services import revalidate as RV
+from ....services.completion import OPEN_BUG_BLOCKER
 from ....services.gates import failed_review as GO
 from ....services.logview import view_events
 from ....services.schedule import record_count_cadence
 from .approval import _ask_hint
+
+
+def _preview_regression_closure(v, regression_tests: list[str]) -> None:
+    """Lift only the open-bug blocker for a check; its proof still needs a completion."""
+    named = [test.strip() for test in regression_tests if test.strip()]
+    if not named:
+        return
+    remaining = [b for b in v.blockers if not b.startswith(OPEN_BUG_BLOCKER)]
+    if len(remaining) == len(v.blockers):
+        return
+    v.blockers = remaining
+    v.warnings.append(
+        f"--regression-test {', '.join(named)} lifts the open-bug blocker for this check; "
+        "the test's pre-fix failure and passing fixed run will be proven at completion."
+    )
 
 
 def _stands(repo: Path, cfg, log, st: State | None = None):
