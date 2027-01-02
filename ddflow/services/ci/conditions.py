@@ -19,6 +19,7 @@ from typing import Any
 from ...adapters import fsio
 from ...adapters.env import DEFAULT as ENV
 from ...infra import signals as S
+from ...infra import worktree as W
 
 _VERSION = re.compile(r"^version(?:_info)?\s*=\s*(\S+)", re.M)
 
@@ -133,3 +134,22 @@ def note_checks(scope: Any, seconds: dict[str, float]) -> None:
     if getattr(scope, "conditions", None) is None:
         scope.conditions = {}
     scope.conditions["check_seconds"] = seconds
+
+
+def _tested(tree: Path) -> dict[str, str]:
+    """The commit and the tree the checks run in: ``tested_sha`` and ``tree`` (empty when git
+    cannot say, never guessed)."""
+    out = W.git(tree, "rev-parse", "HEAD", "HEAD^{tree}")
+    names = ("tested_sha", "tree")
+    shas = out.out.split() if out.ok else []
+    return dict(zip(names, shas, strict=True)) if len(shas) == len(names) else {}
+
+
+def noting(facts: dict, decide):
+    """``decide`` after noting which commit and tree the checks run in (CL-run-events)."""
+
+    def noting(tree):
+        facts.update(_tested(tree))
+        return decide(tree)
+
+    return noting

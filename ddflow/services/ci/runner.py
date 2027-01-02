@@ -24,7 +24,7 @@ from ..gates.baseline import test_check
 from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
-from ..testscope import nothing_since_landing
+from ..unit_scope import nothing_since_landing
 from . import admission as AD
 from . import conditions as CD
 from . import guards as GD
@@ -235,25 +235,6 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     return res
 
 
-def _tested(tree: Path) -> dict[str, str]:
-    """The commit and the tree the checks run in: ``tested_sha`` and ``tree`` (empty when git
-    cannot say, never guessed)."""
-    out = W.git(tree, "rev-parse", "HEAD", "HEAD^{tree}")
-    names = ("tested_sha", "tree")
-    shas = out.out.split() if out.ok else []
-    return dict(zip(names, shas, strict=True)) if len(shas) == len(names) else {}
-
-
-def _noting(facts: dict, decide):
-    """``decide`` after noting which commit and tree the checks run in (CL-run-events)."""
-
-    def noting(tree):
-        facts.update(_tested(tree))
-        return decide(tree)
-
-    return noting
-
-
 def _run_scope(override: bool, planned) -> str:
     """How much the run took: ``command`` (a named command), ``selected`` (an item's tests) or
     ``full`` (the project's whole command)."""
@@ -403,13 +384,13 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     # any) is decided there, not before the wait; a named command merges once and takes no slot.
     if for_item and not override:
         if (
-            settled := _merged_once(repo, cfg, sha, base, cmd, _noting(facts, scoped_run))
+            settled := _merged_once(repo, cfg, sha, base, cmd, CD.noting(facts, scoped_run))
         ) is not None:
             return settled
     elif override:
-        return _merged_once(repo, cfg, sha, base, cmd, _noting(facts, override_run))
+        return _merged_once(repo, cfg, sha, base, cmd, CD.noting(facts, override_run))
     elif not _needs_suite_slot(cfg, cmd, None, rates):
-        return _merged_once(repo, cfg, sha, base, cmd, _noting(facts, terse_run))
+        return _merged_once(repo, cfg, sha, base, cmd, CD.noting(facts, terse_run))
 
     try:
         p, out_prefix, waited, cmd, scope, elapsed = _run_under_slot(
@@ -422,7 +403,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             left,
             tick,
             used,
-            plan=_noting(facts, merged),
+            plan=CD.noting(facts, merged),
             env_extra=env_extra,
             klass=klass,
             suite_scope="ci:selected" if for_item and not full else "ci:full",
