@@ -295,7 +295,7 @@ def _prepare_review(
         )
         return res
     problem = _preflight(rev, diff, res, repo, lifetime)
-    if problem is None and repo is not None:
+    if problem is None and (repo is not None or read_probe):
         speak, race_kw["secret_patterns"] = say or (lambda _line: None), patterns
         ask = sys.modules[__package__].reading_problem  # loaded with the first review, not before
         if why := ask(rev, repo, speak, asked=read_probe, **race_kw):
@@ -350,8 +350,8 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     answered for that retry to run at all (`_answered_too_few`).
     ``source(path)`` is a file's text as it was reviewed, None when it cannot be read: with it a claim
     that such a file does not parse is tested (`parse_claim`).
-    ``read_probe`` gets the result of a reading probe made first, whatever its entry says
-    (`echo_probe`); a reviewer that loses text is UNAVAILABLE.
+    ``read_probe`` gets the result of a reading probe made first (`echo_probe`); a reviewer that
+    loses text is UNAVAILABLE.
     """
     if chunk_max_tokens > 0 and chunk_max_tokens < rev.max_tokens:
         rev = dataclasses.replace(rev, max_tokens=chunk_max_tokens)

@@ -11,9 +11,12 @@ A lost or changed line makes the reviewer unavailable until a probe comes back w
 copies nothing leaves the question open: that is said, and is no pass. The wording is no prompt
 template of the project: `judge` depends on it.
 
-A reviewer's entry has two settings for it. ``read_probe_hours``: how old the last probe may be before
-a review makes a new one; 0, the default, leaves it to `ddflow reviewers test`. ``read_probe_tries``:
-how many requests one probe sends.
+Nothing probes by itself: `ddflow reviewers test` asks. ``read_probe_tries`` in a reviewer's entry is
+how many requests, each as long as one review piece, one probe sends, one after another.
+
+Ports and adapters: no new port. The requests go through the reviewer's own transport (`runner_race`),
+the time and the chance through `adapters.clock` and `adapters.entropy`, the kept result through
+`infra.fsio`. A service of the review package; `runner` asks it, the command line prints what it says.
 """
 
 from __future__ import annotations
@@ -131,21 +134,38 @@ def _tidy(line: str) -> str:
     return " ".join(line.split())
 
 
+def _copied(line: str, reply_line: str) -> bool:
+    """Whether ``reply_line`` is a copy of ``line`` at all, good or bad, and not only a mention of its
+    tag: it has at least half of its words."""
+    words, there = line.split(), set(reply_line.split())
+    return 2 * sum(w in there for w in words) >= len(words)
+
+
+def _best(mark: tuple[str, str], tags: list[str], lines: list[str]) -> tuple[str, bool]:
+    """(the copy of a marked line that came back, "" for none; whether it is whole). Lines that ran
+    together are no whole copy: a good one holds no other tag."""
+    tag, line = mark[0], _tidy(mark[1])
+    copies = [x for x in lines if tag in x and _copied(line, x)]
+    for x in copies:
+        if line in x and not any(other in x for other in tags if other != tag):
+            return x, True
+    return (copies[0] if copies else ""), False
+
+
 def judge(marks: list[tuple[str, str]], reply: str) -> tuple[str, str]:
     """(state, what differs) of one reply. Text around a copied line is no difference."""
-    lines = [_tidy(x) for x in reply.splitlines()]
-    got = {tag: next((x for x in lines if tag in x), "") for tag, _line in marks}
-    if not any(got.values()):
+    lines, tags = [_tidy(x) for x in reply.splitlines()], [tag for tag, _line in marks]
+    got = [(mark, *_best(mark, tags, lines)) for mark in marks]
+    if not any(copy for _mark, copy, _whole in got):
         return UNKNOWN, "the reply holds none of the marked lines"
     wrong = []
-    for tag, line in marks:
-        place = tag[2:].partition("-")[0]
-        if not got[tag]:
-            wrong.append(f"a line at the {place} did not come back: {_tidy(line)[:_QUOTED]!r}")
-        elif _tidy(line) not in got[tag]:
+    for (tag, line), copy, whole in got:
+        place, sent = tag[2:].partition("-")[0], _tidy(line)[:_QUOTED]
+        if not copy:
+            wrong.append(f"a line at the {place} did not come back: {sent!r}")
+        elif not whole:
             wrong.append(
-                f"a line at the {place} was sent as {_tidy(line)[:_QUOTED]!r} and came back as "
-                f"{got[tag][:_QUOTED]!r}"
+                f"a line at the {place} was sent as {sent!r} and came back as {copy[:_QUOTED]!r}"
             )
     return (LOST, "; ".join(wrong)) if wrong else (READ, "")
 
@@ -176,20 +196,28 @@ def _identity(rev: Reviewer) -> str:
 
 
 def _path(repo: Path, rev: Reviewer) -> Path:
-    # one file for each reviewer: two lanes that probe two reviewers never write the same file
-    return repo / ".ddflow" / "local" / "reviewer-reading" / f"{safe_filename(rev.name)}.json"
+    # one file for each reader: two lanes that probe two of them never write the same file, and a
+    # good result of one takes nothing back of the other
+    name = f"{safe_filename(rev.name)}-{_identity(rev)}.json"
+    return repo / ".ddflow" / "local" / "reviewer-reading" / name
 
 
-def last(repo: Path, rev: Reviewer) -> dict[str, Any]:
-    """The kept result of this very reviewer, {} when there is none that can be read."""
-    try:
-        row = json.loads(_path(repo, rev).read_text(encoding="utf-8"))
-        return {**row, "at": float(row["at"])} if row["reviewer"] == _identity(rev) else {}
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+def last(repo: Path | None, rev: Reviewer) -> dict[str, Any]:
+    """The kept result of this very reviewer, {} when there is none; `UNKNOWN` when it cannot be
+    read."""
+    path = _path(repo, rev) if repo is not None else None
+    if path is None or not path.exists():
         return {}
+    try:
+        row = json.loads(path.read_text(encoding="utf-8"))
+        return {**row, "at": float(row["at"]), "state": str(row["state"])}
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return {"state": UNKNOWN, "unreadable": f"{path} cannot be read ({exc})"}
 
 
-def _keep(repo: Path, rev: Reviewer, got: Probe) -> str:
+def _keep(repo: Path | None, rev: Reviewer, got: Probe) -> str:
+    if repo is None:
+        return " (not kept: no checkout)"
     row = {"reviewer": _identity(rev), "at": CLOCK.wall(), "state": got.state}
     path = _path(repo, rev)
     try:
@@ -202,21 +230,18 @@ def _keep(repo: Path, rev: Reviewer, got: Probe) -> str:
 
 def reading_problem(
     rev: Reviewer,
-    repo: Path,
+    repo: Path | None,
     say: Callable[[str], None],
     *,
     asked: Callable[[Probe], None] | None = None,
     **race_kw: Any,
 ) -> str:
-    """Why ``rev`` may not review now, "" when nothing speaks against it. Probes when
-    ``asked`` wants the result, or when the kept one is older than its `read_probe_hours`; a
-    loss stands until a probe comes back whole, whatever its age."""
-    row, hours = last(repo, rev), rev.read_probe_hours
-    fresh = bool(row) and 0 <= CLOCK.wall() - row["at"] < hours * 3600
-    if asked or (hours > 0 and not fresh):
+    """Why ``rev`` may not review now, "" when nothing speaks against it. Probes only when ``asked``
+    wants the result. A loss stands until a probe comes back whole, whatever its age."""
+    row = last(repo, rev)
+    if asked:
         got = run(rev, **race_kw)
-        if asked:
-            asked(got)
+        asked(got)
         note = ""
         # no answer, or no copy, takes nothing back that an earlier probe showed
         if got.answered and not (got.state == UNKNOWN and row.get("state") == LOST):
@@ -224,6 +249,8 @@ def reading_problem(
         say(f"  [{rev.name}] {got.line()}{note}")
         if got.state != UNKNOWN:
             row = {"state": got.state, "at": CLOCK.wall(), "detail": got.detail}
+    elif why := row.get("unreadable"):
+        say(f"  [{rev.name}] reading state unknown: {why}; `ddflow reviewers test {rev.name}`")
     if row.get("state") != LOST:
         return ""
     when = clock.iso_at(row["at"], timespec="minutes")

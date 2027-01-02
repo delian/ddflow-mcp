@@ -148,8 +148,7 @@ class Reviewer:
     login_probe: str = ""
     #: How long the login probe may run, in a review and in the lane preflight alike.
     login_probe_timeout_s: float = 20.0
-    #: The reading probe: see `echo_probe`.
-    read_probe_hours: float = 0
+    #: How many requests a reading probe sends: see `echo_probe`.
     read_probe_tries: int = 3
     #: Priority among the gate's reviewers: LOWER is served first -- the same convention
     #: as an item's task priority (default 100, and `DEFAULT_PRIORITY` there). The gate

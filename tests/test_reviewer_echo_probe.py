@@ -5,6 +5,7 @@ case takes out. No network, no project text."""
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import time
 from pathlib import Path
@@ -57,7 +58,7 @@ def clock(monkeypatch):
 
 
 def _rev(**kw) -> RV.Reviewer:
-    given = {"model": "m", "read_probe_hours": 24, **kw}
+    given = {"model": "m", **kw}
     return RV.Reviewer(
         name="r", base_url="http://unused/v1", max_chunk_chars=5000, hedge=3, **given
     )
@@ -66,6 +67,11 @@ def _rev(**kw) -> RV.Reviewer:
 def _review(repo: Path, rev: RV.Reviewer | None = None, **kw) -> RV.ReviewResult:
     rev = rev or _rev()
     return RV.review(rev, DIFF, "the intent", repo=repo, **kw)
+
+
+def _probed(repo: Path | None, rev: RV.Reviewer | None = None, **kw) -> RV.ReviewResult:
+    """What `ddflow reviewers test` does: the reading probe, then the review."""
+    return _review(repo, rev, **{"read_probe": lambda _got: None, **kw})
 
 
 def _drop(what: str, on: int = 1):
@@ -86,14 +92,14 @@ def test_the_text_is_as_long_as_a_piece_and_marked_at_start_middle_and_end():
 
 def test_a_reviewer_that_reads_it_all_reviews(tmp_path, model):
     said: list[str] = []
-    res = _review(tmp_path, on_progress=said.append)
+    res = _probed(tmp_path, on_progress=said.append)
     assert res.status == RV.REVIEWED and model.reviews
     assert len(model.probes) == 3, "one request at a time, no hedged copies"
     assert any("every marked line came back" in x for x in said)
 
 
 def test_the_first_requests_begin_alike_the_last_does_not_and_none_is_the_same(tmp_path, model):
-    _review(tmp_path)
+    _probed(tmp_path)
     one, two, _last = model.probes
     assert one[:4500] == two[:4500] and one != two
     begins = [p.partition("\n\n")[2][:40] for p in model.probes]
@@ -113,7 +119,7 @@ def test_the_first_requests_begin_alike_the_last_does_not_and_none_is_the_same(t
 @pytest.mark.parametrize("on", [1, 2, 3])
 def test_lost_text_makes_the_reviewer_unavailable(tmp_path, model, what, place, on):
     model.lose = _drop(what, on)
-    res = _review(tmp_path)
+    res = _probed(tmp_path)
     assert res.status == RV.UNAVAILABLE and model.reviews == 0
     assert f"a line at the {place}" in res.reason and "ddflow reviewers test r" in res.reason
     assert not res.degraded, "it is no quota wall"
@@ -122,48 +128,86 @@ def test_lost_text_makes_the_reviewer_unavailable(tmp_path, model, what, place, 
 
 def test_a_loss_stands_until_a_probe_comes_back_whole(tmp_path, model, clock):
     model.lose = _drop(r"== ")
-    assert _review(tmp_path).status == RV.UNAVAILABLE
+    assert _probed(tmp_path).status == RV.UNAVAILABLE
     asked = len(model.probes)
-    clock.advance(3600)
+    clock.advance(400 * 24 * 3600)
     assert _review(tmp_path).status == RV.UNAVAILABLE and len(model.probes) == asked
-    assert _review(tmp_path, _rev(read_probe_hours=0)).status == RV.UNAVAILABLE, "also with 0 hours"
-    clock.advance(24 * 3600)
     model.error = "HTTP 503"
-    assert _review(tmp_path).status == RV.UNAVAILABLE, "no answer takes nothing back"
+    assert _probed(tmp_path).status == RV.UNAVAILABLE, "no answer takes nothing back"
     model.error, model.says = "", lambda _text: "I cannot do that."
-    assert _review(tmp_path).status == RV.UNAVAILABLE, "no copy takes nothing back"
+    assert _probed(tmp_path).status == RV.UNAVAILABLE, "no copy takes nothing back"
     model.says = lambda text: "\n".join(TAGGED.findall(text))
-    assert _review(tmp_path).status == RV.REVIEWED
+    assert _probed(tmp_path).status == RV.REVIEWED == _review(tmp_path).status
 
 
-def test_a_good_result_is_asked_for_again_only_when_it_is_old(tmp_path, model, clock):
-    _review(tmp_path)
-    clock.advance(23 * 3600)
-    _review(tmp_path)
-    assert len(model.probes) == 3
-    clock.advance(2 * 3600)
-    _review(tmp_path)
-    assert len(model.probes) == 6
+def test_no_review_probes_by_itself(tmp_path, model, clock):
+    """The operator allows that only after a suspicious reply, on an own server (Qf275c7726c)."""
+    _probed(tmp_path)
+    clock.advance(400 * 24 * 3600)
+    assert _review(tmp_path).status == RV.REVIEWED and len(model.probes) == 3
+    assert not any("hours" in f.name for f in dataclasses.fields(RV.Reviewer))
 
 
 def test_another_model_under_the_same_name_is_another_reader(tmp_path, model):
     model.lose = _drop(r"== ")
-    assert _review(tmp_path).status == RV.UNAVAILABLE
-    assert _review(tmp_path, _rev(model="m2")).status == RV.REVIEWED
+    assert _probed(tmp_path).status == RV.UNAVAILABLE
+    assert _probed(tmp_path, _rev(model="m2")).status == RV.REVIEWED
+    assert _review(tmp_path).status == RV.UNAVAILABLE, "and takes nothing back of the first"
 
 
 @pytest.mark.parametrize("reply", ["I cannot do that.", CLEAN])
 def test_a_model_that_copies_nothing_is_said_and_not_held_against_it(tmp_path, model, reply):
     model.says = lambda _text: reply
     said: list[str] = []
-    assert _review(tmp_path, on_progress=said.append).status == RV.REVIEWED
+    assert _probed(tmp_path, on_progress=said.append).status == RV.REVIEWED
     assert any("could not tell" in x for x in said)
     assert not any("came back" in x for x in said)
 
 
 def test_text_around_the_copied_lines_is_no_loss(tmp_path, model):
     model.says = lambda text: "Here:\n" + "\n".join(f"- `{x}`" for x in TAGGED.findall(text))
-    assert _review(tmp_path).status == RV.REVIEWED
+    assert _probed(tmp_path).status == RV.REVIEWED
+
+
+def test_a_tag_named_before_the_copy_is_no_loss(tmp_path, model):
+    def says(text):
+        lines = TAGGED.findall(text)
+        return f"The lines end in {lines[0][-20:]} and the like:\n" + "\n".join(lines)
+
+    model.says = says
+    assert _probed(tmp_path).status == RV.REVIEWED
+
+
+def test_lines_run_together_are_a_loss(tmp_path, model):
+    """The line ends are gone, and every word is still there."""
+    model.lose = lambda text, _n: "\n".join([" ".join(TAGGED.findall(text))])
+    model.says = lambda text: text
+    res = _probed(tmp_path)
+    assert res.status == RV.UNAVAILABLE and "line" in res.reason
+
+
+def test_a_reply_that_only_quotes_a_tag_copied_nothing(tmp_path, model):
+    model.says = lambda text: (
+        f"I cannot repeat it; it has a line with {TAGGED.findall(text)[0][-20:]}"
+    )
+    got: list = []
+    assert _probed(tmp_path, read_probe=got.append).status == RV.REVIEWED
+    assert got[0].unclear
+
+
+def test_a_result_that_cannot_be_read_is_said_and_holds_nothing_back(tmp_path, model):
+    _probed(tmp_path)
+    (kept,) = (tmp_path / ".ddflow/local/reviewer-reading").iterdir()
+    kept.write_text("{half a fi")
+    said: list[str] = []
+    assert _review(tmp_path, on_progress=said.append).status == RV.REVIEWED
+    assert any("reading state unknown" in x for x in said)
+
+
+def test_it_can_be_asked_without_a_checkout(model):
+    got: list = []
+    model.lose = _drop(r"== ")
+    assert _probed(None, read_probe=got.append).status == RV.UNAVAILABLE and got[0].lost
 
 
 def test_by_default_a_review_makes_no_probe(tmp_path, model):
@@ -171,9 +215,10 @@ def test_by_default_a_review_makes_no_probe(tmp_path, model):
     assert _review(tmp_path, plain).status == RV.REVIEWED and not model.probes
 
 
-def test_the_entry_says_how_many_requests(tmp_path, model):
-    _review(tmp_path, _rev(read_probe_tries=1))
-    assert len(model.probes) == 1
+def test_the_entry_says_how_many_requests_and_the_answer_too(tmp_path, model):
+    said: list[str] = []
+    _probed(tmp_path, _rev(read_probe_tries=2), on_progress=said.append)
+    assert len(model.probes) == 2 and any("2 request(s)" in x for x in said)
 
 
 @pytest.mark.parametrize(
@@ -201,3 +246,17 @@ def test_the_command_says_it_and_a_loss_holds_for_reviews(repo, model, lose, say
     [rev] = RV.load_reviewers(repo)
     held = _review(repo, rev)
     assert held.status == (RV.UNAVAILABLE if lose else RV.REVIEWED)
+
+
+def test_a_reviewer_that_was_not_asked_is_no_pass(repo, model, monkeypatch):
+    installed_project(repo)
+    (repo / ".ddflow/local").mkdir(parents=True, exist_ok=True)
+    (repo / ".ddflow/local/reviewers.toml").write_text(
+        '[[reviewer]]\nname = "r"\nbase_url = "http://unused/v1"\nmodel = "m"\ngates = ["critic"]\n'
+    )
+    from ddflow.surfaces.commands import review as C
+
+    good = _review(repo)
+    monkeypatch.setattr(C.SS, "probe_reviewer", lambda *_a, **_kw: (good, None))
+    got, out, err = run_cli_here(repo, "reviewers", "test", "r")
+    assert got == 2, out + err

@@ -594,6 +594,8 @@ def _reviewers_test(a, c: Ctx) -> int:
             lines.append(f"      {probe.line()}")
             lost = lost or probe.lost
             worst = max(worst, NOTHING if probe.unclear else OK)
+        else:  # a reading that was not asked for is no pass
+            worst = max(worst, NOTHING)
     c.out("\n".join(lines), {"reviewers": rows})
     return FAIL if lost else worst
 
