@@ -222,9 +222,22 @@ def test_two_lone_backticks_in_two_paragraphs_do_not_hide_an_import(repo: Path):
         "# Mine\n    @AGENTS.md\n",
         "    @AGENTS.md\n",
         "# Mine\n\n- Write:\n\n        @AGENTS.md\n",
+        "# Mine\n\n>     @AGENTS.md\n",
+        "# Mine\n\n>\t@AGENTS.md\n",
+        "# Mine\n\n-     @AGENTS.md\n",
         "# Mine\n\n- Read first:\n    @AGENTS.md\n",
     ],
-    ids=["code", "tab", "after-a-title", "first-line", "code-in-a-list", "list"],
+    ids=[
+        "code",
+        "tab",
+        "after-a-title",
+        "first-line",
+        "code-in-a-list",
+        "code-in-a-quote",
+        "tab-in-a-quote",
+        "code-in-a-list-item",
+        "list",
+    ],
 )
 def test_an_import_indented_like_code_is_not_relied_on(repo: Path, text: str):
     """The last one is a real import. Doubt costs the block a second time; the other mistake would

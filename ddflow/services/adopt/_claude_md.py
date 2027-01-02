@@ -31,11 +31,14 @@ _INERT = re.compile(
 
 
 def _imports_source(text: str) -> bool:
-    """Whether ``text`` surely imports `AGENTS.md`. A line indented like code is not relied on, whatever
-    is around it: taking code for an import would leave the rules unread, the other mistake only
-    repeats them."""
-    lines = _INERT.sub("", text).splitlines()
-    return any(_IMPORT.search(x) for x in lines if not re.match(r" {4}| {0,3}\t", x))
+    """Whether ``text`` surely imports `AGENTS.md`. An import after four spaces or a tab, anywhere on its
+    line, may be code (in a list, in a quote) and is not relied on: taking code for an import would
+    leave the rules unread, the other mistake only repeats them."""
+    return any(
+        not re.search(r" {4}|\t", line[: found.start()])
+        for line in _INERT.sub("", text).splitlines()
+        for found in _IMPORT.finditer(line)
+    )
 
 
 def _outside(text: str) -> str:
