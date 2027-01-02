@@ -38,6 +38,13 @@ from ._mergecore import GIT_REFUSED, _overwritten
 FOLDER = "ddflow-same"
 
 
+@dataclass
+class Landed(G.GitResult):
+    """A merge that went through over such files, and what to say of it."""
+
+    note: str = ""
+
+
 @dataclass(frozen=True)
 class _Same:
     """An uncommitted file: in HEAD, staged, and as the merge writes it (None: no such file)."""
@@ -165,7 +172,7 @@ def over_same(
         return _said(refused, what) if other else refused
     r, left = _again(tree, same, folder, merge)
     if r.ok:
-        return replace(r, note=_after(tree, same, folder))
+        return Landed(r.code, r.out, r.err, note=_after(tree, same, folder))
     if left:
         return _said(r, left)
     rmtree(folder)
