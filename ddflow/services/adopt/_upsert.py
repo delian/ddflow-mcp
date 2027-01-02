@@ -154,7 +154,7 @@ _IMPORT = re.compile(rf"(?<!\S)@(?:\./)?{re.escape(AGENTS_MD)}(?!\S)")
 #: span, which ends with its paragraph.
 _INERT = re.compile(
     r"<!--.*?(?:-->|\Z)"
-    r"|<(?P<tag>pre|code|script|style|textarea)\b.*?(?:</(?P=tag)>|\Z)"
+    r"|<(?P<tag>pre|code|script|style|textarea)(?:\s[^>]*)?>.*?(?:</(?P=tag)>|\Z)"
     r"|^ {0,3}(?P<fence>`{3,}|~{3,}).*?(?:^ {0,3}(?P=fence)[`~]*[ \t]*$|\Z)"
     r"|(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=ticks)(?!`)",
     re.DOTALL | re.MULTILINE | re.IGNORECASE,

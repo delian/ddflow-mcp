@@ -47,7 +47,16 @@ def test_a_projects_own_agents_md_still_reaches_claude_code(repo: Path):
     assert agents.startswith(OWN) and BLOCK.owns(agents)
 
 
-@pytest.mark.parametrize("line", ["@AGENTS.md", "@./AGENTS.md", "Read @AGENTS.md first."])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "@AGENTS.md",
+        "@./AGENTS.md",
+        "Read @AGENTS.md first.",
+        "<code-block>x</code-block>\n\n@AGENTS.md",
+        "<code\n\n@AGENTS.md",
+    ],
+)
 def test_a_claude_md_that_imports_it_is_left_as_it_is(repo: Path, line: str):
     text = f"# Mine\n\n{line}\n\nUse plan mode.\n"
     (repo / "CLAUDE.md").write_text(text)
