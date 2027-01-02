@@ -10,6 +10,10 @@ has its own; a tag stands at the END of its line, so a line that lost its first 
 A lost or changed line makes the reviewer unavailable until a probe comes back whole. A model that
 copies nothing leaves the question open: that is said, and is no pass. The wording is no prompt
 template of the project: `judge` depends on it.
+
+A reviewer's entry has two settings for it. ``read_probe_hours``: how old the last probe may be before
+a review makes a new one; 0, the default, leaves it to `ddflow reviewers test`. ``read_probe_tries``:
+how many requests one probe sends.
 """
 
 from __future__ import annotations
@@ -196,7 +200,7 @@ def _keep(repo: Path, rev: Reviewer, got: Probe) -> str:
     return ""
 
 
-def check(
+def reading_problem(
     rev: Reviewer,
     repo: Path,
     say: Callable[[str], None],

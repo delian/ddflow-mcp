@@ -25,7 +25,6 @@ from ...core.redact import mask_secrets
 from .. import prompts as PR
 from ..redact_report import session_patterns
 from . import checklist as CK
-from . import echo_probe as EP
 from . import login as LG
 from . import parse_claim as PC
 from . import piece_claim as PI
@@ -49,10 +48,9 @@ from .model import (
     Finding,
     Reviewer,
     ReviewResult,
-    classify_exhaustion,
     finding_digest,
 )
-from .retry import carried
+from .retry import carried, classify_exhaustion
 from .runner_race import (  # noqa: F401  (the names this module's callers and tests still read here)
     AUTO_CONCURRENCY_CEILING,
     _bounded,
@@ -282,7 +280,7 @@ def _prepare_review(
     cfg: Config | None,
     lifetime: ExitStack,
     say: Callable[[str], None] | None,
-    read_probe: Callable[[EP.Probe], None] | None,
+    read_probe: Callable[[Any], None] | None,
     **race_kw: Any,
 ) -> ReviewResult | tuple[str, ...]:
     """Resolve and validate the error policy before preflight can start a reviewer."""
@@ -299,7 +297,8 @@ def _prepare_review(
     problem = _preflight(rev, diff, res, repo, lifetime)
     if problem is None and repo is not None:
         speak, race_kw["secret_patterns"] = say or (lambda _line: None), patterns
-        if why := EP.check(rev, repo, speak, asked=read_probe, **race_kw):
+        ask = sys.modules[__package__].reading_problem  # loaded with the first review, not before
+        if why := ask(rev, repo, speak, asked=read_probe, **race_kw):
             res.status, res.reason = UNAVAILABLE, why
             return res
     return problem if problem is not None else patterns
@@ -326,7 +325,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     split_rounds: int = 2,
     retry_min_answered: float = 0.0,
     source: Callable[[str], bytes | None] | None = None,
-    read_probe: Callable[[EP.Probe], None] | None = None,
+    read_probe: Callable[[Any], None] | None = None,
 ) -> ReviewResult:
     """Run one reviewer over one diff. Never raises; encodes everything in the status.
 

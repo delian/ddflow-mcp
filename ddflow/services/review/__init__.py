@@ -38,7 +38,7 @@ _SUBMODULE_OF = {
     "WELL_KNOWN_ENDPOINTS": "model",
     "_SEVERITY_RANK": "model",
     "blocking_findings": "model",
-    "classify_exhaustion": "model",
+    "classify_exhaustion": "retry",
     "active_degraded_marks": "model",
     "degraded_notes": "model",
     "degraded_marks": "model",
@@ -91,6 +91,7 @@ _SUBMODULE_OF = {
     "strip_hunk_context": "engine",
     # echo_probe
     "Probe": "echo_probe",
+    "reading_problem": "echo_probe",
     # runner
     "AUTO_CONCURRENCY_CEILING": "runner",
     "_Progress": "runner",

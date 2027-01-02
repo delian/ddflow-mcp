@@ -7,7 +7,6 @@ stage (D-unify kind-pipeline). No network or process I/O live here.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -149,8 +148,7 @@ class Reviewer:
     login_probe: str = ""
     #: How long the login probe may run, in a review and in the lane preflight alike.
     login_probe_timeout_s: float = 20.0
-    #: How old the last reading probe (`echo_probe`) may be before a review makes a new one, of
-    #: ``read_probe_tries`` requests. 0: only `ddflow reviewers test` makes one.
+    #: The reading probe: see `echo_probe`.
     read_probe_hours: float = 0
     read_probe_tries: int = 3
     #: Priority among the gate's reviewers: LOWER is served first -- the same convention
@@ -211,52 +209,6 @@ class Finding:
     #: does not count it against the outcome (B-review-finding-is-unfinished-reasoning). The
     #: paragraph is not classified (that half of the bug is deliberately out of scope).
     malformed: str = ""
-
-
-#: A reply or transport error that says the REVIEWER's own quota/exhaustion wall was hit --
-#: the account pays, not the diff's shape. Shedding sends the gate to a DIFFERENT endpoint
-#: (a different account), which fixing the chunk size, the timeout or the key cannot.
-#: Deliberately NOT the token-budget truncation `_truncated` (a chunk lost to its OWN size,
-#: retried in halves): that is the diff's shape, not the endpoint's account. Account walls
-#: are named: an HTTP 403/429 status code (with or without an `HTTP/1.1` prefix, e.g.
-#: httpx's bare ``403 Forbidden``), the word `quota` (a token, so "insufficient_quota" and
-#: "exceeded your quota" match but "quotation" does not), and a `rate`/`usage`/`request`/
-#: `concurrency` limit (space/tab/hyphen/underscore separator, the endpoint's account). A
-#: BARE "limit exceeded" is NOT a signal: a `max_tokens`/context limit is the chunk's own
-#: shape, not the endpoint. An account that is not let in -- HTTP 401 (a refused key),
-#: HTTP 402 (unpaid credits) or a CLI's "authentication required" -- is the same wall: no
-#: chunk can get past it, and it used to be called afresh for every chunk of every round
-#: (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09). Those codes count only
-#: in a status shape -- after `HTTP` (`HTTP 401`, `HTTP/2 401`), after `error code`
-#: (`Error code: 402 - ...`, an SDK's wording) or before their reason phrase
-#: (`401 Unauthorized`, `402 Payment Required`) -- so a bare 401 (a line number, a size)
-#: is no signal. Only error text is classified, never a review's body (`_settle` reads the
-#: unreviewed chunks' reasons).
-_EXHAUSTION_RE = re.compile(
-    r"HTTP(?:/\d(?:\.\d)?)?\s*(?:401|402|403|429)\b|\b(?:403|429)\b|"
-    r"\berror[ \t_-]?code:?\s*(?:401|402)\b|\b(?:401\s+unauthori[sz]ed|402\s+payment[ \t_-]required)\b|"
-    r"\b(?:authentication|payment)[ \t_-]required\b|"
-    r"(?<![A-Za-z])quota(?![A-Za-z])|\b(?:rate|usage|request|concurrency)[ \t_-]?limits?(?![A-Za-z])",
-    re.IGNORECASE,
-)
-
-
-def classify_exhaustion(text: str) -> str:
-    """A non-empty reason when ``text`` says a REVIEWER hit its own quota/exhaustion wall.
-
-    ``"HTTP 403"``, ``"quota"``, ``"rate limit"``, ``"rate limit exceeded"`` -- the signal
-    that the endpoint's account (a 5-hour limit, an exhausted key) can no longer review,
-    which no chunk tuning fixes and a different reviewer endpoint might. This is the marker
-    the failover shed reads, and `doctor` reports, instead of the gate being silently
-    `unavailable`. ``""`` for anything else: a clipped reply, an off-contract answer, a
-    chunk too large for ``max_tokens`` -- a BARE "limit exceeded" counts as nothing, since
-    it cannot be told from the chunk's own ``max_tokens``/context limit.
-    """
-    m = _EXHAUSTION_RE.search(text or "")
-    if not m:
-        return ""
-    hit = m.group(0)
-    return hit.upper() if hit.upper().startswith("HTTP") else " ".join(hit.split()).lower()
 
 
 def degraded_marks(state: Any) -> dict[str, dict[str, Any]]:
