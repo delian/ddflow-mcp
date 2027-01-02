@@ -71,6 +71,7 @@ from ._docs import (
     driver_drift,
     driver_states,
     refresh_docs,
+    rules_status,
 )
 from ._launch import (
     _DOCS_HINT,
@@ -128,7 +129,6 @@ from ._scaffold import (
     starter_config,
     write_ddflow_gitignore,
 )
-from ._status import rules_status
 from ._targets import (
     AGENT_TARGETS,
     FORM_AIDER,

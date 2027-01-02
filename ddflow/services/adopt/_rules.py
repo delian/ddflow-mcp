@@ -186,7 +186,8 @@ def block_count(text: str) -> int:
 #: The rules surfaces whose state `rules_status` reports. `AGENTS.md` is the one more than
 #: thirty agents read; `CLAUDE.md` only counts once it exists, because writing it into a
 #: project that does not use Claude Code would be noise.
-RULES_FILES = ("AGENTS.md", "CLAUDE.md")
+AGENTS_MD, CLAUDE_MD = "AGENTS.md", "CLAUDE.md"
+RULES_FILES = (AGENTS_MD, CLAUDE_MD)
 
 MISSING, NO_BLOCK, STALE, CURRENT = "missing", "no_block", "stale", "current"
 #: More than one managed block in one file (an older ddflow appended its own beside a newer

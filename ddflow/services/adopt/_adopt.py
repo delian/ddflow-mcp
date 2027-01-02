@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...infra import paths
-from ._claude_md import write_rules_file
 from ._commands import _install_prompt_hooks, _write_harness_files
 from ._docs import _backup_docs, _write_driver
 from ._launch import _launch_entry, _register_mcp
@@ -14,6 +13,7 @@ from ._rules import project_section
 from ._scaffold import init_files
 from ._skills import write_delegate_skill
 from ._targets import AGENT_TARGETS, NATIVE_RULES
+from ._upsert import write_rules_file
 
 
 def adopt(

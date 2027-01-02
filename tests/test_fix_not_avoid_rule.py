@@ -31,8 +31,9 @@ def test_the_managed_block_carries_the_rule_as_approved() -> None:
 
 def test_a_newly_adopted_project_gets_the_rule(tmp_path: Path) -> None:
     adopt(tmp_path, agents=["claude"], install_hooks=False)
-    for name in ("AGENTS.md", "CLAUDE.md"):
-        assert SHORT in _flat((tmp_path / name).read_text(encoding="utf-8")), name
+    assert SHORT in _flat((tmp_path / "AGENTS.md").read_text(encoding="utf-8"))
+    # Claude Code gets it through the import
+    assert "@AGENTS.md" in (tmp_path / "CLAUDE.md").read_text(encoding="utf-8").splitlines()
 
 
 def test_the_workflow_help_says_what_avoiding_is_and_when_a_workaround_is_allowed() -> None:
