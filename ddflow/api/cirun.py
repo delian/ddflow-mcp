@@ -307,12 +307,14 @@ def _checked(  # noqa: PLR0913, PLR0917 -- `CI.run`'s keyword list, threaded as-
     """`CI.run` for ``ref``, with the item's previously failed tests ordered first
     (`[suites].failed_first`; not for a named command) and what that showed -- the ids put first
     and the time to the first failure -- added to the scope the evidence records."""
+    it = st.items.get(item)
     plan = FF.Plan() if command or not item else _failed_first_plan(repo, cfg, st, item, ref, base)
     with FF.session(plan) as ff:
         res = CI.run(
             repo, cfg, ref=ref, base=base, command=command, timeout_s=timeout_s or 0,
             for_item=True, full=full, tick=lease_tick(log, cfg, st, item),
             rates=_measured(log, cfg, full, command), extra_env=ff.env, klass=klass,
+            landed=(it.merged_sha or it.reopened_merge) if it else "",
         )  # fmt: skip
         if res.scope and (found := ff.outcome()):  # an item's run always plans a scope
             res.scope = {**res.scope, **found}
