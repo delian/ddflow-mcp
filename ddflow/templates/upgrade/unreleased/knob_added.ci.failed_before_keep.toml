@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.failed_before_keep"
+new = '50'
+why = "The percentage of [gates].unit_tests_max_files that a change reaching more files than that runs beside the [ci].failed_before files, nearest first. 100: all of it."
+impact = "additive"

@@ -81,6 +81,9 @@ class Plan:
     narrowed: str = ""
     #: the reached tests over the budget that a whole-tree check of this run takes anyway
     guarded: list[str] = field(default_factory=list)
+    #: the files taken because they failed most often before, and how many of the run's files are
+    #: above the budget through them: {} when there are none
+    often: dict = field(default_factory=dict)
     #: the files of failed tests no run has judged since (`_with_owed`): {} when there are none
     owed: dict = field(default_factory=dict)
 
@@ -109,6 +112,8 @@ class Plan:
                 ev["deferred"] = True
             if self.unchosen:
                 ev["unchosen"] = self.unchosen
+            if self.often:
+                ev["failed_before"] = self.often
             if self.narrowed:
                 ev["narrowed"] = self.narrowed
         if self.owed:
@@ -283,7 +288,9 @@ def _hub_part(
     if sel is None:
         return [], "", [], 0
     most = cfg.gates.unit_tests_max_files
-    chosen = FF.choose(sel, FF.failed_before(), FF.added_lately(tree, most or 1), most, runs_anyway)
+    lately = FF.added_lately(tree, most or 1)
+    share = cfg.ci.failed_before_new
+    chosen = FF.choose(sel, FF.failed_before(), lately, most, runs_anyway, share)
     cmd = run_command(entry, chosen, tree) if chosen else ""
     ran = {*runs_anyway, *(chosen if cmd else ())}
     reached = [t.path for t in (*sel.tests, *sel.cut)]
@@ -368,32 +375,54 @@ def _scoped(cfg: Config, tree: Path, base: str, requested: str, tier, tree_check
         return Plan("full", f"git could not say what changed since {base}")
     if sel.full:
         return _deferred_or_full(cfg, tree, entry, sel.full, tier, tree_checks, sel)
-    return _selection_plan(cfg, tree, entry, sel, tier, tree_checks)
+    return selection_plan(cfg, tree, entry, sel, tier, tree_checks)
 
 
-def _left_out(sel, always: list[str], tree_checks) -> tuple[list[str], list[str]]:
-    """The reached tests over the budget that NO stage of this run takes, and those a runnable
-    whole-tree check takes anyway (it keeps a file the always-run guards name too): one a guard
-    stage runs is not left out."""
+def _left_out(sel, paths: list[str], always: list[str], tree_checks) -> tuple[list[str], list[str]]:
+    """The reached tests beside the chosen ``paths`` that NO stage of this run takes, and those a
+    runnable whole-tree check takes anyway (it keeps a file the always-run guards name too): one a
+    guard stage runs is not left out."""
     checked = {f for c in tree_checks if c.command and not c.problem for f in c.files}
-    cut = [t.path for t in sel.cut if t.path not in checked and t.path not in always]
-    return cut, [t.path for t in sel.cut if t.path in checked]
+    over = [t.path for t in (*sel.cut, *sel.tests) if t.path not in paths]
+    return [t for t in over if t not in checked and t not in always], [
+        t for t in over if t in checked
+    ]
 
 
-def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks) -> Plan:
-    """The plan that runs what ``sel`` holds. One that cut reached tests is deferred (its pass is
-    partial), or the whole suite when no scheduled run would take the cut ones."""
+def _beside(cfg: Config, tree: Path, sel, runs_anyway: set[str], over: bool):
+    """`failed_first.beside` under the project's settings; git is asked only when places are to fill."""
+    mix = FF.Mix(cfg.ci.failed_before, cfg.ci.failed_before_new, cfg.ci.failed_before_keep)
+    failed = FF.failed_before() if mix.places else []
+    lately = FF.added_lately(tree, mix.places) if failed and mix.new else []
+    most = cfg.gates.unit_tests_max_files
+    return FF.beside(sel, failed, lately, most, mix, runs_anyway, over)
+
+
+def over_budget(cfg: Config, files: int) -> int:
+    """How many of the ``files`` a run takes are above `[gates].unit_tests_max_files`."""
+    most = cfg.gates.unit_tests_max_files
+    return max(0, files - most) if most else 0
+
+
+def often_said(cfg: Config, files: int, often: int) -> str:
+    """What is said of the ``often`` files that are among the ``files`` of a run."""
+    above = over_budget(cfg, files)
+    bound = f"[gates].unit_tests_max_files = {cfg.gates.unit_tests_max_files}"
+    return (
+        f"{often} test file(s) that failed most often before ([ci].failed_before = "
+        f"{cfg.ci.failed_before})" + (f", {above} file(s) above {bound}" if above else "")
+    )
+
+
+def selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks) -> Plan:
+    """The plan that runs what ``sel`` holds, and beside it what failed most often before
+    (`failed_first.beside`). One that cut reached tests is deferred (its pass is partial), or the
+    whole suite when no scheduled run would take the cut ones."""
     paths = [t.path for t in sel.tests]
-    held = set(paths)
     guards = tier.paths if tier is not None else always_tests(cfg, tree)  # `ci.guards.tier`
-    always = [t for t in guards if t not in held]
     if not paths:
-        return _no_test_reaches(entry, tree, always, tier, tree_checks)
-    cmd = run_command(entry, paths, tree)
-    always_cmd = run_command(entry, always, tree) if always else ""
-    if not cmd:
-        return Plan("full", "the `tests` hook cannot narrow its tests safely")
-    cut, guarded = _left_out(sel, always, tree_checks)
+        return _no_test_reaches(entry, tree, list(guards), tier, tree_checks)
+    cut, _ = _left_out(sel, paths, guards, tree_checks)
     reached = len(paths) + len(sel.cut)
     blocked = no_later_run(cfg, tree) if cut else ""
     if blocked:
@@ -405,16 +434,28 @@ def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks)
             "([gates].unit_tests_max_files) and no scheduled run would take them "
             f"({blocked}): only the whole suite keeps recall",
         )
+    checked = {f for c in tree_checks if c.command and not c.problem for f in c.files}
+    paths, often = _beside(cfg, tree, sel, {*guards, *checked}, bool(cut))
+    tests = [*paths, *often]  # what it reaches first: the record lists only so many
+    always = [t for t in guards if t not in tests]
+    cmd = run_command(entry, tests, tree)
+    always_cmd = run_command(entry, always, tree) if always else ""
+    if not cmd:
+        return Plan("full", "the `tests` hook cannot narrow its tests safely")
+    cut, guarded = _left_out(sel, tests, always, tree_checks)
     why = f"{len(paths)} test file(s) its change reaches"
     if cut:
         why = DO.cut_counts(reached, reached - len(cut), len(cut)) + " at the budget"
     if sel.neutral:
         why += " (the change is whitespace/comment-only: behaviour-neutral)"
+    if often:
+        why += f", {often_said(cfg, len(tests), len(often))}"
     if always:
         why += f", {len(always)} always-run guard file(s)"
     return Plan(
-        "selected", why, cmd, TESTS_HOOKS, paths, cut, sel.cut_at, always, always_cmd,
+        "selected", why, cmd, TESTS_HOOKS, tests, cut, sel.cut_at, always, always_cmd,
         guard_tier=tier.evidence() if tier is not None else {},
         deferred=bool(cut),  # its pass is partial: the cut tests await the scheduled run
         reached=reached, guarded=guarded,
+        often={"files": len(often), "over_budget": over_budget(cfg, len(tests))} if often else {},
     )  # fmt: skip
