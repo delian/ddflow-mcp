@@ -1,0 +1,2 @@
+bytes = 2633
+reason = "A merge recorded after the fact names the commit that landed the branch, not the target tip."

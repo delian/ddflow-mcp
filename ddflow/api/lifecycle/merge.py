@@ -30,6 +30,7 @@ from ...services.cleanup import (  # noqa: F401  (re-exported)
     dispose_tree,
     record_item_removed,
 )
+from ...services.completion.landing_commit import landing_commit
 from ...services.gates import deferred_outcome as DO
 from ...services.gates import measured as GM
 from ...services.gates import stale_head as SH
@@ -395,8 +396,8 @@ def _record_stranded(
     lease release, tree disposal, event commit). The landing is the branch tip as it stands
     on the target now; its pre-merge range is unknown, so no move or reconcile is derived."""
     log = _patient(log, cfg)
-    sha = W.rev(repo, wt.base)
     branch_head = W.rev(repo, wt.branch)
+    sha = landing_commit(repo, wt.base, branch_head, it.reopened_merge, it.globs)
     if not it.merged_sha:
         _record_landing(
             log, item, wt, gates, borrowed=kw["borrowed"], outside=kw["outside"], sha=sha,
