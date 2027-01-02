@@ -1,0 +1,3 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[wait]
+max_call_seconds = 240

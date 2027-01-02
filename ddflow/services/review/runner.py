@@ -27,6 +27,7 @@ from ..redact_report import session_patterns
 from . import checklist as CK
 from . import login as LG
 from . import parse_claim as PC
+from . import piece_claim as PI
 from .engine import (
     DID_NOT_CONVERGE,
     TRUNCATED,
@@ -63,6 +64,7 @@ from .runner_retry import (  # noqa: F401  (the names this module's callers and 
     _answered,
     _answered_too_few,
     _halves,
+    _halving,
     _not_retried,
     _retry_empty,
     _retry_truncated,
@@ -382,8 +384,9 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             res.status, res.reason = ERROR, str(exc)
             return res
 
-        def render(chunk: str, i: int) -> str:
+        def render(chunk: str, i: int, piece: tuple[int, int] = (0, 0)) -> str:
             # ONE renderer for the first pass and the truncation retry, so they cannot drift.
+            # ``piece``: which of how many, of a part that is sent again in pieces.
             return PR.render(
                 user_tmpl,
                 intent=intent,
@@ -395,7 +398,8 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
                 manifest=manifest,
                 manifest_fence=diff_fence(manifest),
                 chunk_files=", ".join(chunk_files(chunk)),
-                cut=cut_note(chunks, i, chunk),
+                cut="" if piece[1] else cut_note(chunks, i, chunk),
+                piece=PI.piece_note(chunk, *piece) if piece[1] else "",
             )
 
         try:
@@ -459,22 +463,25 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
         retried = [wanted[k] - 1 for k, (_c, err) in enumerate(first) if _retryable(err)]
         progress.round_started = time.time()
         partial: dict[int, list[str]] = {}
+        pieces: dict[int, int] = {}  # by position in `wanted`: in how many a part was sent again
         dropped = _answered_too_few(first, retry_min_answered)
-        if dropped:
+        if dropped and len(retried) > rev.halve_up_to:
             results = _not_retried(first, dropped, progress._say, rev.name)
         else:
+            asked, bounds = _halving(rev, bool(dropped), split_rounds)
             results = _retry_truncated(
-                rev,
+                asked,
                 system,
                 [chunks[n - 1] for n in wanted],
                 first,
-                lambda chunk, k: render(chunk, wanted[k - 1]),
+                lambda chunk, k, piece: render(chunk, wanted[k - 1], piece),
                 started,
                 on_tick=lambda _parts: progress.tick(retried, " on retry"),
                 tree=tree,
                 tick_s=tick_s,
-                rounds=split_rounds,
+                **bounds,
                 partial=partial,
+                pieces=pieces,
                 secret_patterns=secret_patterns,
                 origin=res.origin,
             )
@@ -489,6 +496,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     res.elapsed_s = time.time() - started
     if source is not None:
         PC.set_aside(res, chunks, files, source)
+    PI.note(res, chunks, {wanted[k]: count for k, count in pieces.items()})
     _settle(res)
     _stamp_raised_by(res, res.findings)
     return res

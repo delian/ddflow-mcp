@@ -26,6 +26,20 @@ from .._base import _load
 _FIX_TITLE_MAX = 120
 
 
+#: What every fix task says a bug fix owes, in the operator's approved words
+#: (QA-bugfix-brief-three-requirements). Change it only with the operator's approval.
+FIX_REQUIREMENTS = (
+    "A bug fix owes three things:\n"
+    "1. Build the first regression test from the bug's own recorded example (its summary, "
+    "evidence and repro), and watch it FAIL on the unfixed code.\n"
+    "2. Add a test that inputs which worked before still work. Collect them from the project's "
+    "tests, docs and records, not from memory.\n"
+    "3. If the fix refuses or changes anything that used to be accepted, say what, in the "
+    "`implement` gate's evidence and in your final message. If it changes nothing else, say so "
+    "there."
+)
+
+
 def _fix_task_of(st, cfg, item: str, bug_id: str):
     """The OPEN bug-fix task ``item`` names as the fix of ``bug_id``, or None. A report filed
     against the task that is fixing it (`bug found --item <fix task>`, the dedupe's
@@ -263,7 +277,7 @@ def _file_fix_task(
     where = f" Found on {item}." if item else ""
     body = (
         f"Fixes bug {bug_id}: {summary.strip()}{where}\n\n"
-        f"Write the regression test first and watch it FAIL on the unfixed code. Then "
+        f"{FIX_REQUIREMENTS}\n\nThen "
         f"`ddflow complete {tid} --regression-test <test>` closes the bug with the task, but "
         f"only once the test fails on the unfixed code and passes on the fix. Run "
         f"`ddflow bug fixed {bug_id} --regression-test <test>` only after the fix has "

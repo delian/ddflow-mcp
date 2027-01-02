@@ -1,0 +1,6 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[inflight]
+enabled = true
+wait_s = 3600
+poll_s = 0.5
+stale_s = 86400

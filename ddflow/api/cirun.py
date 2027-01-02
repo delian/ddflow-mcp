@@ -41,6 +41,7 @@ from .cirun_deferred import (  # noqa: F401 -- record_deferred_outcome: re-expor
     open_failures,
     record_deferred_outcome,
     record_unavailable,
+    tested_head,
 )
 from .cirun_marker import in_flight
 from .cirun_marker import suite_class as _suite_class
@@ -421,7 +422,8 @@ def _failed_first_plan(repo: Path, cfg, st, item: str, ref: str, base: str) -> F
     """What the next `ci run` of ``item`` owes and puts first (`[suites].failed_first`): its
     unanswered failed ids, then the tests of the files its change touches."""
     ids = FG.unanswered_tests(st.items.get(item), lambda stub: BL.read_full(repo, stub))
-    return FF.plan_of(ids, lambda: _touched(repo, cfg, ref, base), cfg.suites)
+    touched = lambda: _touched(repo, cfg, ref, base)  # noqa: E731
+    return FF.plan_of(ids, touched, cfg.suites, lambda: FF.failed_most(st.items.values()))
 
 
 def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
@@ -474,7 +476,8 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         return O.Outcome("ci.deferred", data, reason=why if pending else "")
     suite = DR.suite_of(repo, cfg)
     command, gdef, runner = suite.command, suite.gate, suite.runner
-    head = W.rev(repo, MW.base_branch(repo, cfg))
+    tip = lambda: W.rev(repo, MW.base_branch(repo, cfg))  # noqa: E731
+    head, saved = tested_head(repo, store, tip())
     is_ancestor = lambda sha: W.git(repo, "merge-base", "--is-ancestor", sha, head).ok  # noqa: E731
     if not command or not head:
         return O.nothing("ci.deferred", "no unit_tests command or no base branch to test", **info)
@@ -482,7 +485,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         return O.nothing(
             "ci.deferred", "the unit_tests command is narrowed, not a whole suite", **info
         )
-    suite_run = SuiteRun(repo, cfg, head, runner, before=open_failures(_st))
+    suite_run = SuiteRun(repo, cfg, head, runner, before=open_failures(_st), saved=saved)
 
     def execute(cmd: str, env):
         with merge_tree(repo, head, "") as (tree, why):
@@ -512,8 +515,8 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             env=suite.env,
             runner=runner,
             is_ancestor=is_ancestor,
-            execute=execute,
-            search=suite_run.history_search(suite, covered),
+            execute=suite_run.kept(store, execute),
+            search=suite_run.history_search(suite, covered, tip, store),
             rerun=suite_run.flaky_rerun(suite),
             touched=lambda ids: suite_run.touched(ids, covered),
             file_flaky=lambda ids: suite_run.file_flaky(ids, agent),

@@ -1,0 +1,22 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[log]
+reuse_parsed = true
+max_cached_events = 200000
+lock_wait_notice_s = 5
+redact_builtin_shapes = true
+commit_events = true
+commit_events_at = ["merge", "complete", "release", "stop"]
+commit_events_message = "events: {reason}"
+commit_events_scope = "own"
+checkpoint_push = false
+checkpoint_push_main = false
+checkpoint_remote = "origin"
+pre_push_events = "warn"
+snapshot = false
+snapshot_min_events = 5000
+snapshot_max_mb = 256
+snapshot_stale_days = 7
+snapshot_touch_s = 86400
+evidence_blobs = false
+evidence_blob_keys = ["chunk_findings", "tail", "selected_tests"]
+evidence_blob_min_bytes = 256

@@ -89,13 +89,20 @@ them) and flags an approval whose proof does not hold as an anomaly;
 
 A control agent posts the waiting requests in a plain message and keeps working; it puts them in a
 question dialog only when nothing else is left to do. For that dialog `ddflow approvals relay` prints
-every waiting request and question as ONE `AskUserQuestion` input (at most four questions, grouped by asker and command,
-each question's text exactly the canonical text). After the person answers, `ddflow approvals relay
---attest` attests each answered one from the transcript, tidies, and prints the next batch. The
+every waiting request and question, in `AskUserQuestion` dialogs of at most four (`--limit`), each
+question's text exactly the canonical text: those of running lanes first, then the oldest. Once the
+person has written "ask me", the agent opens them one after the other and stops when one is
+dismissed. At most 24,000 characters of dialogs are printed (always one dialog);
+each request beyond that is named with its id and first words. `--hold ID=REASON` (repeatable) leaves
+an approval out of this call and shows the person the reason. Questions that ended unanswered in the
+last seven days and were not filed again are named. After the person answers, `ddflow approvals relay
+--attest` attests each answered one from the transcript, tidies, and prints what still waits. The
 tidy step withdraws, with the reason recorded, a request that an identical already-approved
-command (a person's or a standing policy's) or an identical newer request made moot, and expires
-one that waited longer than `[approvals].stale_after_s` (default six hours). It never approves
-anything, and a withdrawn request cannot be attested.
+command (a person's or a standing policy's) or an identical newer request made moot. It expires
+an approval that waited longer than `[approvals].stale_after_s` (default six hours) only when the
+lane that asked no longer runs, and names it: the lane must ask again. Age closes no question, and
+a request whose answer was refused in the same call stays open. It never approves anything, and a
+withdrawn request cannot be attested.
 
 `ddflow approvals settle [ID...]` is the step after the answer: it attests each named (default:
 every pending) request from the transcript, records the person's answer as their prompt

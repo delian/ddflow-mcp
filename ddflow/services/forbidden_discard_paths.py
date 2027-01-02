@@ -25,6 +25,10 @@ _LOG = (".ddflow", "events")
 #: Characters of a word the shell or git expands into paths this reader does not see: a
 #: variable or substitution, a brace list, a glob, an extended glob's parentheses.
 _OPAQUE = frozenset("$`{}*?[()")
+#: What stands in a line for an unquoted substitution: words, or the part of one, that the line does
+#: not show (B1915a5d7f5). Every guard reads `$` as a variable and `?` as a pattern, and a quote
+#: that follows it starts as it did (a lone `$` would make `$'...'` of it).
+UNSEEN = "$?"
 #: What a word ends with when the splitter cut an extended glob (`@(a|b)`, `!(a)`, `+(a)`).
 _EXTGLOB_LEADERS = ("@", "!", "+")
 #: The pathspec magic that only anchors the path at the top of the checkout.

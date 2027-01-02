@@ -1,0 +1,24 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[pins]
+recipes_file = ".ddflow/pins.toml"
+timeout_s = 900
+after_merge_timeout_s = 120
+after_merge = "amend"
+parallel = 4
+progress_s = 30
+merge_check = "fast"
+refresh_main_ttl_s = 7200
+evidence_preview = true
+evidence_lines = 12
+evidence_files = 20
+derived = ["readme-*", "default-toml"]
+behavioural = ["golden-snapshots", "setup-ops-transcript", "result-schemas", "knowledge-pin", "loop-transcript"]
+snapshot_max_lines = 20
+snapshot_in_globs = true
+snapshot_require_reason = true
+snapshot_extra_globs = []
+baseline_globs = []
+mergiraf = false
+mergiraf_globs = ["*.py"]
+mergiraf_min_git = "2.44"
+mergiraf_keep_pct = 10

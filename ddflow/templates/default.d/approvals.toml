@@ -1,0 +1,23 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[approvals]
+use_ttl_s = 3600
+auto_request = true
+reason_chars = 300
+min_digest_chars = 8
+accept_harness = true
+transcript_dirs = []
+stale_after_s = 21600
+expiry_warn_s = 600
+policy = ["skip_exhausted_rounds_triaged"]
+policy_max_uses = 1
+policy_pin_recipes = ["readme-knobs", "default-toml", "golden-snapshots", "result-schemas"]
+policy_review_delta_rounds = 1
+policy_unavailable_runs = 3
+policy_unfixed_severities = ["high", "critical"]
+policy_test_gate = "unit_tests"
+auto_approve_after_retries = 0
+standing_window_s = 3600
+standing_verbs = ["complete.force", "claim.force", "gate.skip.failed_review", "approve.partial"]
+accept_chat_for_t3 = false
+forbid_chat_for_t3 = false
+require_approval = []

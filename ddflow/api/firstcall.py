@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import Config
-from ..infra.log import EventLog
+from ..infra.log import EventLog, bounded_wait
 from ..services import harnessreg as HR
 from ..services import hookwriters as HW
 from ..services import sessions as S
@@ -62,10 +62,13 @@ def preamble(repo: Path, agent: str, tool: str, client_info: Mapping[str, Any]) 
             else any(hook_delivers(repo, h.id) for h in HR.load())
         ):
             return ""
-        S.resolve(
-            EventLog(repo, agent, log_cfg=cfg.log), tool=harness
-        )  # records the start with the harness name
-        body = _session_start(repo, agent).data.get("message", "")
+        # It rides on an answer that is ready: a held events lock is not worth the log's whole
+        # wait. Busy ends in the except below, and the next call of the connection tries again.
+        with bounded_wait(cfg.mcp.busy_after_s):
+            S.resolve(
+                EventLog(repo, agent, log_cfg=cfg.log), tool=harness
+            )  # records the start with the harness name
+            body = _session_start(repo, agent).data.get("message", "")
         return clip(body, cfg.session.first_call_max_tokens) if body else ""
     except Exception:
         return None

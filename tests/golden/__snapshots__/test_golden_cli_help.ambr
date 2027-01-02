@@ -193,13 +193,15 @@
 # ---
 # name: test_help[ddflow approvals relay]
   '''
-  usage: ddflow approvals relay [-h] [--attest] [--limit LIMIT]
+  usage: ddflow approvals relay [-h] [--attest] [--limit LIMIT] [--hold ID=REASON]
   
   options:
-    -h, --help     show this help message and exit
-    --attest       first attest every pending request the person answered in chat, then withdraw the
-                   moot ones and print the next batch
-    --limit LIMIT  questions in the batch, 1 to 4 (default 4: the question tool's cap)
+    -h, --help        show this help message and exit
+    --attest          first attest every pending request the person answered in chat, then withdraw
+                      the moot ones and print what still waits
+    --limit LIMIT     questions in one dialog, 1 to 4 (default 4: the question tool's cap)
+    --hold ID=REASON  leave this approval out of this call; the person is shown the reason (repeat
+                      it)
   
   '''
 # ---
@@ -306,7 +308,7 @@
                           channel)
       attest              record the person's answer from the harness transcript (never from your
                           word)
-      relay               one AskUserQuestion batch (at most 4) for every waiting request; --attest
+      relay               every waiting request in AskUserQuestion dialogs of at most 4; --attest
                           records the answered and tidies moot ones
       settle              after the person answered: attest each answered request, record the answer
                           as their prompt, print one message per waiting agent
@@ -982,7 +984,8 @@
   options:
     -h, --help            show this help message and exit
     --sha SHA
-    --model MODEL         the AUTHOR's model, for independence check
+    --model MODEL         the model that AUTHORED this item, for the independence check; your own
+                          declared model is not changed
     --force
     --approval APPROVAL   an agent: 'request' files an approval request for overriding the unmet
                           conditions (the operator answers in chat), then the approval id; a failed
@@ -1034,8 +1037,8 @@
   
   positional arguments:
     value                 the value, when --set is used; or `KEY VALUE` with no --set (ddflow config
-                          review.max_rounds 0 --local); or `defaults`, to print the packaged
-                          default.toml
+                          review.max_rounds 0 --local); or `defaults`, to print every packaged
+                          default
   
   options:
     -h, --help            show this help message and exit
@@ -1043,8 +1046,8 @@
     --filter FILTER
     --origin
     --set SET             edit one key in place, e.g. --set gate.unit_tests.command 'pytest -q'
-    --write               with `defaults`: regenerate the packaged default.toml in ddflow's own
-                          source tree
+    --write               with `defaults`: regenerate the packaged default.d/ in ddflow's own source
+                          tree
     --append-toml APPEND_TOML
                           append this TOML to .ddflow/config.toml (validated first)
     --local               write --set/--append-toml to the git-ignored .ddflow/local/config.toml:
@@ -1286,14 +1289,16 @@
 # ---
 # name: test_help[ddflow digest]
   '''
-  usage: ddflow digest [-h] [--ask ASK] [--all] [--queue] [--since SINCE]
+  usage: ddflow digest [-h] [--ask ASK] [--all] [--queue] [--since SINCE] [--away]
   
   options:
     -h, --help     show this help message and exit
     --ask ASK      one entry id (kind:key): print the exact question to put to the operator
-    --all          also list what a lead can do without the operator
+    --all          also list what a lead can do without the operator; with --away, the whole report
     --queue        print only what waits: fast, and exit 2 when nothing does
     --since SINCE  what happened since: 90m, 24h or a date (default: [delta].since)
+    --away         report on the last away window instead (or on --since): what was shipped, what
+                   waits for you, what was decided without you, what is not done
   
   '''
 # ---
@@ -2126,7 +2131,7 @@
 # ---
 # name: test_help[ddflow job run]
   '''
-  usage: ddflow job run [-h] [--log LOG] [--cwd CWD] item command
+  usage: ddflow job run [-h] [--log LOG] [--cwd CWD] [--again] item command
   
   positional arguments:
     item
@@ -2136,6 +2141,7 @@
     -h, --help  show this help message and exit
     --log LOG   output file (default .ddflow/local/jobs/)
     --cwd CWD   default: the item's worktree, else the repo
+    --again     start a second copy of a command that runs or just ran
   
   '''
 # ---
@@ -4566,8 +4572,9 @@
   options:
     -h, --help    show this help message and exit
     --check       Only measure the drift; merge nothing.
-    --keep-local  Merge although the tree has uncommitted work: it is set aside (a tagged stash,
-                  untracked files included), the merge runs, and the work is put back.
+    --keep-local  Merge although the tree has uncommitted work: it is moved into a folder of
+                  `[worktree].salvage_dir`, the merge runs, and the work is put back. What does not
+                  merge with the base stays there, and the answer names it.
   
   '''
 # ---

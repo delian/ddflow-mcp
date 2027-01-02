@@ -29,6 +29,7 @@ def test_a_filed_request_is_not_followed_by_do_not_request(repo) -> None:
 
 def test_without_a_request_the_refusal_still_steers_away_from_one(repo) -> None:
     _partial_item(repo)
+    run_cli(repo, "release", "T1")  # its claimer's lease would stop another agent first
     code, out, err = run_cli(repo, "complete", "T1", agent="bot")
     assert code != OK, out + err
     assert "Do NOT request an approval" in out + err

@@ -9,7 +9,13 @@ from pathlib import Path
 from ..adapters import git
 from . import guard_runs as GR
 from .forbidden_discard_paths import GIT_VALUED as _GIT_VALUED
-from .forbidden_discard_paths import checkout_top, no_repository, reach_events, run_dirs
+from .forbidden_discard_paths import (
+    UNSEEN,
+    checkout_top,
+    no_repository,
+    reach_events,
+    run_dirs,
+)
 
 _WRAPPERS = frozenset(
     {
@@ -38,6 +44,8 @@ _GIT_DISCARD_SUBCOMMANDS = frozenset({"restore", "clean"})
 #: The discards whose pathspecs are read path by path (`forbidden_discard_paths`, B6f25cd0579);
 #: `git clean` keeps the wider rule: nothing under `.ddflow`, no `-C`.
 _PATH_JUDGED = frozenset({"checkout", "restore", "switch"})
+#: What a refusal calls a git command whose subcommand may be in an unquoted substitution.
+_HIDDEN = "what an unquoted $(...) may add to this git command (quote it, so that it is one word)"
 #: A revision written with a reflog, upstream or peel selector (`stash@{0}`, `@{-1}`,
 #: `main@{u}~2`, `HEAD^{commit}`): braces no shell expands, around no path.
 _REVISION = re.compile(
@@ -312,6 +320,13 @@ def _restore_paths(rest: list[str]) -> list[str] | None:
     return named + rest[cut + 1 :] or None
 
 
+def _subcommand_hidden(head: list[str], args: list[str]) -> bool:
+    """Whether an unquoted substitution stands in a git command at its subcommand or before it. The
+    shell splits it into as many words as it says, so the subcommand and its paths can be in it
+    (`git -C $(printf 'x checkout') status -- .`) whatever the line shows after it."""
+    return any(UNSEEN in w for w in (*head[1 : len(head) - len(args)], *args[:1]))
+
+
 def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
     """The git discard subcommand `words` and the pathspecs it names (a list after ``--`` or a
     checkout's positionals; None when the discard is unconstrained), or None when `words` is not
@@ -321,6 +336,8 @@ def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
     if not head or head[0].rsplit("/", 1)[-1] != "git":
         return None
     args = _args(head)
+    if _subcommand_hidden(head, args):
+        return _HIDDEN, None
     if not args:
         return None
     sub = args[0]
@@ -392,7 +409,9 @@ def _discard_refusal(
     form, specs = found
     here = str(cwd or Path.cwd())
     targets = [here]
-    if form in _PATH_JUDGED:
+    if form == _HIDDEN:  # where git runs may be in it too: the primary of this cwd, say
+        targets += _primary_of(here)
+    elif form in _PATH_JUDGED:
         head = _head(words)
         lead = words[: len(words) - len(head)]
         if not anywhere and not reach_events(specs, lead, head, places, here):

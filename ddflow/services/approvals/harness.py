@@ -50,6 +50,7 @@ from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importin
     _transcript_owner,
     _under,
     expand_roots,
+    offered_labels,
     scan_kilo,
     unmatched,
 )
@@ -278,35 +279,36 @@ def _lines_cached(path: str, mtime_ns: int, size: int) -> tuple[str, ...]:
     return tuple(Path(path).read_text(errors="replace").splitlines())
 
 
-def _answers_of(path: str) -> tuple[tuple[str, str, str, str], ...]:
+def _answers_of(path: str) -> tuple[tuple[Any, ...], ...]:
     """Every accepted AskUserQuestion answer in one transcript -- ``(question, tool_use id,
-    answer, at)`` -- extracted, cached by the file's stat (bug Bdb4ef97bd5): scanning per ask
+    answer, at, the labels beside it)`` -- extracted, cached by the file's stat (bug Bdb4ef97bd5): scanning per ask
     walked every line once per consumed ask, the unbounded CPU path `gate list --overrides`
     hit. A rewritten transcript re-extracts."""
     return _answers_cached(path, *_stat_key(path))
 
 
 def _note_uses(
-    uses: dict[str, tuple[str | None, list[str]]], row: dict[str, Any], content: list
+    uses: dict[str, tuple[str | None, dict[str, Any]]], row: dict[str, Any], content: list
 ) -> None:
-    """Each AskUserQuestion tool_use of an assistant row -> the row's uuid and its questions."""
+    """Each AskUserQuestion tool_use of an assistant row -> the row's uuid and its questions, each
+    with its labels (None when it is put twice: nobody knows which one was answered)."""
     for b in content:
         if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == TOOL:
             asked = (b.get("input") or {}).get("questions")
             if isinstance(asked, list):
-                questions = list(
-                    dict.fromkeys(
-                        q.get("question")
-                        for q in asked
-                        if isinstance(q, dict) and isinstance(q.get("question"), str)
-                    )
-                )
+                questions: dict[str, Any] = {}
+                for q in asked:
+                    if isinstance(q, dict) and isinstance(text := q.get("question"), str):
+                        questions[text] = None if text in questions else offered_labels(q)
                 if questions:
                     uses[str(b.get("id"))] = (row.get("uuid"), questions)
 
 
 def _note_results(
-    out: list, uses: dict[str, tuple[str | None, list[str]]], row: dict[str, Any], content: list
+    out: list,
+    uses: dict[str, tuple[str | None, dict[str, Any]]],
+    row: dict[str, Any],
+    content: list,
 ) -> None:
     """The accepted answers of a user row for exact questions one of its tool_uses asked."""
     for b in content:
@@ -330,17 +332,17 @@ def _note_results(
         if not isinstance(answers, dict):
             continue
         at = str(row.get("timestamp", ""))
-        for question in questions:
+        for question, offered in questions.items():
             if question and (ans := _text(answers.get(question))):
-                out.append((question, tid, ans, at))
+                out.append((question, tid, ans, at, offered))
 
 
 @cache
-def _answers_cached(path: str, mtime_ns: int, size: int) -> tuple[tuple[str, str, str, str], ...]:
-    uses: dict[str, tuple[str | None, list[str]]] = {}  # tool_use id -> (uuid, questions)
+def _answers_cached(path: str, mtime_ns: int, size: int) -> tuple[tuple[Any, ...], ...]:
+    uses: dict[str, tuple[str | None, dict[str, Any]]] = {}  # tool_use id -> (uuid, questions)
     codex_calls: dict[str, list] = {}
     codex_accepted: set[str] = set()
-    out: list[tuple[str, str, str, str]] = []
+    out: list[tuple[Any, ...]] = []
     for line in _lines_cached(path, mtime_ns, size):
         try:
             row = json.loads(line)
@@ -394,8 +396,8 @@ def _codex_replies(payload: dict) -> list:
 
 def _codex_answer(
     reply: Any, calls: dict[str, list], accepted: set[str]
-) -> tuple[str, str, str] | None:
-    """``(question title, proof id, answer)`` of one reply to an accepted question, or None."""
+) -> tuple[str, str, str, Any] | None:
+    """``(question title, proof id, answer, labels)`` of one reply to an accepted question, or None."""
     if not isinstance(reply, dict):
         return None
     key = _json_field(reply.get("questionItemId"), list)
@@ -408,14 +410,16 @@ def _codex_answer(
     if not 0 <= index < len(questions) or not isinstance(questions[index], dict):
         return None
     title = questions[index].get("title")
-    options = questions[index].get("options", [])
     answer = reply.get("answer")
     if not (isinstance(title, str) and isinstance(answer, str) and answer):
         return None
-    if not isinstance(options, list) or (options and answer not in options):
-        return None
     # The proof names the asking tool, then the call and the question's place in it.
-    return title, f"{CODEX_WORK_QUESTION}:{source}:{index}", answer
+    return (
+        title,
+        f"{CODEX_WORK_QUESTION}:{source}:{index}",
+        answer,
+        offered_labels(questions[index]),
+    )
 
 
 def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict) -> None:
@@ -439,15 +443,15 @@ def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict
     elif kind == "message":
         for reply in _codex_replies(payload):
             if found := _codex_answer(reply, calls, accepted):
-                out.append((*found, str(row.get("timestamp", ""))))
+                out.append((*found[:3], str(row.get("timestamp", "")), found[3]))
 
 
 def scan(path: Path, question: str, marker: str) -> list[Attested]:
     """The accepted answers to exactly ``question`` in one transcript (``marker`` is the ask id,
     a cheap substring of ``question``; the answers are extracted once, bug Bdb4ef97bd5)."""
     return [
-        Attested(tid, ans, at, str(path))
-        for q, tid, ans, at in _answers_of(str(path))
+        Attested(tid, ans, at, str(path), offered)
+        for q, tid, ans, at, offered in _answers_of(str(path))
         if q == question
     ]
 
@@ -514,6 +518,16 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     )
 
 
+def _said(row: dict[str, Any], hit: Attested) -> tuple[str, str]:
+    """``(outcome, text)`` that ``hit`` answers the question with: the option it is, or the person's
+    words. ("", why) when it is neither."""
+    if option := Q.option_of(row, hit.answer):
+        return option, ""
+    if why := Q.not_their_words(row, hit.answer, hit.offered):
+        return "", why
+    return E.ANSWERED_WORD, hit.answer
+
+
 def verify(row: dict[str, Any], cfg: Config) -> bool:
     """Re-check a recorded harness answer from the transcript (the level verifier): the proof
     tool_use id must still be there, answered the way the row records (approve, +window,
@@ -522,14 +536,9 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
     if row.get("type") == E.QUESTION:
         if row.get("opened_window"):  # a question offers no window
             return False
-        if row.get("options"):
-            # a multiple-choice question records the selected option as the outcome
-            return any(
-                _proves(h, row.get("proof"), cfg) and h.answer == row.get("outcome")
-                for h in find_all(cfg, row)
-            )
+        recorded = (row.get("outcome"), row.get("answer") or "")
         return any(
-            _proves(h, row.get("proof"), cfg) and h.answer == row.get("answer")
+            _proves(h, row.get("proof"), cfg) and _said(row, h) == recorded
             for h in find_all(cfg, row)
         )
     return any(
@@ -603,12 +612,9 @@ def attest(
             f"`ddflow approvals ask {ask_id}` to them again when they are ready to type it"
         )
     if row["type"] == E.QUESTION:
-        if row.get("options"):
-            outcome = hit.answer  # a multiple-choice question: the selected option IS the outcome
-            text = ""
-        else:
-            outcome = E.ANSWERED_WORD  # a free-text question: the text is the answer, not a label
-            text = hit.answer
+        outcome, text = _said(row, hit)
+        if not outcome:
+            return False, WAITING + text
     else:
         outcome = _outcome(hit.answer, ask_id)
         if outcome is None:
@@ -675,4 +681,5 @@ def attest_pending(
 
 
 E.LEVEL_VERIFIERS[VIA] = verify
+E.PROVES_WORDS.add(VIA)
 E.ASSURANCE_EXCEPTIONS[VIA] = typed_t3

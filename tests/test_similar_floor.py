@@ -23,9 +23,14 @@ def test_a_low_floor_surfaces_a_near_miss_the_default_floor_hid(repo):
     )  # fmt: skip
     assert code == 0, err
     q = "complexity score estimate"  # scores ~0.45: below the 0.5 floor just set
-    code, _out, err = _similar(repo, q, "--kind", "task")
-    assert code == 2, err  # hidden at the 0.5 floor
+    code, out, err = _similar(repo, q, "--kind", "task")
+    assert code == 0, err  # the default now shows it explicitly as a below-floor near miss
+    near = json.loads(out)
+    row = next(r for r in near if r["id"] == "GV-complexity-score")
+    assert row["score"] < 0.5
+    assert "below the limit, check by eye; use --floor" in row["flags"]
     code, out, err = _similar(repo, q, "--kind", "task", "--floor", "0")
-    assert code == 0, err  # --floor 0 surfaces the near miss the default hid
+    assert code == 0, err  # --floor 0 surfaces it as an ordinary candidate instead
     rows = json.loads(out)
-    assert any(r["id"] == "GV-complexity-score" for r in rows), rows
+    row = next(r for r in rows if r["id"] == "GV-complexity-score")
+    assert all("below the limit" not in flag for flag in row["flags"])

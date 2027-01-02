@@ -499,7 +499,7 @@ COMMANDS: tuple[Command, ...] = (
             "--max-s": "a hard cap for a shell caller; over MCP the call is already bounded by "
             "`timeout` (at most MCP_WAIT_MAX_S) and the client re-asks",
         },
-        description="Sleep until an item can be claimed (or, with no item, until anything is ready) and return the moment it can. Use it instead of polling or asking the operator when a claim was refused for another agent's lease or overlapping files, or an unfinished dependency someone is working on. Exit 0: claim now (it says what freed it). Exit 2: deadline passed, or waiting cannot help (done, cycle, operator hold, a dependency nobody works on) and it says what to do. The holder is told you wait. With no item and no lease it returns the first ready item AT ONCE, whatever it is: to wait for a held file, an item's holder or an agent's leases give `lease`.",
+        description="Sleep until an item can be claimed. Use it instead of polling when a claim was refused for a lease, overlapping files or an unfinished dependency. Exit 0: claim now. Exit 2: the deadline passed or waiting cannot help; it says what to do. With no item and no lease it returns the first ready item AT ONCE: to wait for a held file or an agent give `lease`.",
         call=lambda repo, a, agent: _api().wait_item(
             repo,
             item=a.get("item", "") or "",
@@ -540,7 +540,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "globs",
-                help="With item: the globs you will claim with (comma-separated or a JSON array), so ready means that claim will not be refused for them.",
+                help="With item: the globs you will claim with (commas or a JSON array).",
                 cli_help="with --item: the globs you will claim with, so READY means that claim will succeed; "
                 + GLOBS_HELP,
                 action=_Globs,
@@ -566,7 +566,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "approval",
-                help="Wait for an APPROVAL or a QUESTION instead of an item or lease: its id, until the person answers. Ready then means re-run the gated command with --approval ID; a question's answer is in `answer`, handed over once.",
+                help="An approval or question id: wait until the person answers. Then re-run the gated command with --approval ID, or read `answer` (handed over once).",
                 cli_help="wait for an operator-approval request id until it is answered; ready then means "
                 "re-run the gated command with --approval ID. With a question's id: until a person "
                 "answered it, then print the answer (handed over once)",
@@ -583,20 +583,20 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "job",
-                help="Wait for a JOB instead of an item, lease or approval, until it is over: the run handle a detached review (`ddflow review --detach`) returns, which is ready once its round is recorded, or any other job id, whatever its exit code. next_actions names the round or the log to read.",
+                help="A job id or a detached review's run handle: wait until it is over.",
                 cli_help="wait for a job instead of an item, lease or approval, until it is over: a detached "
                 "review's run handle (ready once its round is recorded) or any other job id",
                 default="",
             ),
             Param(
                 "token",
-                help="The resume token a bounded wait returned (`wake.token`): asks the same question again; item, phase, lease and globs given with it win.",
+                help="The token a bounded wait returned (`wake.token`): asks the same question again; item, phase, lease and globs given with it win.",
                 cli_help="resume token from an earlier wait",
                 default="",
             ),
             Param(
                 "notify",
-                help="Register how to reach this waiter when its wake fires, surfaced to the holder's release/complete (`woke`): '' = it polls `ddflow wait`; `send_message:<session-id>` = the harness session to resume (SendMessage); `watch:<url>` = an inbound URL to POST the wake to.",
+                help="How to reach this waiter when its wake fires: '' = it polls `ddflow wait`; `send_message:<session-id>`; `watch:<url>` = POSTed to.",
                 cli_help="how to reach this waiter when its wake fires: empty (poll ddflow wait), "
                 "`send_message:<session-id>` (harness session to resume) or `watch:<url>` (inbound URL to post to)",
                 default="",
@@ -604,9 +604,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "timeout",
                 type="number",
-                help=f"Seconds to wait (default {MCP_WAIT_DEFAULT_S}, at most {MCP_WAIT_MAX_S}: "
-                "a client may time a tool call out, so call again to keep waiting). 0 asks "
-                "without waiting.",
+                help=f"Seconds to wait (default {MCP_WAIT_DEFAULT_S}, at most {MCP_WAIT_MAX_S}; call again to keep waiting). 0 asks without waiting.",
                 cli_help=f"seconds to wait (default {DEFAULT_WAIT_TIMEOUT_S}; 0 asks without waiting)",
             ),
             Param(

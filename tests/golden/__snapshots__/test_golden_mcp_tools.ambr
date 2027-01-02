@@ -1199,7 +1199,7 @@
          },
          "resources": {
           "type": "string",
-          "description": "Physical resources the work RUNS on, beside its files: 'gpu:4,vllm-fleet'. ..."
+          "description": "Physical resources the work runs on, e.g. 'gpu:4,vllm-fleet'. Empty clears."
          },
          "lines": {
           "type": "string",
@@ -1259,7 +1259,7 @@
          },
          "append_body": {
           "type": "string",
-          "description": "Text to ADD after the item's current body (a blank line between); the original is kept. ..."
+          "description": "Text to ADD after the current body; use it for a note."
          },
          "queue": {
           "type": "boolean",
@@ -1267,11 +1267,11 @@
          },
          "landed": {
           "type": "string",
-          "description": "Record work already on main: a commit, or <before>..<after>; ..."
+          "description": "Work already on main, merged outside `ddflow merge`: a commit, or <before>..<after>."
          },
          "landed_paths": {
           "type": "string",
-          "description": "With `--landed`, or alone after a landing is recorded: the item's own paths (globs) inside that commit, for work ..."
+          "description": "The item's own globs inside a MIXED landed commit: with `landed`, or alone once a landing is recorded."
          },
          "set": {
           "type": "array",
@@ -1282,7 +1282,7 @@
          },
          "worktree": {
           "type": "string",
-          "description": "Rebind the item and your live lease to this linked worktree (absolute, or repo-relative) and its branch: the way ..."
+          "description": "Rebind the item and your lease to this linked worktree and its branch."
          },
          "reason": {
           "type": "string",

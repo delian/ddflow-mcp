@@ -9,10 +9,9 @@ family only when the author IS a family, so a model id never reaches the committ
 
 from __future__ import annotations
 
-from ...core.model import State
+from ...core.model import Item, State
 from ...services import gates as G
 from ...services import leases as L
-from ...services import sessions
 
 
 def _session_model(st: State, agent: str) -> str:
@@ -21,24 +20,13 @@ def _session_model(st: State, agent: str) -> str:
     return L.open_session_model(st, agent)
 
 
-def _remember_declared_model(st: State, log, cfg, model: str, model_source: str) -> None:
-    """Persist a `--model` the author declared on `complete` (B-recover-forgets-author-model).
-
-    `complete --model X` used the flag only in-memory, and a REFUSAL recorded nothing, so
-    a later `recover`/`lanes` had no session record to read and reported "the author's
-    model is unknown". Record the flag model as a session declaration -- the one carrier
-    `open_session_model` and the lanes ledger already read. With a prior session it MERGES
-    into that record: a brand-new, never-ended session would re-point the lanes ledger's
-    `session`/`ended` signal and make a finished lane read as still open (roborev 4245).
-    With none, a fresh session IS the declaration. Deduped against that record; a
-    `[agent].family` or a session model is already durable."""
-    if model_source != "flag" or not model:
-        return
-    own = [s for s in st.sessions.values() if s.agent == log.agent_id]
-    current = max(own, key=lambda s: s.started_at) if own else None
-    if current is not None and current.model == model:
-        return
-    sessions.start(log, cfg, model=model, session_id=current.id if current else "")
+def _remember_declared_model(it: Item, log, model: str, model_source: str) -> None:
+    """Keep a `--model` given to `complete` on THE ITEM it names the author of, past a refusal,
+    for `recover` (B-recover-forgets-author-model). Never in a session record: whoever completes
+    may not be the builder, and its own model is what reviews and claims of its other work are
+    judged by (B-complete-model-flag-overwrites-completers-session)."""
+    if model_source == "flag" and model and model != it.author_model:
+        log.append(f"{it.family}.updated", it.id, {"author_model": model})
 
 
 def _author_model(st: State, agent: str, model: str, cfg) -> tuple[str, str]:
@@ -56,6 +44,24 @@ def _author_model(st: State, agent: str, model: str, cfg) -> tuple[str, str]:
     if found:
         return found, "session"
     return ("", "")
+
+
+def _item_author(st: State, it: Item, agent: str, model: str, cfg) -> tuple[str, str]:
+    """(model, source) `complete` judges ``it`` against. `--model` wins. Else the author the item
+    names (`merge`/`complete --model` recorded it) stands when nothing else says one; when it and
+    the completer's own declaration are of different families, neither is taken by guess and the
+    author is unknown: judged by the completer's, a review of the author's own family would read
+    as independent."""
+    found, source = _author_model(st, agent, model, cfg)
+    if source == "flag" or not it.author_model:
+        return found, source
+    if not found:
+        return it.author_model, "item"
+
+    def family(name: str) -> str:
+        return (G.family_name_of(name, cfg.agent.families) or G.family_of(name, cfg)).lower()
+
+    return (found, source) if family(found) == family(it.author_model) else ("", "")
 
 
 def _recorded_identity(model: str, model_source: str, cfg) -> tuple[str, bool]:

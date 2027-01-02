@@ -169,6 +169,8 @@ class Selection:
     tests: list[Selected] = field(default_factory=list)
     unparsed: list[str] = field(default_factory=list)  #: .py files the graph could not read
     cut: list[Selected] = field(default_factory=list)  #: over the budget, not selected
+    known: list[str] = field(default_factory=list)  #: every test file of the tree
+    near: list[str] = field(default_factory=list)  #: what the change reaches, nearest first
     #: Tests a route that reaches the change picked (changed, under a changed conftest, an
     #: importer, a data reader, declared, a reader of the path): a test only a name, a spelled
     #: identifier, a listing or a shared phrase picked is not here.
@@ -309,6 +311,7 @@ def _bounded(sel: Selection, picks: _Picks, max_files: int) -> None:
         keep = [*bound[:near], *picks.governors]
         sel.cut = [Selected(t, *picks.by[t]) for t in bound[near:]]
     sel.tests = [Selected(t, *picks.by[t]) for t in sorted(keep)]
+    sel.near = ordered
     sel.backed = set(picks.routed)
 
 
@@ -349,6 +352,7 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
     py = [p for p in listed if p.endswith(".py") and (tree / p).is_file()]
     where = PP.testpaths(tree)
     tests = [p for p in listed if is_test_file(p, where) and (tree / p).is_file()]
+    sel.known = tests
     pick = _Picks()
     code = _changed_code(tree, changed, where, pick)
     sel.full = _by_conftest(changed, tests, pick, max_files)

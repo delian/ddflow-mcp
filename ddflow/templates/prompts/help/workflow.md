@@ -71,6 +71,18 @@ the WHOLE output, redacted and bounded by `[ci].log_max_bytes`, in
 - file: `[ci]` `keep_log = "always"` in `.ddflow/config.toml`; CLI: `ddflow config --set ci.keep_log always`; MCP: `ddflow_configure`.
 - prompt: "keep the full output of every ci run" (sets `ci.keep_log`), "show me why T1's ci failed" (runs `ddflow ci log T1`, reads the file).
 
+## Fix the cause, don't avoid it
+
+When something fails, find out why and fix that. Do not make the failure go away instead:
+by a skip, a retry, a longer timeout, fewer workers, a narrower run, a quarantine, or a
+faster or quieter machine.
+
+A workaround may be used to get unblocked, on two conditions: its cause is filed as a bug
+before you use it, and that bug stays open until the cause is fixed. Say in the bug what the
+workaround hides.
+
+Before you call it fixed, ask what happens on a slower machine with fewer cores.
+
 ## Putting it down
 
 `ddflow complete <id>` is the gate. It refuses — exit 3 — and lists every unsatisfied

@@ -678,11 +678,12 @@
       approvals.stale_after_s = 21600   [default]
           How many seconds a request may wait for a person before `ddflow approvals
           relay` expires it as stale, with the reason recorded (default 21600, six
-          hours; 0 turns it off). The window to ANSWER stays `[agent].ask_ttl_s`: this
-          is the shorter tidy-up for a control agent's relay, so a request nobody
-          answered does not linger in the person's batch. The relay also withdraws a
-          request that an identical approved command or an identical newer request
-          made moot; it never approves one.
+          hours; 0 turns it off). Only an approval whose lane no longer runs is
+          expired so, never a question. The window to ANSWER stays
+          `[agent].ask_ttl_s`: this is the shorter tidy-up for a control agent's
+          relay, so a request nobody answered does not linger in the person's batch.
+          The relay also withdraws a request that an identical approved command or an
+          identical newer request made moot; it never approves one.
       approvals.expiry_warn_s = 600   [default]
           How many seconds before the end of its use window `ddflow approvals log`
           starts to say an approved-but-unspent request will expire unused (default
@@ -1548,6 +1549,22 @@
           Recorded in the gate evidence as `always` (count, files) and `always_s` (the
           seconds they cost); an empty closure still runs the whole suite (which holds
           them). Empty list: only the selection (and any `ALWAYS = True` file) runs.
+      ci.failed_before = 20   [default]
+          How many test files a selected `ddflow ci run` of an ordinary change (no hub
+          module, no test infrastructure) takes beside the tests the change reaches:
+          those that failed for the most items before, whatever the items changed
+          (default 20; 0 = none). They catch what breaks far from the change. They
+          come ON TOP of `[gates].unit_tests_max_files`; the run's record and `ddflow
+          tests` say how many files are above it.
+      ci.failed_before_new = 5   [default]
+          One in this many of the places `failed_before` fills, and of those a hub
+          change fills, goes to a test file added lately, which had no time to fail
+          (default 5; 0 = none).
+      ci.failed_before_keep = 50   [default]
+          A change that reaches more files than `[gates].unit_tests_max_files` runs
+          this percentage of that bound, the nearest first, beside the `failed_before`
+          files (default 50; 100 = all of it). Tests it changes or that declare
+          `GOVERNS` always run.
       ci.preflight = []   [default]
           Globs of the cheap test files a `ddflow ci run` runs FIRST, on the merged
           tree: the static rules (a file size, a layout, a list that must be complete)
@@ -6248,16 +6265,13 @@
           tests/file_size_baseline.txt). An organisation that wants the limit held for
           every clone sets and locks it in its shared config. 0 turns the check off.
       quality.default_toml_max_bytes = 46500   [default]
-          The packaged `ddflow/templates/default.toml` may be up to this many BYTES.
-          It is a generated catalog of every knob, default and doc, not a hand-held
-          source file, so it does not share the r-small-files `max_file_bytes` bound;
-          `tests/test_default_toml.py` fails when it grows past this and `ddflow pins
-          regenerate --only default-toml` re-emits it. The default leaves about 10
-          percent headroom over the generated file, so lanes adding knobs in parallel
-          do not each overflow it (B-default-toml-size-bound-lane-race); DX-default-
-          toml-slim shrinks the file itself. At least 1: unlike `max_file_bytes`, 0
-          has no off-meaning here (the generated file is never empty, so `assert size
-          < 0` would always fail the size test).
+          Each file of the packaged defaults (`ddflow/templates/default.d/`, one per
+          section and per default gate) must stay under this many BYTES. They are
+          generated, not hand-held source files, so they do not share the r-small-
+          files `max_file_bytes` bound; `tests/test_default_toml.py` fails when one
+          reaches it, and also when the files together say more than the declarations
+          do. At least 1: unlike `max_file_bytes`, 0 has no off-meaning here (a
+          generated file is never empty).
       quota.stale_after_s = 900   [default]
           Seconds after which a vendor percent reading counts as stale (default 900).
           A reading is also stale once its window's reset has passed. A stale figure
@@ -7602,8 +7616,9 @@
       session.agent_brief_max_chars = 9000   [default]
           Ceiling, in UTF-8 bytes (characters, for ASCII text), on the launch brief
           `ddflow brief --for-agent NAME ITEM` renders for a subagent. Over it, the
-          lessons and then the decisions are cut (down to a pointer); the standard
-          sections are only ever left out by `agent_brief_off`. 0 means no ceiling.
+          lessons are cut; the standard sections are only ever left out by
+          `agent_brief_off`, and the decisions have their own room,
+          `agent_brief_decision_chars`. 0 means no ceiling.
       session.agent_brief_budget_share = 0.1   [default]
           The share of the session start budget (`context_budget_tokens`, or the
           running agent type's entry in `[session.context_budget]`) the launch brief
@@ -7627,14 +7642,20 @@
           only for a project whose own instruction file already says it.
       session.agent_brief_decisions = 6   [default]
           How many of the decisions that govern the item's files the launch brief
-          quotes (the pinned ones first, then those whose own globs overlap the
-          item's, operators' before agents'); `ddflow decision applicable ITEM` lists
-          all.
+          quotes in full at most (the pinned ones first, then those whose own globs
+          overlap the item's, operators' before agents'); the others are named.
+      session.agent_brief_decision_chars = 8000   [default]
+          The room, in UTF-8 bytes, the launch brief has for the decisions that govern
+          the item, beside `agent_brief_max_chars`: up to half of it for the key ones
+          in full, the rest for the titles of the others. Every one is named by its id
+          whatever that takes. At most the brief's own cap, so a small window gets
+          less; 0 = the ids alone.
       session.agent_brief_pin_decisions = []   [default]
           Decision ids every launch brief (`ddflow brief --for-agent`) quotes first,
           whatever files the item declares: the project's standing decisions. They are
-          never cut by the decision count; the character ceiling cuts them last.
-          Unknown ids are ignored.
+          never cut by the decision count; one too long for
+          `agent_brief_decision_chars` is named and not quoted. Unknown ids are
+          ignored.
       session.report_commits = 20   [default]
           How many commit shas `ddflow report ITEM` lists for the landing before it
           says how many more there were.

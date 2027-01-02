@@ -1,0 +1,10 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[watch]
+allowed_hosts = []
+allowed_commands = []
+timeout_s = 10
+max_bytes = 200000
+max_value_chars = 512
+max_per_tick = 10
+min_interval_s = 3600
+silent_after_reads = 3

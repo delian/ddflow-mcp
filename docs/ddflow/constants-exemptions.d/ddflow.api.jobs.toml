@@ -1,4 +1,6 @@
 [exempt]
+"ddflow/api/jobs.py:REPEAT_WINDOW_S" = 'how long the retry of a caller told its call failed is answered with the job that already exited 0: seconds of a client retry, not a workload setting; --again overrides it'
+"ddflow/api/jobs.py:_RUN_LOCK_WAIT_S" = 'internal timing of the per-item launcher lock (held for one check and one launch): a single-flight timing, not a workload setting'
 "ddflow/api/jobs.py:DETACH_WATCH_S" = "the upper bound on how long `review --detach` waits for the run it launched to start reviewing, end or die (B48e878f20c); the launcher normally returns at the first of those, so this only caps a run still preparing a large diff; it decides whether the launcher reports the verdict, never what the review does"
 "ddflow/api/jobs.py:_DETACH_POLL_S" = "the poll interval inside that bounded watch; changes how often the log is read, not what ddflow does"
 "ddflow/api/jobs.py:_DETACH_TAIL_LINES" = "how many job-log lines accompany an early end; message shape only, the full log path is always named"

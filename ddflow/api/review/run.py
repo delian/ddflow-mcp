@@ -29,6 +29,7 @@ from ...services.review.snapshot import (
     pause,
 )
 from .._base import _load
+from ..gates import item_tree
 from ..lifecycle.author import _author_model
 from ..review_supersede import round_evidence
 from .context import (
@@ -83,6 +84,7 @@ from .run_combined import (  # noqa: F401  (legacy aliases; the service resolves
     _review_combined,
     _review_each,
     _review_gates,
+    _risky_files,
     _rounds_for,
     _same_reviewers,
     _unapproved_forced_preflight,
@@ -102,6 +104,7 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
     _without_author_model,
 )
 from .scope import _cite_grant, _mark_partial_retry, _scope
+from .second import second_for
 from .tier import _tier_evidence
 from .triaging import _reviewed_snapshot, _why_outcome
 
@@ -199,6 +202,13 @@ def _frozen_review_source(
         yield replace(source, snapshot=snapshot, untracked=untracked), error
 
 
+def _reviewed_tree(repo, cfg, st, it, called_from) -> dict[str, str]:
+    """The identity of the item's tree when the round's source was taken. The record names it,
+    not the tree held when the review ends, which may hold edits no reviewer saw."""
+    wt = item_tree(repo, cfg, st, it, called_from)[0] if it is not None else None
+    return {"reviewed_tree": GD.tree_identity(wt)} if wt is not None and wt.exists() else {}
+
+
 def _snapshot_subject(it, source: _ReviewSource | None):
     if it is not None and source is not None and source.snapshot is not None:
         return replace(it, worktree=str(source.snapshot))
@@ -253,6 +263,8 @@ def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
             nonlocal review_edits, snapshot_error, snapshot, taken
             use_delta = _captures_delta(it, gate, sargs["chunks"], sargs["base"], effective_delta)
             for _ in range(_TRIES):
+                # before the files are taken: an edit in between then reads as not reviewed
+                began = _reviewed_tree(repo, cfg, st, it, called_from)
                 review_edits = _review_edits(revs, tree, taken, source, use_delta)
                 frozen, snapshot_error = review_inputs.enter_context(
                     _frozen_review_source(revs, tree, taken, source, review_edits)
@@ -269,6 +281,7 @@ def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
                 sargs["moving"] = _MOVING
             # Every round attests the frozen files its diff came from.
             snapshot = _reviewed_snapshot(repo, cfg, st, _snapshot_subject(it, frozen), called_from)
+            snapshot.update(began)
             return frozen
 
         sargs["prepare_source"] = prepare_source
@@ -475,6 +488,8 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "full": full,
         "spent": [],
     }
+    whole = {**sargs, "repo": repo, "base": ""}
+    two = second_for(cfg, it, gate, author_model, revs, every, lambda: _risky_files(cfg, st, whole))
     replied: list[bool] = []  # of each reviewer asked: did it say anything at all?
     what = f"{item}.{gate}"
     unreviewed = partial(_unreviewed, log, sargs["spent"], replied, what, transcript, say)
@@ -583,7 +598,16 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
 
     enough = _round_stop(cfg, author_model, revs, say, extra_evidence)
     for r, res in _run_reviewers(
-        revs, gate, cfg, repo, one, say, extra_evidence, rerun=bool(prior), retry=retry_lost
+        revs,
+        gate,
+        cfg,
+        repo,
+        one,
+        say,
+        extra_evidence,
+        rerun=bool(prior),
+        retry=retry_lost,
+        prefer=two.prefer,
     ):
         refused = _rerun_refusal(prior, res, item, gate)
         if refused is not None:
@@ -599,6 +623,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         why = extra_evidence.get("failover", {}).get("reason") or f"No reviewer ran for {gate!r}."
         return unreviewed(unavailable(why, how=how, evidence=extra_evidence))
 
+    two.note(results, extra_evidence, say)
     identifying = _identifying_reviewer(results, author_model, cfg)
     outcome, extra_evidence = _gate_outcome(
         identifying,

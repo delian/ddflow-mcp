@@ -1,0 +1,269 @@
+"""The files of a tree that stand where a merge writes.
+
+git refuses to merge over an untracked file, but it merges over one it IGNORES and says nothing, so the
+only copy of a local file could be gone after a sync or a landing. Every merge into a tree that somebody
+works in asks `lost_to` first. Nothing here moves or removes a file.
+
+Ports and adapters: git through its adapter; the filesystem is only looked at."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import NamedTuple
+
+from ...adapters import git as G
+from ._mergecore import GIT_REFUSED
+
+LINK, EXECUTABLE, PLAIN, SUBMODULE = "120000", "100755", "100644", "160000"
+#: git's exit code for a command line it does not know.
+USAGE = 129
+#: How many files in the way a refusal names.
+NAMED = 20
+
+
+class Blob(NamedTuple):
+    """One version of a file as git keeps it."""
+
+    mode: str
+    sha: str
+
+
+def _name(raw: bytes) -> str:
+    """A path as `G.paths` spells it, whatever its bytes are; `_raw` is the way back."""
+    return raw.decode("utf-8", "surrogateescape")
+
+
+def _is_there(at: Path) -> bool:
+    """Whether anything is at ``at``, a link to nowhere included."""
+    return at.is_symlink() or at.exists()
+
+
+def _is_folder(at: Path) -> bool:
+    """A folder of its own; a link to one is an entry like a file and is never walked."""
+    return at.is_dir() and not at.is_symlink()
+
+
+def _above(path: str) -> list[str]:
+    """The folders ``path`` is in, below the top."""
+    return [str(p) for p in Path(path).parents if p != Path()]
+
+
+def _behind_link(top: Path, path: str) -> bool:
+    """Whether a folder between ``top`` and ``path`` is a link: what is there is not in ``top``."""
+    return any((top / p).is_symlink() for p in _above(path))
+
+
+def _holds(top: Path, path: str) -> bool:
+    """Whether ``top``, the tree or a part of the folder, has a file or a link of its own there."""
+    at = top / path
+    return _is_there(at) and not _is_folder(at) and not _behind_link(top, path)
+
+
+def _git(tree: Path, *args: str, **kw) -> G.GitResult:
+    return G.run(tree, *args, check=True, **kw)
+
+
+def _names(tree: Path, *args: str) -> set[str]:
+    found = G.paths(tree, *args)
+    if found is None:
+        raise G.GitError(f"git {' '.join(args)} failed")
+    return set(found)
+
+
+def _diff(tree: Path, *args: str) -> set[str]:
+    return _names(tree, "diff", "--name-only", "--no-renames", "--ignore-submodules=all", *args)
+
+
+def _commit(tree: Path, rev: str) -> dict[str, Blob]:
+    return {p: Blob(mode, sha) for mode, sha, p, _ in G.tree_entries(tree, rev)}
+
+
+def _index(tree: Path) -> dict[str, Blob]:
+    raw = _git(tree, "ls-files", "--stage", z=True).out_bytes or b""
+    out = {}
+    for rec in filter(None, raw.split(b"\0")):
+        meta, _, path = rec.partition(b"\t")
+        mode, sha, _stage = meta.decode().split()
+        out[_name(path)] = Blob(mode, sha)
+    return out
+
+
+def _on_disk(at: Path, tree: Path, path: str, *, store: bool = True) -> Blob | None:
+    """The file ``at`` as git would store it under ``path`` (its line ends and filters applied).
+    Without ``store`` git only says its name and keeps no copy: a local file may hold a secret."""
+    keep = ("-w",) if store else ()
+    if at.is_symlink():
+        named = _git(
+            tree, "hash-object", *keep, "--no-filters", "--stdin", input=bytes(at.readlink())
+        )
+        return Blob(LINK, named.out)
+    if not at.is_file():
+        return None
+    mode = EXECUTABLE if at.stat().st_mode & 0o100 else PLAIN
+    # git reads the file itself: a large one is not held here
+    return Blob(
+        mode, _git(tree, "hash-object", *keep, f"--path={path}", "--", str(at.absolute())).out
+    )
+
+
+def _below(tree: Path, path: str) -> set[str]:
+    """Every file and link under the folder ``path`` of ``tree``; none when it is no folder."""
+    if not _is_folder(tree / path) or _behind_link(tree, path):
+        return set()
+    found: set[str] = set()
+    folders = [path]
+    while folders:
+        folder = folders.pop()
+        if _is_there(tree / folder / ".git"):
+            raise G.GitError(f"a repository of its own is in the way of the merge: {folder}")
+        for at in (tree / folder).iterdir():
+            (folders.append if _is_folder(at) else found.add)(f"{folder}/{at.name}")
+    return found
+
+
+def _in_the_way(tree: Path, wanted: set[str]) -> set[str]:
+    """The files that stand where one of ``wanted`` goes: at it, above it or below it. Looked for
+    in the tree and not in git's listing, which leaves out the ignored ones that it merges over."""
+    places = {q for p in wanted for q in (p, *_above(p))}
+    return {p for p in places if _holds(tree, p)}.union(*(_below(tree, p) for p in wanted))
+
+
+def _trial(tree: Path, rev: str) -> str:
+    """The tree that merging ``rev`` in gives, conflicts as they would be written; "" from a git that
+    has no such trial (before 2.38). Any other failure is no answer and raises."""
+    args = ("merge-tree", "--write-tree", "--no-messages", "HEAD", rev)
+    r = G.run(tree, *args)
+    if r.code == USAGE:
+        return ""
+    if r.code not in (0, 1) or not r.out:
+        raise G.GitError(f"git {' '.join(args)} failed: {r.err[-200:]}")
+    return r.out.splitlines()[0].strip()
+
+
+def _replayed(tree: Path, rev: str, *how: str) -> list[str]:
+    """What git lists of each commit that a rebase onto ``rev`` replays, the oldest first."""
+    commits = _git(tree, "rev-list", "--reverse", "--no-merges", f"{rev}..HEAD").out
+    each = ("diff-tree", "--stdin", "--root", "--no-commit-id", "-r", *how)
+    return _words(_git(tree, *each, z=True, input=f"{commits}\n".encode())) if commits else []
+
+
+def _words(r: G.GitResult) -> list[str]:
+    return [_name(w) for w in (r.out_bytes or b"").split(b"\0") if w]
+
+
+def _moved(words: list[str]) -> list[tuple[str, str]]:
+    """The folders that git's list of renames may lead from and to, each level that fits. More than git
+    itself follows: it asks for the whole folder to be gone."""
+    found = []
+    for old, new in zip(words[1::3], words[2::3], strict=True):
+        a, b, fits = Path(old).parent, Path(new).parent, True
+        while a.name and fits:
+            pair = (f"{a}/", "" if b == Path() else f"{b}/")
+            if pair not in found:
+                found.append(pair)
+            fits = a.name == b.name
+            a, b = a.parent, b.parent
+    return found
+
+
+def _in_turn(ours: list[tuple[str, str]], theirs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The renames of both sides in every order git may apply them: each of ``ours``, a commit's own, is
+    merged with all of ``theirs``."""
+    return [*theirs, *(m for own in ours for m in (own, *theirs))]
+
+
+def _followed(paths: set[str], moved: list[tuple[str, str]]) -> set[str]:
+    """``paths`` and where each goes when git lets it follow the folders that ``moved``, in turn."""
+    for old, new in moved:
+        paths = paths | {new + p[len(old) :] for p in paths if p.startswith(old)}
+    return paths
+
+
+def written(tree: Path, rev: str, *, rebase: bool = False) -> tuple[set[str], str]:
+    """The paths that merging ``rev`` into ``tree`` writes, and the commit or tree that says what is put
+    there: what git's own trial merge has that HEAD has not. Only the trial knows for sure that a file
+    follows its renamed folder, or that an old file this side stopped tracking is not brought back.
+    Without it, every path that either side wrote counts, and every folder it may have followed. So it
+    does for a ``rebase``, which first puts all of ``rev`` into the tree, then each commit of this side,
+    one that a later commit takes back included."""
+    there, renames = "--diff-filter=d", ("--name-status", "-M", "--diff-filter=R")
+    theirs, ours = f"HEAD...{rev}", f"{rev}...HEAD"
+    result = _trial(tree, rev)
+    if result and not rebase:
+        return _diff(tree, there, "HEAD", result), result
+    moved = _moved(_words(_git(tree, "diff", *renames, theirs, z=True)))
+    if not rebase:
+        paths = _diff(tree, there, theirs) | _diff(tree, there, ours)
+        return _followed(
+            paths, _in_turn(_moved(_words(_git(tree, "diff", *renames, ours, z=True))), moved)
+        ), rev
+    paths = set(_replayed(tree, rev, "--name-only", "--no-renames", there))
+    paths |= _diff(tree, there, "HEAD", rev) | (
+        _diff(tree, there, "HEAD", result) if result else set()
+    )
+    return _followed(paths, _in_turn(_moved(_replayed(tree, rev, *renames)), moved)), result or rev
+
+
+def _settled(tree: Path, rev: str) -> dict[str, Blob]:
+    """What a rebase onto ``rev`` puts in the tree and no replayed commit touches again: neither its path
+    nor a folder that a rename of one of them, or of ``rev``, leaves or leads into: it takes files along
+    and brings others."""
+    renames = ("--name-status", "-M", "--diff-filter=R")
+    theirs = _moved(_words(_git(tree, "diff", *renames, f"HEAD...{rev}", z=True)))
+    moved = _in_turn(_moved(_replayed(tree, rev, *renames)), theirs)
+    touched = _followed(set(_replayed(tree, rev, "--name-only", "--no-renames")), moved)
+    folders = tuple(folder for pair in moved for folder in pair)
+    return {
+        p: blob
+        for p, blob in _commit(tree, rev).items()
+        if p not in touched and not p.startswith(folders)
+    }
+
+
+def lost_to(tree: Path, rev: str, *, rebase: bool = False) -> list[str]:
+    """The files of ``tree`` that git does not track and that merging ``rev`` in would replace. One that
+    says what is put there for good loses nothing. Raises `GitError` or `OSError` when that cannot be
+    told."""
+    paths, result = written(tree, rev, rebase=rebase)
+    found = _in_the_way(tree, paths)
+    found = found - set(_index(tree)) if found else found
+    if not found:
+        return []
+    there = _settled(tree, rev) if rebase else _commit(tree, result)
+    return sorted(
+        p for p in found if p not in there or _on_disk(tree / p, tree, p, store=False) != there[p]
+    )
+
+
+def _ignored(tree: Path, files: list[str]) -> list[str]:
+    """Those of ``files`` that git ignores; over any other untracked file git itself refuses to merge."""
+    asked = b"".join(f.encode("utf-8", "surrogateescape") + b"\0" for f in files)
+    r = G.run(tree, "check-ignore", "-z", "--stdin", z=True, input=asked)
+    if r.code not in (0, 1):  # 1 is "none of them"
+        raise G.GitError(f"git check-ignore failed: {r.err[-200:]}")
+    said = {_name(f) for f in (r.out_bytes or b"").split(b"\0")}
+    return [f for f in files if f in said]
+
+
+def named(files: list[str]) -> str:
+    """``files`` as a refusal names them."""
+    more = f" and {len(files) - NAMED} more" if len(files) > NAMED else ""
+    return ", ".join(files[:NAMED]) + more
+
+
+def refusal(tree: Path, source: str) -> G.GitResult | None:
+    """Why ``source`` is not merged into ``tree``, before git is started; None when nothing is lost."""
+    try:
+        files = lost_to(tree, source)
+        files = _ignored(tree, files) if files else files
+    except (G.GitError, OSError) as exc:
+        why = f"could not tell which local files of {tree} the merge would replace: {exc}"
+        return G.GitResult(GIT_REFUSED, "", why, attempted=False)
+    if not files:
+        return None
+    why = (
+        f"not merged: {source} has something else where {tree} has {named(files)}, which git ignores "
+        "there and would replace without a word. Nothing was touched, and ddflow moves and deletes "
+        "nothing there: move or rename what you want to keep, then merge again"
+    )
+    return G.GitResult(GIT_REFUSED, "", why, attempted=False)

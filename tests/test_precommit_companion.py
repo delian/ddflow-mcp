@@ -20,6 +20,7 @@ from helpers import git_quiet as _git
 from ddflow.api import operations as OPS
 from ddflow.services import companions as C
 from ddflow.services import precommit as PC
+from ddflow.services.enforce.precommit import UnreadableYaml, read_precommit_yaml
 
 REFUSED = 3
 
@@ -545,3 +546,64 @@ def test_a_temp_file_that_cannot_be_removed_does_not_undo_the_answer(mixed, monk
     monkeypatch.setattr(Path, "unlink", stuck)
     out = OPS.precommit(mixed, where=mixed, write=True)
     assert out.exit == 0 and (mixed / ".pre-commit-config.yaml").is_file()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("---\n---\nrepos: []\n", UnreadableYaml, id="second-document-marker"),
+        pytest.param("x: {a:}\n", {"x": {"a": None}}, id="empty-flow-mapping-value"),
+        pytest.param("x: [a: b]\n", {"x": [{"a": "b"}]}, id="mapping-in-flow-sequence"),
+        pytest.param(
+            "x: {a:[1], b:{c: d}}\n",
+            {"x": {"a": ["1"], "b": {"c": "d"}}},
+            id="compact-nested-flow-values",
+        ),
+        pytest.param("---\n# comment\n...\n", None, id="explicitly-delimited-empty-document"),
+        pytest.param("a: 1\n...\n...\n", {"a": "1"}, id="repeated-document-end-markers"),
+        pytest.param(
+            "x: >\n  a\n\n    b\n\n    c\n\n  d\n",
+            {"x": "a\n\n  b\n\n  c\n\nd\n"},
+            id="folded-blanks-beside-indentation",
+        ),
+    ],
+)
+def test_yaml_reader_matches_pyyaml_structure_on_edge_forms(text, expected):
+    """Bug B-precommit-config-reader-four-forms: PyYAML 6 structure; scalars stay strings."""
+    if expected is UnreadableYaml:
+        with pytest.raises(UnreadableYaml):
+            read_precommit_yaml(text)
+        return
+    assert read_precommit_yaml(text) == expected
+
+
+def test_an_indented_document_end_marker_is_a_nested_plain_scalar():
+    """Bug B5c95a55ca4's exact repro: only column 0 makes `...` a document marker."""
+    assert read_precommit_yaml("a:\n ...\n") == {"a": "..."}
+
+
+def test_an_indented_document_end_marker_continues_a_folded_plain_scalar():
+    """An indented `...` is part of an entry's folded value, not a marker to drop."""
+    assert read_precommit_yaml("entry: ddflow hooks check-commit\n ...\n") == {
+        "entry": "ddflow hooks check-commit ..."
+    }
+
+
+def test_an_indented_document_start_marker_continues_a_folded_plain_scalar():
+    """The same column-0 rule applies to `---`, the sibling document marker."""
+    assert read_precommit_yaml("entry: ddflow hooks check-commit\n ---\n") == {
+        "entry": "ddflow hooks check-commit ---"
+    }
+
+
+def test_column_zero_document_markers_keep_their_yaml_meaning():
+    """Inputs already accepted by the reader retain their document-boundary behavior."""
+    assert read_precommit_yaml("---\na: 1\n...\n...\n") == {"a": "1"}
+    with pytest.raises(UnreadableYaml, match="more than one YAML document"):
+        read_precommit_yaml("a: 1\n---\nrepos: []\n")
+
+
+def test_an_indented_end_marker_after_the_document_end_is_rejected():
+    """After a real end marker, an indented `...` is content, not another marker."""
+    with pytest.raises(UnreadableYaml, match="more than one YAML document"):
+        read_precommit_yaml("a: 1\n...\n ...\n")

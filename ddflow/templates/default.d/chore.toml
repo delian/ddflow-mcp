@@ -1,0 +1,4 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[chore]
+globs = [".ddflow/rules/**", ".mailmap", "DDFLOW.md", "docs/ddflow/decisions/**", "docs/ddflow/QUEUE.md", "docs/ddflow/LESSONS.md", "docs/ddflow/LESSONS-SUMMARY.md"]
+skip_gates = ["research", "rules", "implement", "rubber_duck", "critic", "verify", "standards", "ci", "unit_tests", "bug_hunt", "dedupe"]

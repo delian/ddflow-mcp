@@ -68,6 +68,17 @@ def _digests(row: dict) -> str:
     return f" ({', '.join(kept)})" if kept else ""
 
 
+def decision_past(d: dict, corrections: list[dict] | None, fields: tuple) -> list[str]:
+    """What decision ``d`` said before it was recorded again in other words, the newest first, then
+    its `correction_lines`."""
+    out = []
+    for was in reversed(d.get("earlier") or []):
+        whose = f", decided by {was['decided_by']}" if was["decided_by"] else ""
+        out.append(f"\nUntil {was['until'][:19]} it said{whose}: {was['title']}")
+        out += [f"  {label}: {was[key]}" for label, key in fields if was.get(key)]
+    return out + correction_lines(corrections or [], bool(d.get("history")))
+
+
 def correction_lines(found: list[dict], history: bool) -> list[str]:
     """`show`'s corrected-field markers (REC-show-corrected-fields): per field its latest
     correction -- by whom, when, why -- or, with `history`, every correction in order. The old

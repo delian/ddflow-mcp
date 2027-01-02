@@ -1,0 +1,9 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[smoke]
+enabled = true
+budget_s = 60
+on_unavailable = "unavailable"
+probe = true
+ruff_command = "ruff"
+bandit_command = "bandit -q -ll"
+test_command = "python -m pytest -q -x"

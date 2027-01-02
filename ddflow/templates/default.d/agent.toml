@@ -1,0 +1,22 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[agent]
+id = ""
+reviewer_family_must_differ = true
+reviewer_independence = "model"
+families = {qwen = "alibaba", claude = "anthropic", gpt = "openai", o1 = "openai", o3 = "openai", codex = "openai", gemini = "google", gemma = "google", llama = "meta", mistral = "mistral", mixtral = "mistral", devstral = "mistral", magistral = "mistral", deepseek = "deepseek", grok = "xai", phi = "microsoft", command = "cohere", yi- = "01ai", glm = "zhipu", nemotron = "nvidia", granite = "ibm", kimi = "moonshot", minimax = "minimax", ernie = "baidu", smollm2 = "huggingface", gpt-j = "eleutherai", gpt-neo = "eleutherai", gpt-neox = "eleutherai", pythia = "eleutherai"}
+family = ""
+routers = {fusion = [], hydrafusion = [], auto = []}
+roles = {operator = ["*"], bot = ["read", "claim", "note", "start_lane", "approve_marked"], agent = ["read", "claim", "note"], observer = ["read"]}
+actors = {}
+default_role = "agent"
+operator_role = "operator"
+ask_ttl_s = 86400
+ask_wait_s = 90
+ask_code_length = 8
+token_ttl_h = 168
+token_max_ttl_h = 720
+pair_ttl_s = 300
+pair_code_length = 10
+pair_max_attempts = 5
+capability_verbs = {read = ["help", "brief", "next", "status", "show", "board", "progress", "history", "list", "search", "recall", "similar", "gate status", "gate list", "decision list", "decision show", "decision search", "decision applicable", "rule list", "rule show", "rule search", "lesson search", "memory list", "version show", "flow show", "job list"], claim = ["claim", "heartbeat", "release", "wait", "gate record", "gate run", "merge", "complete"], note = ["session note", "session message", "bug found"], start_lane = [], approve_marked = []}
+require_operator_token = false

@@ -84,10 +84,10 @@ def _note_landed(
     # (a module-level import is a cycle; a deferred `import` statement is a ratchet breach).
     CM = importlib.import_module(".completion", package=__package__)
 
-    # The holder's own model, standing in for the author's (`complete` judges reviewer
-    # independence against it); whoever completes may not be the holder, so the advice says to
-    # pass `--model`.
-    model = open_session_model(state, rec.holder)
+    # The author named for the item (`merge`/`complete --model`), else the holder's own model
+    # standing in for it (`complete` judges reviewer independence against the author); whoever
+    # completes may not be the holder, so the advice says to pass `--model`.
+    model = it.author_model or open_session_model(state, rec.holder)
     v = CM.verdict(state, cfg, it.id, repo=repo, model=model, cache=cache)
     head = f"merged to the base ({sha[:9]}, merge gate passed); nothing left to salvage. "
     if v.may_complete:

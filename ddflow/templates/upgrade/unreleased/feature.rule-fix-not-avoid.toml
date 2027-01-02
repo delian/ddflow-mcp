@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "rule-fix-not-avoid"
+why = "Agents made failures go away with a retry, a longer timeout or fewer workers instead of fixing them. The operator asked for the opposite as a default rule in every project."
+effect = "The rules block in the agent files and `ddflow help workflow` now say: fix the cause, don't avoid it; a workaround needs its cause filed as a bug first. Nothing is refused by it. An adopted project gets the new block with `ddflow adopt --refresh-docs`."
+impact = "additive"

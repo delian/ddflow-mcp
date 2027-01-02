@@ -9,9 +9,8 @@ from typing import Any
 
 from ....core import outcome as O
 from ....core.events import parse_changelog
-from ....core.model import fold
+from ....core.model import DONE
 from ....services import completion as CM
-from ....services import gate_accept as GA
 from ....services import leases as L
 from ....services import ledger as LG
 from ....services import phase_release as PR
@@ -20,6 +19,7 @@ from ....services import umbrella as UM
 from ....services.export import refresh as RF
 from ....services.gates import skip_followup as SF
 from ....services.lanes.chain_writes import record_terminal
+from ....services.logview import log_view, view_state
 from ..._base import _load_fresh
 from ...bug_reopen import refile_reported
 from ...report import keep_report
@@ -27,7 +27,7 @@ from ...schedule_tick import lazy as _schedule_tick
 from .._common import _chore_base, _chore_event, _require
 from ..author import (
     _author_event_identity,
-    _author_model,
+    _item_author,
     _recorded_identity,
     _remember_declared_model,
 )
@@ -35,29 +35,34 @@ from ..heartbeat import _commit_events, _inbox, _waiters
 from ..merge_pins import landed_unapproved
 from ..planning import plan_for
 from .approval import (
-    _ask_hint,
     _auto_complete_unavailable,
     _only_unavailable,
     _override_by_approval,
     _person_force,
     _spend_deferred,
 )
-from .checks import _failed_review, _na_map, _phase_suite, _refuted_extra, _umbrella_children
-from .closing import _close_arg_refusal, _close_bugs, _phase_end_self_assessment
+from .checks import (
+    _closing_tail,
+    _failed_review,
+    _held_refusal,
+    _na_map,
+    _others_lease,
+    _phase_suite,
+    _preview_regression_closure,
+    _refuted_extra,
+    _umbrella_children,
+)
+from .closing import (
+    _already_completed,
+    _close_arg_refusal,
+    _close_bugs,
+    _finish_cut_off,
+    _phase_end_self_assessment,
+    _record_lock,
+    _repeat_completion,
+)
 from .dispose import _dispose
 from .sha import _invalid_sha_outcome, _validated_completion_sha
-
-
-def _closing_tail(hard: bool, agent: str, it, gates: list[str], cfg=None) -> str:
-    """The close after the blockers: what lifts them. `gate_accept.person_only` names the route
-    for a person-only baseline-red partial ("Do NOT request an approval: ... `ddflow approve`"),
-    so the agent `_ask_hint` tail ("ask the operator to override these in chat") is dropped when
-    one of the unmet gates is that one (B-complete-refusal-contradicts-approval-advice)."""
-    if hard:
-        return "--force does not lift the review-gate blocker above."
-    if any(GA.person_only(it, g, cfg) for g in gates):
-        return "--force overrides, and the override is recorded."
-    return "--force overrides, and the override is recorded." + _ask_hint(agent)
 
 
 def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.Outcome:
@@ -102,7 +107,8 @@ def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.
     return O.failed("item.checked", "\n".join(lines), **data)
 
 
-def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion facet; the verdict is one story
+@log_view()  # one load, also for a caller that is no command
+def complete(  # noqa: PLR0911, PLR0912, PLR0913, C901 -- one keyword per completion facet; the verdict is one story
     repo: Path,
     item: str,
     *,
@@ -124,8 +130,9 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     ``check`` (B7372065218): a read-only preview of the same verdict a completion would
     judge. It writes nothing and never completes: it prints the unmet conditions, the
     approvals a person would have to give, and which standing policy would grant the
-    override. Exit 0 = nothing unmet, 1 = unmet conditions, 2 = could not run. The lone
-    `--regression-test` blocker is left in place (a check closes no bug).
+    override. Exit 0 = nothing unmet, 1 = unmet conditions, 2 = could not run. A named
+    `--regression-test` lifts only the open-bug blocker in the preview too; the proof and
+    closure still happen only at a real completion.
 
     ``approval`` (RA-consume-sites-3): an agent may not use `--force`, but it may spend an
     operator's approval of exactly these unmet conditions (`--approval request` files the
@@ -169,11 +176,18 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
         if check:
             return O.nothing("item.checked", refusal.reason, check_only=True, id=item)
         return refusal
+    # As `merge` (Bddda807b51): completing releases the lease, here the holder's own work
+    # (B-complete-no-holder-check). `--check` reads on, and names it among what stands.
+    held = _others_lease(log, cfg, item, agent)
+    if held and not check:
+        return O.refused("item.completed", _held_refusal(item, held), id=item)
     umbrella = _umbrella_children(st, it)
     closed: list[str] = []
     tests = [regression_test] if isinstance(regression_test, str) else list(regression_test)
     closing = [t for t in tests if t.strip()] or [lint_exempt.strip()] * bool(lint_exempt.strip())
     pending = CM.open_bugs_of(st, item, cfg)
+    if it.state == DONE and not check:
+        return _repeat_completion(repo, log, cfg, item, agent, pending, closing)
     bad = _close_arg_refusal(
         repo, item, closing, pending, tests, lint_exempt, regression_test, st=st, cfg=cfg
     )
@@ -188,7 +202,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     # The author is whoever completes; the model it declared at `session start` is its
     # model unless it says otherwise here (B7a5c63e3d2). Both surfaces arrive here, so
     # CLI and MCP default alike -- MCP's `clientInfo` names the harness, not a model.
-    model, model_source = _author_model(st, log.agent_id, model, cfg)
+    model, model_source = _item_author(st, it, log.agent_id, model, cfg)
     recorded, family_only = _recorded_identity(model, model_source, cfg)
     # ONE builder for both outlets -- the caller-facing `base` dict and the durable
     # event spread the SAME dict, so the two cannot drift apart (they once re-derived
@@ -213,7 +227,10 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     hard = _failed_review(repo, cfg, st, item, v, umbrella)
     hard += CM._own_branch_unmerged(st, cfg, it, repo)
     if check:
-        return _check_report(item, v, hard, it, agent, cfg)
+        _preview_regression_closure(v, tests)
+        return _check_report(
+            item, v, hard + [_held_refusal(item, held)] * bool(held), it, agent, cfg
+        )
     if closing:
         # The one blocker the flag is about to clear; every other one still stands.
         v.blockers = [b for b in v.blockers if not b.startswith(CM.OPEN_BUG_BLOCKER)]
@@ -240,10 +257,10 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
         log, cfg, item, v, hard, force, approval, agent, base, spend=not later
     )
     if denied is not None:
-        _remember_declared_model(st, log, cfg, model, model_source)
+        _remember_declared_model(it, log, model, model_source)
         return denied
     if hard and force:
-        _remember_declared_model(st, log, cfg, model, model_source)
+        _remember_declared_model(it, log, model, model_source)
         return O.refused(
             "item.completed",
             f"cannot complete {item}, and --force does not lift this:\n"
@@ -253,7 +270,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
         )
     force, stamp = _auto_complete_unavailable(log, cfg, it, v, hard, approval, agent, force, stamp)
     if not v.may_complete and not force:
-        _remember_declared_model(st, log, cfg, model, model_source)
+        _remember_declared_model(it, log, model, model_source)
         return O.refused(
             "item.completed",
             f"cannot complete {item} — {len(v.blockers)} unmet condition(s):\n"
@@ -272,7 +289,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
 
         failed = _close_bugs(repo, item, pending, closed, tests, mutation, lint_exempt, agent)
         if failed is not None:
-            _remember_declared_model(st, log, cfg, model, model_source)
+            _remember_declared_model(it, log, model, model_source)
             return failed
         base["bugs_closed"] = closed
         # validated above; the bugs closed, so the approval is spent now
@@ -282,7 +299,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
             else (stamp, None)
         )
         if denied is not None:
-            _remember_declared_model(st, log, cfg, model, model_source)
+            _remember_declared_model(it, log, model, model_source)
             return denied
     # BEFORE the completion event: a crash between the two leaves the reports with tasks
     # of their own and the item still completable, never stranded on a done task.
@@ -290,42 +307,56 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     refiled = refile_reported(log, cfg, item, CM.reported_against(st, item, cfg))
     waiting = _waiters(repo, item)  # before the release: see `release`
 
-    record_terminal(
-        log,
-        "item.completed",
-        item,
-        {
-            "ledger": LG.git_facts(repo, sha, it),
-            "sha": sha,
-            "kind": it.kind,
-            "forced": forced,
-            "overridden": v.blockers if force else [],
-            **who,
-            **stamp,
-            # Optional: gates only the scheduled whole-suite run settles; not `forced`.
-            **CM.deferred_fields(v),
-            # Optional, like `changelog`: the sub-tasks a settled umbrella completed with.
-            **({"umbrella": umbrella} if umbrella else {}),
-            # Optional (B-complete-requires-model-even-when-recorded): the author model
-            # this judged against, and where it came from. The flag path has no session
-            # record to carry the id, so the event names both for any known source. A
-            # family-only author ([agent].family, a bare family after --model) records
-            # `author_family` instead: the family only, never a model id (DX-author-family).
-            **author_identity,
-            # Optional (D-export (4)): an absent key is the old shape, so an older ddflow
-            # folds this event exactly as before.
-            **({"changelog": entry} if entry else {}),
-            **_chore_event(v, st, cfg, it, repo),
-            # Optional, additive (no new event kind): the gates the ACTUAL diff excused,
-            # {gate: why}, so a required gate that did not run is accounted for on the
-            # durable record (B-na-required-gate). Absent = none excused.
-            **({"not_applicable": _na_map(v.na_evidence)} if v.na_evidence else {}),
-        },
-        chain_ledger=cfg.lanes.chain_ledger,
-    )
-    L.release(log, item, note="completed")
-    SF.settle_completed(log, st, cfg, item)
-    said = keep_report(repo, item, agent=agent)
+    # Built before the locks: it asks git, and every other writer would wait for it.
+    done = {
+        "ledger": LG.git_facts(repo, sha, it),
+        "sha": sha,
+        "kind": it.kind,
+        "forced": forced,
+        "overridden": v.blockers if force else [],
+        **who,
+        **stamp,
+        # Optional: gates only the scheduled whole-suite run settles; not `forced`.
+        **CM.deferred_fields(v),
+        # Optional, like `changelog`: the sub-tasks a settled umbrella completed with.
+        **({"umbrella": umbrella} if umbrella else {}),
+        # Optional (B-complete-requires-model-even-when-recorded): the author model
+        # this judged against, and where it came from. The flag path has no session
+        # record to carry the id, so the event names both for any known source. A
+        # family-only author ([agent].family, a bare family after --model) records
+        # `author_family` instead: the family only, never a model id (DX-author-family).
+        **author_identity,
+        # Optional (D-export (4)): an absent key is the old shape, so an older ddflow
+        # folds this event exactly as before.
+        **({"changelog": entry} if entry else {}),
+        **_chore_event(v, st, cfg, it, repo),
+        # Optional, additive (no new event kind): the gates the ACTUAL diff excused,
+        # {gate: why}, so a required gate that did not run is accounted for on the
+        # durable record (B-na-required-gate). Absent = none excused.
+        **({"not_applicable": _na_map(v.na_evidence)} if v.na_evidence else {}),
+    }
+    # Two calls at once must not both record: the state is read again under the item's lock.
+    with _record_lock(repo, item):
+        now = view_state(log).items[item]
+        if now.state == DONE:
+            _finish_cut_off(repo, log, cfg, item, agent)
+            return _already_completed(now, pending, closing)
+        # The holder is asked again under the append lock, with the record: a claim made while
+        # this completion was judged must not be released by it (B-complete-no-holder-check).
+        with log.transaction():
+            if held := _others_lease(log, cfg, item, agent):
+                _remember_declared_model(it, log, model, model_source)
+                return O.refused("item.completed", _held_refusal(item, held), id=item)
+            record_terminal(
+                log,
+                "item.completed",
+                item,
+                done,
+                chain_ledger=cfg.lanes.chain_ledger,
+            )
+        L.release(log, item, note="completed")
+        SF.settle_completed(log, st, cfg, item)
+        said = keep_report(repo, item, agent=agent)
     extra: dict[str, Any] = {"bugs_refiled": refiled}
     if said:
         # AM-final-report-note: "a crashed agent with no report records nothing and says
@@ -337,7 +368,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     # The item is complete and released by now: a report that cannot be built must
     # never make that look like a failed completion.
     try:
-        after = fold(log.read_all(), strict=False)
+        after = view_state(log)
         # What `next` would offer now, not the bare queue: the block names it as "Next".
         progress = PL.report(
             after,
@@ -373,7 +404,7 @@ def _complete_umbrellas_above(repo: Path, log, cfg, item: str, agent: str) -> di
     there. ``{"umbrellas_completed": [...]}``, plus ``umbrella_refused`` with the reason
     when that umbrella's own completion was refused (an open bug it was filed to fix):
     the caller's success must not hide an umbrella left open."""
-    st = fold(log.read_all(), strict=False)
+    st = view_state(log)
     parents = st.ancestors(item)
     if not parents or not _umbrella_children(st, parents[0]):
         return {"umbrellas_completed": [], "umbrella_refused": {}}
