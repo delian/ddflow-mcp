@@ -205,7 +205,7 @@ def test_the_halves_replies_keep_every_finding(monkeypatch):
         "s",
         [_two_hunks("HALF-A", "HALF-B")],
         [("", "TRUNCATED: x")],
-        lambda d, i: d,
+        lambda d, i, piece: d,
         0.0,
     )
     findings, on_contract = R.parse(out[0][0])
@@ -240,7 +240,7 @@ def test_halves_never_lose_a_file(monkeypatch):
 
     monkeypatch.setattr(R, "_race", race)
     out = R._retry_truncated(
-        Reviewer(name="r"), "s", [chunk], [("", "TRUNCATED: x")], lambda d, i: d, 0.0
+        Reviewer(name="r"), "s", [chunk], [("", "TRUNCATED: x")], lambda d, i, piece: d, 0.0
     )
     assert len(seen) > 1, "the chunk was retried whole, not in halves"
     for marker in ("diff --git a/big.bin", "HALF-A", "HALF-B"):
@@ -285,7 +285,7 @@ def test_a_headerless_chunk_is_not_resent_whole(monkeypatch):
 
     monkeypatch.setattr(R, "_race", race)
     out = R._retry_truncated(
-        Reviewer(name="r"), "s", [chunk], [("", "TRUNCATED: x")], lambda d, i: d, 0.0
+        Reviewer(name="r"), "s", [chunk], [("", "TRUNCATED: x")], lambda d, i, piece: d, 0.0
     )
     # B-review-retry-exceeds-request-cut-and-truncates-2026-12-09: a chunk that cannot be
     # halved is not resent unchanged; it stays unreviewed and says so
