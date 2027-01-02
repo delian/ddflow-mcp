@@ -1,0 +1,2 @@
+bytes = 2623
+reason = "the import graph keeps each file its imports by source digest"

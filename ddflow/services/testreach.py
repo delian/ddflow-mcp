@@ -20,12 +20,18 @@ A hub is a module imported by at least ``hub_importers`` distinct files of the r
 from __future__ import annotations
 
 import ast
+import json
 from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from ..core.digest import content_digest
 from ..core.gcpause import paused
+from ..infra.tomlcfg import atomic_write
+
+#: Where `build` keeps what each file imports, in the checkout's git-ignored local layer.
+GRAPH_CACHE = Path(".ddflow") / "local" / "cache" / "test-reach.json"
 
 
 def read_text_or_empty(path: Path) -> str:
@@ -176,6 +182,54 @@ def _bare(name: str, importer: str, homes: dict[tuple[str, str], str]) -> str:
     return ""
 
 
+class _Facts:
+    """What each file imports and takes from the facades, kept by the digest of its source: an
+    unchanged file is not parsed again. The kept entries hold for this module's own code and
+    this set of facades only; a checkout with no local layer keeps nothing and gets none made."""
+
+    def __init__(self, tree: Path, facades: set[str]) -> None:
+        self.facades = facades
+        local = tree / GRAPH_CACHE.parts[0] / GRAPH_CACHE.parts[1]
+        self.file = tree / GRAPH_CACHE if local.is_dir() else None
+        self.fresh: dict[str, list] = {}
+        self.held: dict[str, list] = {}
+        if self.file is None:
+            self.key = ""
+            return
+        code = read_text_or_empty(Path(__file__))
+        self.key = content_digest("\0".join((code, *sorted(facades))))
+        try:
+            raw = json.loads(self.file.read_text(encoding="utf-8"))
+            self.held = dict(raw["entries"]) if raw["key"] == self.key else {}
+        except (OSError, ValueError, TypeError, KeyError):
+            self.held = {}
+
+    def of(self, path: str, source: str) -> tuple[set[str], dict[str, set[str]]]:
+        """(imports, facade uses) of ``path``; raises what `ast.parse` raises."""
+        key = content_digest(f"{path}\0{source}")
+        if kept := self.held.get(key):
+            try:
+                found, used = set(kept[0]), {f: set(n) for f, n in kept[1].items()}
+            except (TypeError, IndexError, KeyError, AttributeError):
+                pass  # a damaged entry costs one parse
+            else:
+                self.fresh[key] = kept
+                return found, used
+        parsed = ast.parse(source)
+        found, used = _imports(path, parsed), facade_uses(path, parsed, self.facades)
+        self.fresh[key] = [sorted(found), {f: sorted(n) for f, n in used.items()}]
+        return found, used
+
+    def keep(self) -> None:
+        if self.file is None or self.fresh == self.held:
+            return
+        try:
+            self.file.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(self.file, json.dumps({"key": self.key, "entries": self.fresh}))
+        except OSError:
+            pass  # a cache that cannot be written costs one parse next time
+
+
 @dataclass
 class Graph:
     """Module -> the files importing it, over the repository's own modules."""
@@ -204,21 +258,25 @@ def build(tree: Path, py: list[str], changed: list[str]) -> Graph:
     g = Graph(names=set(known) | gone)
     homes = _bare_homes(py)
     facades = {m for m, p in known.items() if p.endswith("__init__.py")}
+    facts = _Facts(tree, facades)
     with paused():  # thousands of trees, none kept past its own turn (B8f77e6375f)
         for p in py:
             try:
-                parsed = ast.parse((tree / p).read_text(encoding="utf-8", errors="replace"))
+                source = (tree / p).read_text(encoding="utf-8", errors="replace")
+                found, used = facts.of(p, source)
             except (OSError, SyntaxError, ValueError):
                 g.unparsed.append(p)
                 continue
-            for n in _imports(p, parsed):
+            for n in found:
                 mod = _bare(n, p, homes) or resolve(n, g.names)
                 if mod and known.get(mod) != p:
                     g.importers.setdefault(mod, set()).add(p)
-            if p.endswith("__init__.py"):
+            if p.endswith("__init__.py"):  # few, and what they re-export depends on the names
+                parsed = ast.parse(source)
                 g.exports[module_name(p)] = reexports(p, parsed, lambda n: resolve(n, g.names))
-            if used := facade_uses(p, parsed, facades):
+            if used:
                 g.uses[p] = used
+    facts.keep()
     return g
 
 

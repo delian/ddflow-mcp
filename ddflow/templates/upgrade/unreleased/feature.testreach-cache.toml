@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "testreach-cache"
+why = "Selecting tests parsed every Python file of the project on every run (TEST-robust-under-load)."
+effect = "What each file imports is kept in `.ddflow/local/cache/test-reach.json`, by the digest of its source; the selection is the same, and later runs parse only what changed."
+impact = "additive"
