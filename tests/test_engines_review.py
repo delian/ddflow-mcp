@@ -5,7 +5,10 @@ from __future__ import annotations
 import contextlib
 import gc
 import os
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -213,8 +216,24 @@ def _left_open(run):
             gc.enable()
 
 
+def _in_a_process_of_its_own(check, *args: str) -> None:
+    """Run the function ``check`` of this module in a fresh interpreter. A test worker has threads
+    that open and close files meanwhile, and each would count, or take the number just freed."""
+    code = f"import sys, {__name__} as t; t.{check.__name__}(*sys.argv[1:])"
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+    ran = subprocess.run(
+        [sys.executable, "-c", code, *args], env=env, capture_output=True, text=True
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+
+
 @needs_procfs
 def test_only_a_descriptor_left_open_counts_as_a_leak(tmp_path):
+    _in_a_process_of_its_own(check_what_counts_as_a_leak, str(tmp_path))
+
+
+def check_what_counts_as_a_leak(folder: str) -> None:
+    tmp_path = Path(folder)
     old = (tmp_path / "old").open("w")
     kept, collecting = [], gc.isenabled()
     assert not _left_open((tmp_path / "old").unlink)
@@ -224,10 +243,8 @@ def test_only_a_descriptor_left_open_counts_as_a_leak(tmp_path):
     assert _left_open(lambda: kept.append((tmp_path / "new").open("w")))
 
     def leak_into_the_freed_number():
-        number = kept[0].fileno()
-        kept.pop().close()
-        kept.append((tmp_path / "newer").open("w"))
-        assert kept[0].fileno() == number
+        with (tmp_path / "newer").open("w") as newer:
+            os.dup2(newer.fileno(), kept[0].fileno())  # closes what had the number
 
     assert _left_open(leak_into_the_freed_number)
     kept.pop().close()
@@ -235,7 +252,10 @@ def test_only_a_descriptor_left_open_counts_as_a_leak(tmp_path):
 
 @needs_procfs
 def test_a_failed_spawn_leaks_no_descriptor():
+    _in_a_process_of_its_own(check_a_failed_spawn)
 
+
+def check_a_failed_spawn() -> None:
     def spawns():
         probe.run(
             probe.parse([["definitely-not-installed-xyz", "--version"]]), probe_id="x", now="d"
