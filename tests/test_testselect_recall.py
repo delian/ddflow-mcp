@@ -208,7 +208,8 @@ def _checkout(sha: str):
     else:  # a first write, or one after a write cut short: nothing of another commit stays
         for old in raw.iterdir():
             if old.name != ".ddflow":
-                shutil.rmtree(old) if old.is_dir() else old.unlink()
+                real = old.is_dir() and not old.is_symlink()
+                shutil.rmtree(old) if real else old.unlink()
         changed = sorted(want)
     _HELD[1] = ""  # a write cut short leaves no commit to start from: everything is written
     for path in changed:  # a link is removed too, or the write would go through it
@@ -576,6 +577,9 @@ def test_the_replay_tree_follows_each_commit_exactly(tmp_path, monkeypatch) -> N
     (tmp_path / "d").rmdir()
     (tmp_path / "d").write_text("a file where a folder was\n")
     (tmp_path / "link").symlink_to("a.py")
+    (tmp_path / "e").mkdir()
+    (tmp_path / "e" / "f.py").write_text("in a folder\n")
+    (tmp_path / "folder").symlink_to("e")
     g("add", "-A")
     g("commit", "-qm", "two")
     second = g("rev-parse", "HEAD")
@@ -596,7 +600,9 @@ def test_the_replay_tree_follows_each_commit_exactly(tmp_path, monkeypatch) -> N
                     for p in on_disk
                     if p.is_symlink() or p.is_file()
                 }
-                assert ".ddflow/log" in listed
+                assert ".ddflow/log" in listed and not (raw / ".ddflow" / "log").exists()
                 want = {p: g("show", f"{sha}:{p}") for p in listed if p[0] != "."}
-                assert held == {p: t if p == "link" else t + "\n" for p, t in want.items()}
+                assert held == {
+                    p: t if p in ("link", "folder") else t + "\n" for p, t in want.items()
+                }
                 assert not [p for p in on_disk if p.is_dir() and not any(p.iterdir())]
