@@ -63,7 +63,6 @@
 "tests/test_suitelock_lease_tick.py" = 1
 "tests/test_swarm_remote.py" = 2
 "tests/test_testscope_reads.py" = 1
-"tests/test_testselect_recall.py" = 1
 "tests/test_upgrade_on_start.py" = 1
 "tests/test_view_search.py" = 1
 "tests/test_wait.py" = 4

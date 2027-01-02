@@ -9,10 +9,13 @@ test, or a test the change broke -- and the selection computed from the SOURCE c
 Two floors: nothing the earlier, unbounded selector found is lost, and the absolute recall
 stays high. A merge whose answer is the whole suite (a hub changed) has perfect recall.
 
-Bounded (`SCAN` merges, a few processes outside xdist, no network) and skipped when git history is
-not there: a shallow clone, a tarball, or `DDFLOW_SKIP_HISTORY_REPLAY=1`. An xdist worker replays
-in-process, stops between merges at `XDIST_REPLAY_BUDGET_S`, and then judges the losses of what it replayed
-but skips the average, which needs the whole window: no nested process pool competes with the outer xdist workers (Bd4807f7c0e).
+Bounded (`SCAN` merges, no network) and skipped when git history is not there: a shallow clone, a
+tarball, or `DDFLOW_SKIP_HISTORY_REPLAY=1`. Nothing else skips it. The window is cut into `PARTS`
+tests, which xdist spreads over its workers; the share of held tests is judged over all of them
+together, by the last one to end. Each runs in its own process (a pool of processes inside a
+worker hung, Bd4807f7c0e). One test for all of it had a time budget, and skipped when that ran out:
+a lost test stayed unseen (B-recall-replay-red-hidden-by-xdist-skip). A part that is too slow fails
+at the time limit of every test.
 """
 
 from __future__ import annotations
@@ -25,7 +28,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ProcessPoolExecutor
 from multiprocessing.util import Finalize
 from pathlib import Path
 
@@ -34,9 +36,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from helpers import git_proc, git_raw
 
-from ddflow.adapters import clock as AC
-from ddflow.adapters import env as AE
-from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.config import Config
 from ddflow.services import testidents as TI
 from ddflow.services import testscope as TSC
@@ -44,9 +43,7 @@ from ddflow.services import testselect as T
 
 ROOT = Path(__file__).resolve().parents[1]
 SCAN = 40  #: the newest merges looked at (`git log -n`: the bound); those with source and tests in them are replayed, about seven seconds each
-WORKERS = 4  #: processes replaying at once outside xdist
-XDIST_REPLAY_BUDGET_S = 240.0  #: below the existing 420 s per-test ceiling; checked between merges
-CLOCK = AC.DEFAULT
+PARTS = 4  #: tests the window is cut into: about 20 s each on a calm host
 #: Merges whose co-changed test the precise selection loses and that no route a test spells
 #: reaches: the earlier selector held it through ``ddflow.config`` (a hub of 100+ importers), by luck
 #: of an unrelated knob file changing alongside (B81e0e941df); a test that reads a template or a
@@ -320,135 +317,127 @@ def _one(sha: str) -> tuple[int, int, list[str], list[str]] | None:
     return None if rows is None else _replayed(sha, *rows)
 
 
-def _replay_results(shas: list[str]) -> tuple[list[tuple[str, tuple]], str]:
-    """(merge, what its replay gave) for each, the newest first, and why the rest was not replayed
-    ("" when all were): an xdist run stops at its budget."""
-    if not AE.DEFAULT.get("PYTEST_XDIST_WORKER"):
-        with ProcessPoolExecutor(max_workers=WORKERS) as pool:
-            return [
-                (s, r) for s, r in zip(shas, pool.map(_one, shas), strict=True) if r is not None
-            ], ""
-    started = CLOCK.monotonic()
-    results = []
-    for completed, sha in enumerate(shas):
-        elapsed = CLOCK.monotonic() - started
-        if completed and elapsed >= XDIST_REPLAY_BUDGET_S:
-            return results, (
-                f"xdist in-process history replay budget {XDIST_REPLAY_BUDGET_S:g}s "
-                f"exhausted after {elapsed:.1f}s and {completed}/{len(shas)} merges"
-            )
-        result = _one(sha)
-        if result is not None:
-            results.append((sha, result))
-    return results, ""
+def _part(shas: list[str], part: int) -> list[str]:
+    """The merges of ``part``: every merge is in one of the `PARTS`."""
+    size = -(-len(shas) // PARTS)
+    return shas[part * size : (part + 1) * size]
 
 
-def test_the_selection_holds_the_tests_recent_merges_changed_with_their_source():
-    """A lost test is a failure whatever part of the window was replayed, so it is judged before
-    anything is skipped: a replay that ran out of time hid one (B-recall-replay-red-hidden-by-xdist-skip).
-    Only the average needs the whole window."""
-    shas = _merges()
-    assert len(shas) <= SCAN, f"{len(shas)} merges replayed, the bound is {SCAN}"
-    replayed, unfinished = _replay_results(shas)
-    results = [r for _, r in replayed]
-    total = sum(r[0] for r in results)
-    held = sum(r[1] for r in results)
-    lost = [x for r in results for x in r[2]]
-    residual = [x for r in results for x in r[3]]
+def _judge(replayed: dict[str, tuple[int, int, list[str], list[str]]]) -> tuple[int, int]:
+    """Fail on a lost test and on a pinned loss that is none; else (tests scored, tests held)."""
+    total = sum(r[0] for r in replayed.values())
+    held = sum(r[1] for r in replayed.values())
+    lost = [x for r in replayed.values() for x in r[2]]
+    residual = [x for r in replayed.values() for x in r[3]]
     # A blind (subprocess-driving) loss is not scored, so it never counts as a fresh route
     # miss: it is listed in `residual` with a `(blind: ...)` cause, not hidden (B2822f97531).
     blind = {x[: x.index(" (blind:")] for x in residual if "(blind:" in x}
-    report = f"recall {held}/{total} over {len(results)} merges; misses: {residual}"
+    report = f"recall {held}/{total} over {len(replayed)} merges; misses: {residual}"
     # Exactly the pinned losses: a new one fails, and so does a pinned one the selector now
     # routes (drop its entry then), so the pin cannot go stale or hide a fresh miss.
     unexpected = [x for x in lost if x not in UNROUTABLE and x not in blind]
     assert not unexpected, (
         f"the precise selection lost tests the earlier selector held: {unexpected}; {report}"
     )
-    scored = {sha[:8] for sha, _ in replayed}
+    scored = {sha[:8] for sha in replayed}
     stale = [k for k in UNROUTABLE if k.split()[0] in scored and k not in lost]
     assert not stale, f"pinned as unroutable, but the selection holds them now: {stale}"
-    if unfinished:
-        pytest.skip(f"{unfinished}; no loss in those, the average is not judged")
-    if len(results) < 2 or total == 0:
-        pytest.skip("too few replayable merges in this history")
-    assert held / total >= ABSOLUTE_FLOOR, report
+    return total, held
 
 
-def test_xdist_replay_is_in_process_and_bounded(monkeypatch):
-    """Bd4807f7c0e: no nested feeder-owned pool or unbounded wait under xdist.
-
-    A replay made slow only on the existing fake clock must end as unavailable, without a
-    real sleep or a process pool, rather than hang the pre-push worker in ``pool.map``.
-    """
-    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw-regression")
-    clock = FakeClock()
-    module = sys.modules[__name__]
-    monkeypatch.setattr(module, "CLOCK", clock, raising=False)
-    monkeypatch.setattr(module, "_merges", lambda: ["fixture-merge", "not-replayed"])
-
-    def slow_replay(_sha: str):
-        clock.advance(3600)
-        return 1, 1, [], []
-
-    class NestedPoolRefused:
-        def __init__(self, *args, **kwargs) -> None:
-            raise AssertionError("a nested process pool was constructed under xdist")
-
-    monkeypatch.setattr(module, "_one", slow_replay)
-    monkeypatch.setattr(module, "ProcessPoolExecutor", NestedPoolRefused)
-    with pytest.raises(pytest.skip.Exception, match="history replay budget"):
-        module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
-
-    def slow_loss(_sha: str):
-        clock.advance(3600)
-        return 1, 0, ["fixture- tests/test_lost.py"], []
-
-    monkeypatch.setattr(module, "_one", slow_loss)  # the same budget, and a test is lost
-    with pytest.raises(AssertionError, match="precise selection lost"):
-        module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
-
-
-def test_xdist_completed_replay_keeps_recall_assertions(monkeypatch):
-    """An available full fixture is scored; only an unfinished over-budget window skips."""
-    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw-regression")
-    module = sys.modules[__name__]
-    clock = FakeClock()
-    monkeypatch.setattr(module, "CLOCK", clock)
-    started = clock.monotonic()
-    shas = ["first-merge", "second-merge"]
-    monkeypatch.setattr(module, "_merges", lambda: shas)
-    monkeypatch.setattr(module, "_replay", lambda _sha: None)
-    calls = []
-
-    def complete_replay(sha: str):
-        calls.append(sha)
-        clock.advance(1)
-        return 1, 1, [], []
-
-    class NestedPoolRefused:
-        def __init__(self, *args, **kwargs) -> None:
-            raise AssertionError("a nested process pool was constructed under xdist")
-
-    def check_recall():
-        try:
-            module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
-        except pytest.skip.Exception as exc:
-            pytest.fail(f"an available in-budget replay skipped instead of checking recall: {exc}")
-
-    monkeypatch.setattr(module, "_one", complete_replay)
-    monkeypatch.setattr(module, "ProcessPoolExecutor", NestedPoolRefused)
-    check_recall()
-    assert calls == shas
-    assert clock.monotonic() - started < XDIST_REPLAY_BUDGET_S
-
-    monkeypatch.setattr(
-        module,
-        "_one",
-        lambda _sha: (1, 0, ["tests/test_fixture.py::test_selection_miss"], []),
+def _judge_window(shared: Path, part: int, counts: tuple[int, int]) -> bool:
+    """Judge the share of held tests over the whole window, as one: each part leaves its counts in
+    ``shared`` and then looks for the others', so the last one to end finds all of them, in
+    whatever order the workers run them. Whether this was the last."""
+    (shared / f"recall-{part}").write_text(f"{counts[0]} {counts[1]}")
+    files = [shared / f"recall-{k}" for k in range(PARTS)]
+    if not all(f.is_file() for f in files):
+        return False
+    total, held = (
+        sum(n) for n in zip(*(map(int, f.read_text().split()) for f in files), strict=True)
     )
-    with pytest.raises(AssertionError, match="precise selection lost"):
-        check_recall()
+    assert held >= ABSOLUTE_FLOOR * total, f"recall {held}/{total} over the whole window"
+    return True
+
+
+@pytest.fixture
+def shared(tmp_path_factory) -> Path:
+    """A folder that all workers of this run see, and no other run."""
+    base = tmp_path_factory.getbasetemp()
+    return base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+
+
+@pytest.mark.parametrize("part", range(PARTS))
+def test_the_selection_holds_the_tests_recent_merges_changed_with_their_source(part, shared):
+    shas = _merges()
+    assert len(shas) <= SCAN, f"{len(shas)} merges replayed, the bound is {SCAN}"
+    counts = _judge({sha: r for sha in _part(shas, part) if (r := _one(sha)) is not None})
+    _judge_window(shared, part, counts)
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2, 3), (3, 1, 0, 2)])
+@pytest.mark.parametrize(
+    "counts, passes",
+    [
+        ([(5, 4)] * PARTS, False),  # one missed in each: 16 of 20 is under the floor
+        ([(12, 11)] * PARTS, True),  # one missed in each of more: 44 of 48 is not
+        ([(13, 6), (12, 12), (12, 12), (13, 13)], True),  # 43 of 50, all seven in one part
+        ([(13, 5), (12, 12), (12, 12), (13, 13)], False),  # 42 of 50
+        ([(0, 0)] * PARTS, True),
+    ],
+)
+def test_the_floor_is_that_of_the_whole_window(tmp_path, counts, passes, order):
+    """The parts are judged as one test of all merges was: neither looser nor stricter."""
+    total, held = (sum(n) for n in zip(*counts, strict=True))
+    assert passes is (not total or held / total >= ABSOLUTE_FLOOR)  # the rule before the split
+    assert [_judge_window(tmp_path, k, counts[k]) for k in order[:-1]] == [False] * (PARTS - 1)
+    if passes:
+        assert _judge_window(tmp_path, order[-1], counts[order[-1]])
+    else:
+        with pytest.raises(AssertionError, match="over the whole window"):
+            _judge_window(tmp_path, order[-1], counts[order[-1]])
+
+
+@pytest.mark.parametrize("count", [3, 4, 5, 39, SCAN])
+def test_every_merge_is_in_one_part(count):
+    shas = [f"{n:040x}" for n in range(count)]
+    assert [s for part in range(PARTS) for s in _part(shas, part)] == shas
+
+
+OLD, NEW = "a" * 40, "b" * 40
+
+
+@pytest.mark.parametrize(
+    "replayed, said",
+    [
+        ({NEW: (1, 1, [], []), OLD: (1, 0, ["aaaaaaaa tests/test_x.py"], [])}, "selection lost"),
+        ({"af8410da" + "0" * 32: (1, 1, [], [])}, "pinned as unroutable"),
+    ],
+)
+def test_what_a_replay_finds_fails_whichever_merge_it_is(replayed, said):
+    """The oldest merge as well: the one a run without time never came to."""
+    with pytest.raises(AssertionError, match=said):
+        _judge(replayed)
+
+
+def test_a_replay_passes_with_what_is_held_blind_or_pinned():
+    blind = "bbbbbbbb tests/test_z.py"
+    assert _judge({}) == (0, 0)
+    _judge({NEW: (7, 6, [blind], [f"{blind} (blind: drives a subprocess, not scored)"])})
+    _judge({"af8410da" + "0" * 32: (0, 0, ["af8410da tests/test_tallies.py"], [])})
+
+
+def test_the_replay_skips_only_without_a_history():
+    """A skip for lack of time hid a lost test. What may skip is `_merges` alone."""
+    source = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    skipping = {
+        f.name
+        for f in source.body
+        if isinstance(f, ast.FunctionDef)
+        for n in ast.walk(f)
+        if isinstance(n, ast.Attribute) and n.attr in ("skip", "xfail")
+    }
+    assert skipping == {"_merges"}
 
 
 def test_a_subprocess_driving_test_is_a_blind_spot_not_a_scored_miss():
