@@ -589,6 +589,13 @@ def test_an_indented_document_end_marker_continues_a_folded_plain_scalar():
     }
 
 
+def test_an_indented_document_start_marker_continues_a_folded_plain_scalar():
+    """The same column-0 rule applies to `---`, the sibling document marker."""
+    assert read_precommit_yaml("entry: ddflow hooks check-commit\n ---\n") == {
+        "entry": "ddflow hooks check-commit ---"
+    }
+
+
 def test_column_zero_document_markers_keep_their_yaml_meaning():
     """Inputs already accepted by the reader retain their document-boundary behavior."""
     assert read_precommit_yaml("---\na: 1\n...\n...\n") == {"a": "1"}
