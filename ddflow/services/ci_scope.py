@@ -79,6 +79,8 @@ class Plan:
     unchosen: str = ""
     #: why the tests of this run are a choice among many more (`ci.failed_first`); "" when they are not
     narrowed: str = ""
+    #: why this selection would judge nothing of a landed item ("": it does): the run ends
+    untested: str = ""
     #: the reached tests over the budget that a whole-tree check of this run takes anyway
     guarded: list[str] = field(default_factory=list)
     #: the files taken because they failed most often before, and how many of the run's files are

@@ -483,12 +483,13 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
         RUN.clear_started(marker)
 
 
-#: What a unit_tests run would have done without ``--force``, by its scope.
+#: By scope, what a unit_tests run does without ``--force``.
 _UNFORCED = {
     "covered": "the ci gate covered it",
     "deferred": "its suite was left to the scheduled run",
     "selected": "it would run the selected tests",
     "full": "it would refuse until ci passed on this tree",
+    "nothing": "nothing was left to select",
 }
 
 
@@ -501,7 +502,7 @@ def _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced):
         scope = TSC.Scope(
             "full", f"forced: the whole suite was asked for ({_UNFORCED[scope.scope]})"
         )
-    if scope.needs_ci:  # never the whole suite unasked: refuse, say rerun ci
+    if scope.needs_ci or scope.scope == "nothing":  # say what runs it
         refusal = O.refused(
             "gate.run", scope.why, id=it.id, gate=gdef.id, outcome="", evidence=scope.evidence()
         )
