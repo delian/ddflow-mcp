@@ -389,22 +389,21 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
         pick.many(TI.spelling_tests(idents, texts, name_max_tests), RANK_DECLARED)
         pick.many(TI.listing_tests(packages, texts, name_max_tests), RANK_DECLARED)
         pick.many(TI.phrase_tests(phrases, texts, name_max_tests), RANK_DECLARED)
-    over = _read_paths(tree, code, tests, pick, max_files, reads)
-    if reads:
-        sources = {t: TR.read_text_or_empty(tree / t) for t in tests} if code else {}
-        pick.many(NR.named(tree, code, sources, name_max_tests), RANK_DECLARED, routed=True)
+    over = _read_paths(tree, code, tests, pick, max_files, reads, name_max_tests)
     _bounded(sel, pick, max_files)
     sel.cut.extend(over)
     return sel
 
 
 def _read_paths(
-    tree: Path, code: list[str], tests: list[str], pick: _Picks, cap: int, on: bool
+    tree: Path, code: list[str], tests: list[str], pick: _Picks, cap: int, on: bool, names: int
 ) -> list[Selected]:
     """Pick the tests that read a changed path (`testscope_reads`, when ``on``); the ones over the
-    fan-out cap come back as ``cut`` entries (never silently dropped)."""
+    fan-out cap come back as ``cut`` entries (never silently dropped). Also picked: the tests that ask for
+    one by its name (`named_reads`), unless more than ``names`` do."""
     if not on:
         return []
+    pick.many(NR.in_tree(tree, code, tests, names), RANK_DECLARED, routed=True)
     local = Path(tree) / READS_CACHE.parts[0] / READS_CACHE.parts[1]
     # the cache lives in the checkout's local layer, and is never the reason one is created
     index = READS.build(tree, tests, cache=Path(tree) / READS_CACHE if local.is_dir() else None)

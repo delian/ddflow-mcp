@@ -10,6 +10,8 @@ import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
 
+from ..testreach import read_text_or_empty
+
 
 def _packaged(tree: Path, path: str) -> bool:
     """Data inside a Python package. A document is read by its path, a module is imported."""
@@ -33,3 +35,10 @@ def named(
         if len(hits) <= limit:
             out.update({t: f"asks for {path} by its name" for t in hits if t not in out})
     return out
+
+
+def in_tree(tree: Path, changed: Iterable[str], tests: Iterable[str], limit: int) -> dict[str, str]:
+    """`named` over the test files of ``tree``, which are read only when packaged data changed."""
+    data = [c for c in changed if _packaged(Path(tree), c)]
+    sources = {t: read_text_or_empty(Path(tree) / t) for t in tests} if data else {}
+    return named(tree, data, sources, limit)
