@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "setup-says-what-it-writes"
+why = "The ddflow_setup tool said it registers nothing else, while it writes MCP entries, hooks, commands, subagents, skills and rules files for every agent (bug Badopt-setup-desc-understates)."
+effect = "The description names all of it, says that the default is every agent, and tells an agent to ask the operator which agents first. What setup writes is unchanged."
+impact = "additive"
