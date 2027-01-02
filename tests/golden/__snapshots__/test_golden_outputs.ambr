@@ -1549,6 +1549,22 @@
           Recorded in the gate evidence as `always` (count, files) and `always_s` (the
           seconds they cost); an empty closure still runs the whole suite (which holds
           them). Empty list: only the selection (and any `ALWAYS = True` file) runs.
+      ci.failed_before = 20   [default]
+          How many test files a selected `ddflow ci run` of an ordinary change (no hub
+          module, no test infrastructure) takes beside the tests the change reaches:
+          those that failed for the most items before, whatever the items changed
+          (default 20; 0 = none). They catch what breaks far from the change. They
+          come ON TOP of `[gates].unit_tests_max_files`; the run's record and `ddflow
+          tests` say how many files are above it.
+      ci.failed_before_new = 5   [default]
+          One in this many of the places `failed_before` fills, and of those a hub
+          change fills, goes to a test file added lately, which had no time to fail
+          (default 5; 0 = none).
+      ci.failed_before_keep = 50   [default]
+          A change that reaches more files than `[gates].unit_tests_max_files` runs
+          this percentage of that bound, the nearest first, beside the `failed_before`
+          files (default 50; 100 = all of it). Tests it changes or that declare
+          `GOVERNS` always run.
       ci.preflight = []   [default]
           Globs of the cheap test files a `ddflow ci run` runs FIRST, on the merged
           tree: the static rules (a file size, a layout, a list that must be complete)

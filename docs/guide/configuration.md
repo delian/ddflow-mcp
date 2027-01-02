@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1321 knobs across 112 sections, every one documented in place and listed, with its default
+1324 knobs across 112 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -215,8 +215,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=ec4b339b1d99 -->
-<details><summary>All 1321 knobs across 112 sections</summary>
+<!-- ddflow:begin README/knobs sha=147ce2f69aef -->
+<details><summary>All 1324 knobs across 112 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -370,6 +370,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.guard_throttled_from` | `0.005` |  |
 | `ci.guard_test_max_s` | `1.0` |  |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
+| `ci.failed_before` | `20` |  |
+| `ci.failed_before_new` | `5` |  |
+| `ci.failed_before_keep` | `50` |  |
 | `ci.preflight` | `[]` |  |
 | `ci.tree_guards` | `["auto"]` |  |
 | `ci.tree_guards_command` | `"auto"` |  |

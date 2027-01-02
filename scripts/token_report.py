@@ -8,6 +8,8 @@ subagents, the rest the lead). Prints aggregates only: counts, token sums, weigh
 file stems. No transcript text is ever printed or stored. An unreadable file is listed under
 UNAVAILABLE, never counted as zero; exit 2 when nothing could be read.
 
+Code navigation is measured in token_nav.py, beside this file.
+
 INTERIM: this parser is replaced by B-am-ingest (the single transcript reader, TE-Q5) when it lands;
 do not import it from ddflow/. Every tunable below is a knob (module constant or CLI flag)."""
 
@@ -20,11 +22,29 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(
+    0, str(Path(__file__).resolve().parent)
+)  # `python3 -I` leaves the script's folder out
+
+from token_nav import (  # noqa: F401  (some are read by the tests alone)
+    BYTES_PER_TOKEN,
+    IMAGE_TOKENS,
+    MIN_SAMPLES,
+    OTHER,
+    SAMPLE_BYTES,
+    Look,
+    _nav_adds,
+    _navigation,
+    _render_navigation,
+    _size,
+    _units,
+    look,
+)
+
 # Knobs. Weighted units: Anthropic's published price ratios (research s2).
 WEIGHTS = {"input": 1.0, "read": 0.1, "write_5m": 1.25, "write_1h": 2.0, "output": 5.0}
 GAP_S = 300  # a gap at least this long before a call can cost a cache rewrite (5 m TTL)
 MIN_WRITE = 50_000  # a cache write at least this big after such a gap is a "rewrite"
-BYTES_PER_TOKEN = 4  # content size estimate, research s2
 TOP_AGENTS = 10
 # First match wins; matched against "<tool name> <command>" of the last tool call before the gap.
 TOOL_CLASSES = [
@@ -33,7 +53,6 @@ TOOL_CLASSES = [
     ("gate", r"gate[ _-]run|ddflow_gate|pytest|unit_tests|\bci\b"),
     ("poll", r"\bsleep\b|claim|heartbeat|Monitor"),
 ]
-OTHER = "other"
 SCHEMA = "token_report@1"
 
 
@@ -54,11 +73,6 @@ def _time(entry):
         return datetime.fromisoformat(str(entry["timestamp"]).replace("Z", "+00:00"))
     except (KeyError, ValueError):
         return None
-
-
-def _size(value) -> int:
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    return len(text.encode("utf-8", "replace"))
 
 
 def read_entries(path: Path):
@@ -175,6 +189,10 @@ def analyse_file(path: Path, since=None, until=None, classes=None) -> dict:
     adds: list[tuple[str, int, int]] = []  # class, bytes, calls seen when added
     tool_names: dict[str, str] = {}
     seen: set = set()
+    looks: dict = {}
+    nav: list[tuple] = []  # what `_nav_adds` yields, and the calls seen when it was added
+    resets: list[int] = []  # calls seen when the context was compacted
+    ids: set = set()  # of every entry with a message; its text's hash where it has none
     for e in read_entries(path):
         day = str(e.get("timestamp", ""))[:10]
         if (since and day < since) or (until and day > until):
@@ -182,11 +200,18 @@ def analyse_file(path: Path, since=None, until=None, classes=None) -> dict:
         msg = e.get("message") if isinstance(e.get("message"), dict) else {}
         if e.get("type") == "assistant" and msg.get("id") and isinstance(msg.get("usage"), dict):
             _note_call(calls, order, msg["id"], msg, _time(e), tool_names, classes)
+        if msg:
+            ids.add(e.get("uuid") or hash(json.dumps(e, sort_keys=True)))
+        if e.get("isCompactSummary"):
+            resets.append(len(order))
         if e.get("type") in ("assistant", "user"):
             fresh = [b for b in _blocks(msg) if _first_seen(seen, msg.get("id"), b)]
             for cls, size in _content_class(e, fresh, tool_names):
                 adds.append((cls, size, len(order)))
-    return {"calls": [calls[m] for m in order], "adds": adds}
+            nav += [(*row, len(order)) for row in _nav_adds(e, fresh, looks)]
+    return {
+        "calls": [calls[m] for m in order], "adds": adds, "nav": nav, "resets": resets, "ids": ids,
+    }  # fmt: skip
 
 
 def _empty():
@@ -199,10 +224,6 @@ def _empty():
         "output": 0,
         "units": 0.0,
     }
-
-
-def _units(u: dict, w: dict) -> float:
-    return sum(u[k] * w[k] for k in w)
 
 
 def _fold_calls(calls, agg, rewrites, w, gap_s, min_write) -> float:
@@ -229,6 +250,28 @@ def _fold_calls(calls, agg, rewrites, w, gap_s, min_write) -> float:
                 r["wait_s"] += gap
         prev = c
     return units
+
+
+def _without_copies(found: list) -> tuple[list, int]:
+    """``found`` (rows that end in a path and what was read there) without each transcript of which ONE
+    other holds every entry, and how many those were. Of two equal ones the one that says its agent's
+    type stays, then the one that lies with the subagents."""
+
+    def rank(row):
+        said = row[-2].with_suffix(".meta.json").is_file()
+        return -len(row[-1]["ids"]), not said, "subagents" not in row[-2].parts, str(row[-2])
+
+    kept: list = []
+    holders: dict = {}  # entry -> the kept transcripts that hold it, by place in ``kept``
+    for row in sorted(found, key=rank):
+        ids = row[-1]["ids"]
+        if ids and set.intersection(*(holders.get(i, set()) for i in ids)):
+            continue
+        for i in ids:
+            holders.setdefault(i, set()).add(len(kept))
+        kept.append(row)
+    stay = {row[-2] for row in kept}
+    return [row for row in found if row[-2] in stay], len(found) - len(kept)
 
 
 def _finish_rewrites(rewrites, rep, w, classes):
@@ -258,6 +301,7 @@ def build_report(
     min_write=MIN_WRITE,
     classes=None,
     top=TOP_AGENTS,
+    harnesses=None,
 ) -> dict:
     root = Path(root)
     w = weights or WEIGHTS
@@ -279,16 +323,26 @@ def build_report(
     rewrites: dict[str, dict] = {}
     carry: dict[str, dict] = {}
     per_agent = []
+    readable = []
     failed = {"lead": 0, "subagents": 0}
     for p in files:
         sub = "subagents" in p.relative_to(root).parts
         try:
-            res = analyse_file(p, since, until, classes)
+            readable.append(
+                (
+                    "subagents" if sub else "lead",
+                    p,
+                    analyse_file(p, since, until, classes),
+                )
+            )
         except Unavailable as exc:
             rep["unavailable"].append(str(exc))
             failed["subagents" if sub else "lead"] += 1
-            continue
-        agg = rep["subagents" if sub else "lead"]
+    readable = [row for row in readable if row[-1]["ids"] or not (since or until)]
+    readable, rep["copies"] = _without_copies(readable)
+    for side, p, res in readable:
+        sub = side == "subagents"
+        agg = rep[side]
         agg["agents" if sub else "files"] += 1
         file_units = _fold_calls(res["calls"], agg, rewrites if sub else {}, w, gap_s, min_write)
         agg["units"] += file_units
@@ -309,6 +363,7 @@ def build_report(
     rep["total_units"] = total
     rep["share"] = {k: (rep[k]["units"] / total if total else 0.0) for k in ("lead", "subagents")}
     rep["rewrite_tokens"] = sum(r["tokens"] for r in rewrites.values())
+    rep["navigation"] = _navigation(readable, rep, w, harnesses)
     _finish_rewrites(rewrites, rep, w, classes)
     rep["rewrites"] = rewrites
     _finish_carry(carry)
@@ -341,13 +396,23 @@ def render_text(rep: dict) -> str:
         L.append(
             f"  {cls:18} added {d['added']:>9,} ({d['share_added']:.1%}) carry share {d['share_carry']:.1%}"
         )
+    L += _render_navigation(rep["navigation"])
     L.append(
         "top agents by units: "
         + ", ".join(f"{a['agent']}={a['units']:.0f}" for a in rep["top_agents"])
     )
+    if rep["copies"]:
+        L.append(f"copies left out: {rep['copies']} file(s) hold only messages of another one")
     for u in rep["unavailable"]:
         L.append(f"UNAVAILABLE {u}")
     return "\n".join(L)
+
+
+def _price(text: str) -> float:
+    value = float(text)
+    if not 0 <= value < float("inf"):
+        raise argparse.ArgumentTypeError("a price is a number from 0 on")
+    return value
 
 
 def main(argv=None) -> int:
@@ -358,9 +423,18 @@ def main(argv=None) -> int:
     ap.add_argument("--gap-s", type=int, default=GAP_S)
     ap.add_argument("--min-write", type=int, default=MIN_WRITE)
     ap.add_argument("--top", type=int, default=TOP_AGENTS)
+    ap.add_argument(
+        "--harness", action="append", default=[], metavar="NAME",
+        help="a harness in use whose transcripts this reader cannot read: reported as unavailable",
+    )  # fmt: skip
+    ap.add_argument(
+        "--read-weight", type=_price, default=WEIGHTS["read"],
+        help="price of a token read from the cache, in input tokens (default 0.1; some models differ)",
+    )  # fmt: skip
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
-    rep = build_report(a.root, a.since, a.until, gap_s=a.gap_s, min_write=a.min_write, top=a.top)
+    rep = build_report(a.root, a.since, a.until, gap_s=a.gap_s, min_write=a.min_write, top=a.top,
+        harnesses=dict.fromkeys(a.harness), weights={**WEIGHTS, "read": a.read_weight})  # fmt: skip
     print(json.dumps(rep, indent=1) if a.json else render_text(rep))
     nothing = rep["lead"]["calls"] + rep["subagents"]["calls"] == 0 and rep["unavailable"]
     return 2 if nothing else 0

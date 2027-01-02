@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.failed_before_new"
+new = '5'
+why = "One in this many places for files that failed before goes to a test file added lately, in the run of an ordinary change and of a hub change. 0: none."
+impact = "additive"
