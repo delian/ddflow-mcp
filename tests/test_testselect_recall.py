@@ -140,6 +140,7 @@ def _replay(sha: str) -> tuple[list[str], list[str]] | None:
     return (src, co) if src and co else None
 
 
+SYMLINK, SUBMODULE = "120000", "160000"  #: git's modes; a submodule holds no file of this commit
 #: The tree this process replays in, and the commit whose files it holds: ``[path, sha]``.
 _HELD: list = []
 
@@ -150,8 +151,9 @@ def _git_bytes(words: list[str], stdin: bytes = b"") -> bytes:
     return done.stdout
 
 
-def _write(raw: Path, sha: str, paths: list[str]) -> None:
-    """The ``paths`` of ``sha`` written under ``raw``, all read by one git process."""
+def _write(raw: Path, sha: str, paths: list[str], links: set[str]) -> None:
+    """The ``paths`` of ``sha`` written under ``raw``, all read by one git process; those among
+    ``links`` as the symbolic links they are."""
     if not paths:
         return
     wanted = "".join(f"{sha}:{p}\n" for p in paths).encode()
@@ -162,7 +164,20 @@ def _write(raw: Path, sha: str, paths: list[str]) -> None:
         data = out.read(int(head[2]))
         out.read(1)
         (raw / path).parent.mkdir(parents=True, exist_ok=True)
-        (raw / path).write_bytes(data)
+        if path in links:
+            (raw / path).unlink(missing_ok=True)
+            (raw / path).symlink_to(os.fsdecode(data))
+        else:
+            (raw / path).write_bytes(data)
+
+
+def _remove(raw: Path, path: str) -> None:
+    """``path`` under ``raw`` and each folder that it leaves empty: a file may take its place."""
+    (raw / path).unlink(missing_ok=True)
+    for folder in (raw / path).parents:
+        if folder == raw or not folder.is_dir() or any(folder.iterdir()):
+            break
+        folder.rmdir()
 
 
 def _files(words: list[str]) -> list[str]:
@@ -182,8 +197,11 @@ def _checkout(sha: str):
         (raw / T.READS_CACHE).parent.mkdir(parents=True)
         _HELD[:] = [raw, ""]
     raw, held = _HELD
-    listed = _files(["ls-tree", "-r", "-z", "--name-only", sha])
-    want = {p for p in listed if not p.startswith(".ddflow/")}
+    entries = [e.split("\t", 1) for e in _files(["ls-tree", "-r", "-z", sha])]
+    kinds = {path: about.split()[0] for about, path in entries}  # its mode
+    listed = list(kinds)
+    want = {p for p in listed if not p.startswith(".ddflow/") and kinds[p] != SUBMODULE}
+    links = {p for p in want if kinds[p] == SYMLINK}
     if held:
         words = ["diff", "--name-only", "--no-renames", "-z", held, sha, "--", "."]
         changed = _files([*words, ":(exclude).ddflow"])
@@ -193,9 +211,10 @@ def _checkout(sha: str):
                 shutil.rmtree(old) if old.is_dir() else old.unlink()
         changed = sorted(want)
     _HELD[1] = ""  # a write cut short leaves no commit to start from: everything is written
-    for gone in set(changed) - want:
-        (raw / gone).unlink(missing_ok=True)
-    _write(raw, sha, [p for p in changed if p in want])
+    for path in changed:  # a link is removed too, or the write would go through it
+        if path not in want or (raw / path).is_symlink():
+            _remove(raw, path)
+    _write(raw, sha, [p for p in changed if p in want], links)
     _HELD[1] = sha
     yield raw, listed
 
@@ -554,19 +573,30 @@ def test_the_replay_tree_follows_each_commit_exactly(tmp_path, monkeypatch) -> N
     (tmp_path / "a.py").write_text("changed\n")
     (tmp_path / "d" / "b.py").unlink()
     (tmp_path / "c.py").write_text("new\n")
+    (tmp_path / "d").rmdir()
+    (tmp_path / "d").write_text("a file where a folder was\n")
+    (tmp_path / "link").symlink_to("a.py")
     g("add", "-A")
     g("commit", "-qm", "two")
     second = g("rev-parse", "HEAD")
     module = sys.modules[__name__]
     monkeypatch.setattr(module, "ROOT", tmp_path)
     monkeypatch.setattr(module, "_HELD", [])
-    for sha in (first, second, first):
-        if module._HELD:  # as after a write cut short: a stray file and no commit to start from
-            (module._HELD[0] / "stray.py").write_text("x\n")
-            module._HELD[1] = ""
-        with _checkout(sha) as (raw, listed):
-            held = {
-                p.relative_to(raw).as_posix(): p.read_text() for p in raw.rglob("*") if p.is_file()
-            }
-            assert ".ddflow/log" in listed
-            assert held == {p: g("show", f"{sha}:{p}") + "\n" for p in listed if p[0] != "."}
+    for cut_short in (False, True):
+        for sha in (first, second, first, second):
+            if cut_short and module._HELD:  # a stray file, and no commit to start from
+                (module._HELD[0] / "stray.py").write_text("x\n")
+                module._HELD[1] = ""
+            with _checkout(sha) as (raw, listed):
+                on_disk = [p for p in raw.rglob("*") if ".ddflow" not in p.parts]
+                held = {
+                    p.relative_to(raw).as_posix(): os.readlink(p)
+                    if p.is_symlink()
+                    else p.read_text()
+                    for p in on_disk
+                    if p.is_symlink() or p.is_file()
+                }
+                assert ".ddflow/log" in listed
+                want = {p: g("show", f"{sha}:{p}") for p in listed if p[0] != "."}
+                assert held == {p: t if p == "link" else t + "\n" for p, t in want.items()}
+                assert not [p for p in on_disk if p.is_dir() and not any(p.iterdir())]
