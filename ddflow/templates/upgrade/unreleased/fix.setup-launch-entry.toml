@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "setup-launch-entry"
+why = "`ddflow_setup` over MCP wrote `uvx ddflow-mcp` into the agents' MCP config for a ddflow installed from git or a folder, so the agents started another version or none (bug Bsetup-mcp-launch-uvx)."
+effect = "`ddflow_setup` registers the installation it runs from, as `ddflow adopt` does. A project that has the wrong entry gets the right one by running `ddflow adopt` or `ddflow_setup` again."
+impact = "additive"
