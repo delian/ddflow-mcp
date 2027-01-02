@@ -220,7 +220,7 @@ class SessionConfig:
     )
     agent_brief_max_chars: int = knob(
         9000,
-        doc="Ceiling, in UTF-8 bytes (characters, for ASCII text), on the launch brief `ddflow brief --for-agent NAME ITEM` renders for a subagent. Over it, the lessons and then the decisions are cut (down to a pointer); the standard sections are only ever left out by `agent_brief_off`. 0 means no ceiling.",
+        doc="Ceiling, in UTF-8 bytes (characters, for ASCII text), on the launch brief `ddflow brief --for-agent NAME ITEM` renders for a subagent. Over it, the lessons are cut; the standard sections are only ever left out by `agent_brief_off`, and the decisions have their own room, `agent_brief_decision_chars`. 0 means no ceiling.",
     )
     agent_brief_budget_share: float = knob(
         0.1,
@@ -248,11 +248,16 @@ class SessionConfig:
     )
     agent_brief_decisions: int = knob(
         6,
-        doc="How many of the decisions that govern the item's files the launch brief quotes (the pinned ones first, then those whose own globs overlap the item's, operators' before agents'); `ddflow decision applicable ITEM` lists all.",
+        doc="How many of the decisions that govern the item's files the launch brief quotes in full at most (the pinned ones first, then those whose own globs overlap the item's, operators' before agents'); the others are named.",
+    )
+    agent_brief_decision_chars: int = knob(
+        8000,
+        doc="The room, in UTF-8 bytes, the launch brief has for the decisions that govern the item, beside `agent_brief_max_chars`: up to half of it for the key ones in full, the rest for the titles of the others. Every one is named by its id whatever that takes. At most the brief's own cap, so a small window gets less; 0 = the ids alone.",
+        check=int_at_least(0),
     )
     agent_brief_pin_decisions: list[str] = knob(
         factory=list,
-        doc="Decision ids every launch brief (`ddflow brief --for-agent`) quotes first, whatever files the item declares: the project's standing decisions. They are never cut by the decision count; the character ceiling cuts them last. Unknown ids are ignored.",
+        doc="Decision ids every launch brief (`ddflow brief --for-agent`) quotes first, whatever files the item declares: the project's standing decisions. They are never cut by the decision count; one too long for `agent_brief_decision_chars` is named and not quoted. Unknown ids are ignored.",
     )
     report_commits: int = knob(
         20,
