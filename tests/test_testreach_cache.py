@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from ddflow.services import testreach as TR
@@ -54,8 +55,18 @@ def test_a_new_package_or_a_damaged_file_drops_what_was_kept(tmp_path) -> None:
     py = _tree(tmp_path, _TREE)
     (tmp_path / ".ddflow" / "local").mkdir(parents=True)
     first = _graph(tmp_path, py)
-    (tmp_path / TR.GRAPH_CACHE).write_text('{"key": ')
-    assert _graph(tmp_path, py) == first
+    good = json.loads((tmp_path / TR.GRAPH_CACHE).read_text())
+    entries = good["entries"]
+    damaged = (
+        '{"key": ',
+        {"entries": None},
+        {"entries": 7},
+        {"entries": {key: [1] for key in entries}},
+    )
+    for bad in damaged:
+        text = bad if isinstance(bad, str) else json.dumps({"key": good["key"], **bad})
+        (tmp_path / TR.GRAPH_CACHE).write_text(text)
+        assert _graph(tmp_path, py) == first, text[:60]
     # `pkg.sub` becomes a facade: what files take from it is judged again, not read back
     more = _TREE | {"pkg/sub/__init__.py": "x = 1\n", "pkg/b.py": "from pkg.sub import x\n"}
     py = _tree(tmp_path, more)

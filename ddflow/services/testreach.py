@@ -200,7 +200,7 @@ class _Facts:
         self.key = content_digest("\0".join((code, *sorted(facades))))
         try:
             raw = json.loads(self.file.read_text(encoding="utf-8"))
-            self.held = raw["entries"] if raw["key"] == self.key else {}
+            self.held = dict(raw["entries"]) if raw["key"] == self.key else {}
         except (OSError, ValueError, TypeError, KeyError):
             self.held = {}
 
@@ -208,8 +208,13 @@ class _Facts:
         """(imports, facade uses) of ``path``; raises what `ast.parse` raises."""
         key = content_digest(f"{path}\0{source}")
         if kept := self.held.get(key):
-            self.fresh[key] = kept
-            return set(kept[0]), {f: set(n) for f, n in kept[1].items()}
+            try:
+                found, used = set(kept[0]), {f: set(n) for f, n in kept[1].items()}
+            except (TypeError, IndexError, KeyError, AttributeError):
+                pass  # a damaged entry costs one parse
+            else:
+                self.fresh[key] = kept
+                return found, used
         parsed = ast.parse(source)
         found, used = _imports(path, parsed), facade_uses(path, parsed, self.facades)
         self.fresh[key] = [sorted(found), {f: sorted(n) for f, n in used.items()}]

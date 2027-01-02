@@ -187,7 +187,10 @@ def _checkout(sha: str):
     if held:
         words = ["diff", "--name-only", "--no-renames", "-z", held, sha, "--", "."]
         changed = _files([*words, ":(exclude).ddflow"])
-    else:
+    else:  # a first write, or one after a write cut short: nothing of another commit stays
+        for old in raw.iterdir():
+            if old.name != ".ddflow":
+                shutil.rmtree(old) if old.is_dir() else old.unlink()
         changed = sorted(want)
     _HELD[1] = ""  # a write cut short leaves no commit to start from: everything is written
     for gone in set(changed) - want:
@@ -558,6 +561,9 @@ def test_the_replay_tree_follows_each_commit_exactly(tmp_path, monkeypatch) -> N
     monkeypatch.setattr(module, "ROOT", tmp_path)
     monkeypatch.setattr(module, "_HELD", [])
     for sha in (first, second, first):
+        if module._HELD:  # as after a write cut short: a stray file and no commit to start from
+            (module._HELD[0] / "stray.py").write_text("x\n")
+            module._HELD[1] = ""
         with _checkout(sha) as (raw, listed):
             held = {
                 p.relative_to(raw).as_posix(): p.read_text() for p in raw.rglob("*") if p.is_file()
