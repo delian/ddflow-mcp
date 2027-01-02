@@ -390,10 +390,10 @@ def test_a_family_call_is_bounded_as_its_member(project):
 def _as_harness(monkeypatch) -> None:
     """The connection is a harness known by its session variable, whatever shell runs the suite:
     only then does a first call have a session to start."""
-    for harness in HR.load():
-        for var in harness.env.session_id if harness.env else ():
-            monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("OPENCODE_SESSION_ID", "busy-bound-probe")
+    known = [var for h in HR.load() if h.env for var in h.env.session_id]
+    for var in known:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv(known[0], "busy-bound-probe")  # any one: the registry names them
 
 
 @pytest.mark.parametrize("verb,args", [("ddflow_show", {"id": "T0"}), ("ddflow_brief", {})])
