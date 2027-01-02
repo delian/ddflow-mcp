@@ -100,6 +100,13 @@ _SUBMODULE_OF = {
     "_workflow_refusal": "_write",
     "_result_problem": "_write",
     "apply_edit": "_write",
+    # _landing
+    "Plan": "_landing",
+    "Spent": "_landing",
+    "applies": "_landing",
+    "land": "_landing",
+    "not_the_operators": "_landing",
+    "plan": "_landing",
 }
 
 _reexport.reexport(globals(), _SUBMODULE_OF, __name__)

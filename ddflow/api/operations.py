@@ -43,7 +43,7 @@ from ..services import testscope as TSC
 from ..services import testselect as TS
 from ..services import workers as WK
 from ..services.cadence import DueContext, due_all, first_runs
-from ..services.ci.preview import also_in_ci
+from ..services.ci.guards import also_in_ci
 from ..services.cleanup import salvage as SV
 from ..services.gates import load_gates, parallel_test_advice
 from ..services.roadmap_review.due import PASS_NAMES as ROADMAP_PASSES

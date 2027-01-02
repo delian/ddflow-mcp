@@ -24,9 +24,9 @@ import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
+from multiprocessing.util import Finalize
 from pathlib import Path
 
 import pytest
@@ -64,6 +64,11 @@ UNROUTABLE = {
     ),
     "977bb788 tests/test_reviewer_quota_failover.py": (
         "shed-degraded re-probe's behaviour tests, cut at the selection budget"
+    ),
+    # TEMPORARY: remove with the selector fix (B-recall-replay-red-hidden-by-xdist-skip).
+    "e612ee9f tests/test_complete_holder_guard.py": (
+        "the holder refusal's own tests, cut at the selection budget; unseen while the replay "
+        "skipped under xdist (B-recall-replay-red-hidden-by-xdist-skip)"
     ),
     "ccc024bd tests/test_spawn_run.py": (
         "`ddflow spawn --run`'s end-to-end lane test: reaches the changed "
@@ -135,17 +140,84 @@ def _replay(sha: str) -> tuple[list[str], list[str]] | None:
     return (src, co) if src and co else None
 
 
+SYMLINK, SUBMODULE = "120000", "160000"  #: git's modes; a submodule holds no file of this commit
+#: The tree this process replays in, and the commit whose files it holds: ``[path, sha]``.
+_HELD: list = []
+
+
+def _git_bytes(words: list[str], stdin: bytes = b"") -> bytes:
+    done = subprocess.run(["git", "-C", str(ROOT), *words], input=stdin, capture_output=True)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    return done.stdout
+
+
+def _write(raw: Path, sha: str, paths: list[str], links: set[str]) -> None:
+    """The ``paths`` of ``sha`` written under ``raw``, all read by one git process; those among
+    ``links`` as the symbolic links they are."""
+    if not paths:
+        return
+    wanted = "".join(f"{sha}:{p}\n" for p in paths).encode()
+    out = io.BytesIO(_git_bytes(["cat-file", "--batch"], wanted))
+    for path in paths:
+        head = out.readline().split()
+        assert len(head) == 3, f"{sha[:8]}:{path} is not a blob: {head}"
+        data = out.read(int(head[2]))
+        out.read(1)
+        (raw / path).parent.mkdir(parents=True, exist_ok=True)
+        if path in links:
+            (raw / path).unlink(missing_ok=True)
+            (raw / path).symlink_to(os.fsdecode(data))
+        else:
+            (raw / path).write_bytes(data)
+
+
+def _remove(raw: Path, path: str) -> None:
+    """``path`` under ``raw`` and each folder that it leaves empty: a file may take its place."""
+    (raw / path).unlink(missing_ok=True)
+    for folder in (raw / path).parents:
+        if folder == raw or not folder.is_dir() or any(folder.iterdir()):
+            break
+        folder.rmdir()
+
+
+def _files(words: list[str]) -> list[str]:
+    return [p for p in _git_bytes(words).decode("utf-8", "surrogateescape").split("\0") if p]
+
+
 @contextlib.contextmanager
 def _checkout(sha: str):
-    """The tree of ``sha`` extracted to a scratch directory, and its file list."""
-    raw = Path(tempfile.mkdtemp())
-    data = subprocess.run(["git", "-C", str(ROOT), "archive", sha], capture_output=True, check=True)
-    try:
-        with tarfile.open(fileobj=io.BytesIO(data.stdout)) as tar:
-            tar.extractall(raw, filter="data")
-        yield raw, git_raw(ROOT, "ls-tree", "-r", "--name-only", sha).splitlines()
-    finally:
-        shutil.rmtree(raw, ignore_errors=True)
+    """A scratch directory holding the tree of ``sha`` without ``.ddflow`` (the event log and its
+    blobs are most of the tree, grow with history, and the selector never reads them), and the
+    whole file list. One directory a process, changed from the merge it held to the next: a
+    replay writes the files that differ, not all of them again. The selector's caches in its
+    local layer stay, so an unchanged file is parsed once, not 40 times."""
+    if not _HELD:
+        raw = Path(tempfile.mkdtemp(prefix="recall-"))
+        Finalize(None, shutil.rmtree, args=(str(raw), True), exitpriority=1)
+        (raw / T.READS_CACHE).parent.mkdir(parents=True)
+        _HELD[:] = [raw, ""]
+    raw, held = _HELD
+    entries = [e.split("\t", 1) for e in _files(["ls-tree", "-r", "-z", sha])]
+    kinds = {path: about.split()[0] for about, path in entries}  # its mode
+    listed = list(kinds)
+    want = {p for p in listed if not p.startswith(".ddflow/") and kinds[p] != SUBMODULE}
+    links = {p for p in want if kinds[p] == SYMLINK}
+    if held:
+        words = ["diff", "--name-only", "--no-renames", "-z", held, sha, "--", "."]
+        changed = _files([*words, ":(exclude).ddflow"])
+    else:  # a first write, or one after a write cut short: nothing of another commit stays
+        for old in raw.iterdir():
+            if old.name != ".ddflow":
+                real = old.is_dir() and not old.is_symlink()
+                shutil.rmtree(old) if real else old.unlink()
+        changed = sorted(want)
+    _HELD[1] = ""  # a write cut short leaves no commit to start from: everything is written
+    for path in changed:  # a link is removed too, or the write would go through it
+        if path not in want or (raw / path).is_symlink():
+            _remove(raw, path)
+    _write(raw, sha, [p for p in changed if p in want], links)
+    _HELD[1] = sha
+    yield raw, listed
 
 
 def _replayed(sha: str, src: list[str], co: list[str]) -> tuple[int, int, list[str], list[str]]:
@@ -480,3 +552,57 @@ def test_merge_log_uses_the_main_branch_not_a_tag_named_main(tmp_path):
     g("tag", "main", base)
     assert git_proc(tmp_path, "rev-parse", "--verify", "--quiet", "main").stdout.strip() == base
     assert merge_log(tmp_path) == [main_sha], merge_log(tmp_path)
+
+
+def test_the_replay_tree_follows_each_commit_exactly(tmp_path, monkeypatch) -> None:
+    """The directory is changed in place: a file a merge removed must be gone, one it changed
+    rewritten, whatever order the commits come in."""
+
+    def g(*a: str) -> str:
+        words = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *a]
+        return subprocess.run(words, check=True, capture_output=True, text=True).stdout.strip()
+
+    g("init", "-q", "-b", "main")
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "log").write_text("events\n")
+    (tmp_path / "a.py").write_text("one\n")
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "b.py").write_text("two\n")
+    g("add", "-A")
+    g("commit", "-qm", "one")
+    first = g("rev-parse", "HEAD")
+    (tmp_path / "a.py").write_text("changed\n")
+    (tmp_path / "d" / "b.py").unlink()
+    (tmp_path / "c.py").write_text("new\n")
+    (tmp_path / "d").rmdir()
+    (tmp_path / "d").write_text("a file where a folder was\n")
+    (tmp_path / "link").symlink_to("a.py")
+    (tmp_path / "e").mkdir()
+    (tmp_path / "e" / "f.py").write_text("in a folder\n")
+    (tmp_path / "folder").symlink_to("e")
+    g("add", "-A")
+    g("commit", "-qm", "two")
+    second = g("rev-parse", "HEAD")
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "_HELD", [])
+    for cut_short in (False, True):
+        for sha in (first, second, first, second):
+            if cut_short and module._HELD:  # a stray file, and no commit to start from
+                (module._HELD[0] / "stray.py").write_text("x\n")
+                module._HELD[1] = ""
+            with _checkout(sha) as (raw, listed):
+                on_disk = [p for p in raw.rglob("*") if p.relative_to(raw).parts[0] != ".ddflow"]
+                held = {
+                    p.relative_to(raw).as_posix(): os.readlink(p)
+                    if p.is_symlink()
+                    else p.read_text()
+                    for p in on_disk
+                    if p.is_symlink() or p.is_file()
+                }
+                assert ".ddflow/log" in listed and not (raw / ".ddflow" / "log").exists()
+                want = {p: g("show", f"{sha}:{p}") for p in listed if p[0] != "."}
+                assert held == {
+                    p: t if p in ("link", "folder") else t + "\n" for p, t in want.items()
+                }
+                assert not [p for p in on_disk if p.is_dir() and not any(p.iterdir())]

@@ -17,6 +17,7 @@ from ..core.model import Item
 from ..infra import tomlcfg
 from ..infra import worktree as W
 from . import commentsyntax as CS
+from . import testidents as TI
 from . import testreach as TR
 from .ci import testscope_reads as READS
 from .ownspan import branch_paths, landed_spans, own_fork
@@ -431,6 +432,7 @@ def tests_reading(
         cap=cfg.gates.unit_tests_max_files,
     )  # fmt: skip
     found.update(_spelling_tests(tree, tests, code, skip=set(found) | set(picked)))
+    found = {**TI.in_tree(tree, code, tests, cfg.gates.unit_tests_name_max_tests), **found}
     for test, why in _outside_python(tree, listed, tests, code, st).items():
         found.setdefault(test, why)
     cap = cfg.gates.unit_tests_max_files

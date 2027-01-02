@@ -471,19 +471,14 @@ def leftovers(repo: Path) -> None:
         (repo / ".git" / name).unlink(missing_ok=True)
 
 
-def test_identical_leftovers_are_offered_with_the_command_that_restores_them(tmp_path):
+def test_identical_leftovers_are_landed_over(tmp_path):
+    """Nothing is lost by it: they are what the merge writes (B9fb87286df). Before, the refusal
+    offered a command that threw them away first."""
     repo = dirty_repo(tmp_path)
-    before = snapshot(repo)
     leftovers(repo)
-    left = snapshot(repo)
     r = merge(repo)
-    assert not r.ok and not r.attempted
-    assert snapshot(repo) == left, "an offer changes nothing"
-    assert "byte-identical" in r.err
-    command = r.err.split("loses nothing: `")[1].split("`")[0]
-    subprocess.run(command, shell=True, check=True)
-    assert snapshot(repo) == before
-    assert merge(repo).ok and landed(repo, "a")
+    assert r.ok and landed(repo, "a"), r.err
+    assert "a_0.py" in r.note and "draft.txt" not in r.note
 
 
 def test_somebody_elses_staged_file_is_reported_and_not_in_the_offer(tmp_path):
