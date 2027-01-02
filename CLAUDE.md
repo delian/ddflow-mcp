@@ -1,6 +1,6 @@
 # ddflow
 
-<!-- ddflow:begin rules/work-queue ddflow=0.2.16 fmt=1 sha=e0eb4553f4b1 -->
+<!-- ddflow:begin rules/work-queue ddflow=0.3.3 fmt=1 sha=831750b13c62 -->
 ## Work queue — ddflow
 
 Work is a queue of **phases** and **tasks** with dependencies and write globs. The
@@ -10,7 +10,7 @@ event log in `.ddflow/events/` is the committed source of truth; all else is der
 blocked work, and ranked lessons replace the lesson and rule files.
 
 **Claim before you edit.** `ddflow_claim` leases the item in an isolated
-worktree. An unclaimed edit can be destroyed by a parallel agent.
+worktree. A parallel agent can destroy an unclaimed edit.
 
 **Reconcile drift before work.** Preserve worktrees. Respect live leases.
 Sync the item's recorded base and follow the driver's checks.
@@ -20,6 +20,9 @@ check what is planned, and reuse core modules and prior research. Ask the operat
 for person-decisions. File in the right phase (create one if needed), with `--needs`
 and `no-deps` for no prerequisite. For bugs, set phase and `--needs` on the fix task.
 
+**Fix the cause, don't avoid it.** No skip, retry, longer timeout or smaller run
+instead of a fix. A workaround needs its cause filed first.
+
 **Delegate implementation by default.** Controllers select or file triaged work
 and follow the approved nonblocking `ddflow-delegate` plan. Greetings, status and read-only
 turns create no item or lease. Managed workers implement their item and never delegate again.
@@ -27,7 +30,7 @@ turns create no item or lease. Managed workers implement their item and never de
 Then: `ddflow_next` → `ddflow_claim` → work in the worktree → `ddflow_gate_status`
 and satisfy each gate → `ddflow_merge` → `ddflow_complete`. Before ending: `ddflow stop`.
 
-**Four rules are enforced** (defined once, with the recorded exception paths, in the
+**Four rules are enforced** (defined once, with recorded exceptions, in the
 driver: `docs/ddflow/drivers/implement-phase.md#the-four-enforced-rules`): a gate that could not run is `unavailable`, never
 `passed`; every gate has a recorded outcome; reviewer independence (a different family
 preferred, a different model accepted as tier `model`, never the author's own); a bug
