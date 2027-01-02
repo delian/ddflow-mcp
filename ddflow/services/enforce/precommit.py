@@ -191,7 +191,7 @@ class _YamlReader:
             raw = self.lines[self.i]
             s = _strip_comment(raw.strip())
             marker = s if raw == raw.lstrip() else ""
-            if (self.started and marker == "---") or (self.ended and s not in ("", "...")):
+            if (self.started and marker == "---") or (self.ended and s and marker != "..."):
                 raise UnreadableYaml(f"line {self.i + 1}: more than one YAML document")
             if marker == "---":
                 self.started = True

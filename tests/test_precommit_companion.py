@@ -601,3 +601,9 @@ def test_column_zero_document_markers_keep_their_yaml_meaning():
     assert read_precommit_yaml("---\na: 1\n...\n...\n") == {"a": "1"}
     with pytest.raises(UnreadableYaml, match="more than one YAML document"):
         read_precommit_yaml("a: 1\n---\nrepos: []\n")
+
+
+def test_an_indented_end_marker_after_the_document_end_is_rejected():
+    """After a real end marker, an indented `...` is content, not another marker."""
+    with pytest.raises(UnreadableYaml, match="more than one YAML document"):
+        read_precommit_yaml("a: 1\n...\n ...\n")
