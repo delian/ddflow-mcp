@@ -195,13 +195,22 @@ def test_a_reply_that_only_quotes_a_tag_copied_nothing(tmp_path, model):
     assert got[0].unclear
 
 
-def test_a_result_that_cannot_be_read_is_said_and_holds_nothing_back(tmp_path, model):
+def test_a_result_that_cannot_be_read_holds_until_a_probe_comes_back_whole(tmp_path, model):
+    """It may have been a loss, and a loss never runs out."""
     _probed(tmp_path)
     (kept,) = (tmp_path / ".ddflow/local/reviewer-reading").iterdir()
     kept.write_text("{half a fi")
-    said: list[str] = []
-    assert _review(tmp_path, on_progress=said.append).status == RV.REVIEWED
-    assert any("reading state unknown" in x for x in said)
+    res = _review(tmp_path)
+    assert res.status == RV.UNAVAILABLE and "reading state unknown" in res.reason
+    assert "ddflow reviewers test r" in res.reason
+    assert _probed(tmp_path).status == RV.REVIEWED == _review(tmp_path).status
+
+
+def test_lines_of_which_only_the_end_came_back_are_a_loss(tmp_path, model):
+    model.says = lambda text: "\n".join(x[-20:] for x in TAGGED.findall(text))
+    got: list = []
+    assert _probed(tmp_path, read_probe=got.append).status == RV.UNAVAILABLE
+    assert got[0].lost and "came back as" in got[0].detail
 
 
 def test_it_can_be_asked_without_a_checkout(model):

@@ -156,10 +156,12 @@ def judge(marks: list[tuple[str, str]], reply: str) -> tuple[str, str]:
     """(state, what differs) of one reply. Text around a copied line is no difference."""
     lines, tags = [_tidy(x) for x in reply.splitlines()], [tag for tag, _line in marks]
     got = [(mark, *_best(mark, tags, lines)) for mark in marks]
-    if not any(copy for _mark, copy, _whole in got):
+    named = [next((x for x in lines if tag in x), "") for tag in tags]
+    if not any(copy for _mark, copy, _whole in got) and 2 * sum(map(bool, named)) < len(tags):
         return UNKNOWN, "the reply holds none of the marked lines"
     wrong = []
-    for (tag, line), copy, whole in got:
+    for ((tag, line), best, whole), mention in zip(got, named, strict=True):
+        copy = best or mention
         place, sent = tag[2:].partition("-")[0], _tidy(line)[:_QUOTED]
         if not copy:
             wrong.append(f"a line at the {place} did not come back: {sent!r}")
@@ -250,7 +252,10 @@ def reading_problem(
         if got.state != UNKNOWN:
             row = {"state": got.state, "at": CLOCK.wall(), "detail": got.detail}
     elif why := row.get("unreadable"):
-        say(f"  [{rev.name}] reading state unknown: {why}; `ddflow reviewers test {rev.name}`")
+        return (
+            f"reading state unknown: {why}. It may have been a loss: `ddflow reviewers test "
+            f"{rev.name}` asks again"
+        )
     if row.get("state") != LOST:
         return ""
     when = clock.iso_at(row["at"], timespec="minutes")
