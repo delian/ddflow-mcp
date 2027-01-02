@@ -1,0 +1,10 @@
+id = "r-fix-not-avoid"
+title = "Fix the cause, don't avoid it"
+tags = ["quality"]
+scope = "project"
+priority = 90
+created = "2027-01-01T17:46:33.536932+00:00"
+updated = "2027-01-01T17:46:33.536943+00:00"
+enforcement = "block"
+
+When something fails, fix its cause. Do not make the failure go away by avoiding it: fewer workers, a longer timeout, a retry, a skip, a quarantine, a quieter or faster machine, or a narrower run. A workaround may be used to get unblocked only when the cause is filed as a bug at the same time and stays open until fixed. Ask what happens on a slower machine with fewer cores.
