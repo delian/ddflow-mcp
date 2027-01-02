@@ -1,0 +1,2 @@
+bytes = 2114
+reason = "A test that asks for a packaged file by its bare name is selected when the file changes."

@@ -29,6 +29,12 @@ scanner walks (`ddflow`, `tests`, `ddflow/**/*.py`), which is a scan (below), an
 path built entirely at run time. A path read by more tests than `[gates].unit_tests_max_files`
 keeps the ones that name it most exactly and the rest are reported as cut, never dropped silently.
 
+A test can also ask for a file by its bare name: `resolve("review_user")` reads
+`templates/prompts/review_user.md`. So a changed data file inside a Python package (a template, a
+descriptor) selects each test that holds its name without the ending as a whole string, with the
+reason `asks for <path> by its name`. When more tests than `[gates].unit_tests_name_max_tests` do,
+it is a word and not a name, and selects none of them.
+
 The index is cached by the digest of each test's source in `.ddflow/local/cache/test-reads.json`
 (a warm build parses nothing; a cold one is a few seconds on this repository).
 

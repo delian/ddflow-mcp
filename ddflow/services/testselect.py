@@ -79,6 +79,7 @@ from . import changes as CH
 from . import testidents as TI
 from . import testreach as TR
 from . import testrunner as TRN
+from .ci import named_reads as NR
 from .ci import testscope_reads as READS
 from .testrunner import pyproject as PP
 from .testrunner import pytest_runner as PT
@@ -389,6 +390,9 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
         pick.many(TI.listing_tests(packages, texts, name_max_tests), RANK_DECLARED)
         pick.many(TI.phrase_tests(phrases, texts, name_max_tests), RANK_DECLARED)
     over = _read_paths(tree, code, tests, pick, max_files, reads)
+    if reads:
+        sources = {t: TR.read_text_or_empty(tree / t) for t in tests} if code else {}
+        pick.many(NR.named(tree, code, sources, name_max_tests), RANK_DECLARED, routed=True)
     _bounded(sel, pick, max_files)
     sel.cut.extend(over)
     return sel
