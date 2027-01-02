@@ -82,6 +82,7 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     (B-unit-tests-gate-defaults-to-whole-suite) -- unless that run could never judge it
     (`suite_judge`): then the project's own command runs here (B3467436066)."""
     scope = COVER.failed_since(_unit_tests_scope(cfg, st, it, command, tree), it, command, tree)
+    scope = _unless_nothing_left(cfg, it, tree, scope)
     # reached tests past the budget (a scope double that predates the check holds none)
     over = scope.scope == "selected" and bool(getattr(scope, "cut", None))
     whole = scope.scope == "full" and not scope.needs_ci
@@ -190,21 +191,22 @@ def nothing_since_landing(tree: Path, base: str, landed: str) -> str:
     )
 
 
-def _nothing_left(cfg, it, tree: Path) -> str:
-    """Why no selection of ``it``'s unit tests can judge it: it landed and its tree adds nothing
-    to the base (B-ci-after-landing-passes-testing-nothing). "" for a phase, a promotion or a
-    project whose gate runs the whole suite: that run does test what landed."""
+def _unless_nothing_left(cfg, it, tree: Path, scope: Scope) -> Scope:
+    """``scope``, unless no selection can judge ``it``: it landed and its tree adds nothing to
+    the base (B-ci-after-landing-passes-testing-nothing). A phase, a promotion, a project whose
+    gate runs the whole suite and a run ``covered`` by one that tested the landing keep
+    theirs."""
     landed = getattr(it, "merged_sha", "") or getattr(it, "reopened_merge", "")
-    if not landed or cfg.gates.unit_tests_scope != "selected":
-        return ""
+    if not landed or scope.scope == "covered" or cfg.gates.unit_tests_scope != "selected":
+        return scope
     if it.kind == "phase" or it.promote_to:
-        return ""
+        return scope
     try:
         base = it.base or cfg.worktree.base_ref or W.default_branch(W.repo_root(tree))
     except W.GitError:
-        return ""
+        return scope
     why = nothing_since_landing(tree, W.rev(tree, base) or base, landed)
-    return why and f"{why}; `--force` runs the whole suite on it"
+    return Scope("nothing", f"{why}; `--force` runs the whole suite on it") if why else scope
 
 
 def _unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
@@ -226,8 +228,6 @@ def _unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     else the default branch."""
     if cover := COV.covering_run(cfg, st, it, command, tree):  # a merged item (B9e3ecdb39e)
         return Scope("covered", cover.why(), covered_by=cover.covered_by(), via=cover.evidence())
-    if why := _nothing_left(cfg, it, tree):
-        return Scope("nothing", why)
     if cfg.gates.unit_tests_scope != "selected":
         return Scope("full", f'[gates].unit_tests_scope = "{cfg.gates.unit_tests_scope}"')
     if it.kind == "phase" or it.promote_to:
