@@ -22,8 +22,8 @@ from ._rules import (
     has_been_adopted,
     native_rule_text,
     project_section,
-    rules_status,
 )
+from ._status import rules_status
 from ._targets import AGENT_TARGETS, FORM_BLOCK, FORM_WHOLE, NATIVE_RULES
 from ._upsert import _section_body, local_edits_path
 

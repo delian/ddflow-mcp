@@ -117,7 +117,6 @@ from ._rules import (
     native_rule_text,
     project_body,
     project_section,
-    rules_status,
 )
 from ._scaffold import (
     _WORKTREES_IGNORED,
@@ -129,6 +128,7 @@ from ._scaffold import (
     starter_config,
     write_ddflow_gitignore,
 )
+from ._status import rules_status
 from ._targets import (
     AGENT_TARGETS,
     FORM_AIDER,
