@@ -21,8 +21,8 @@ from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import approval as AP
-from ddflow.services import configcommit as CC
 from ddflow.services.approvals import config_record as CR
+from ddflow.services.configwrite import _landing as CC
 
 LANE = "lane-a"
 KEY, VALUE = "review.max_rounds", "7"

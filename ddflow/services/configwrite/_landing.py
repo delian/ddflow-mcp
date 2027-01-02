@@ -20,18 +20,18 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from ..adapters import git as G
-from ..adapters.fsio import atomic_file
-from ..adapters.toml import DEFAULT as TOML
-from ..config import Config
-from ..config_sections._layers import layer_path
-from ..core import outcome as O
-from ..infra import fsio
-from ..infra import worktree as W
-from ..infra.fsio import LockTimeout, file_lock
-from . import eventcommit as EC
-from . import shared_files as SF
-from .approvals import config_record as CR
+from ...adapters import git as G
+from ...adapters.fsio import atomic_file
+from ...adapters.toml import DEFAULT as TOML
+from ...config import Config
+from ...config_sections._layers import layer_path
+from ...core import outcome as O
+from ...infra import fsio
+from ...infra import worktree as W
+from ...infra.fsio import LockTimeout, file_lock
+from .. import eventcommit as EC
+from .. import shared_files as SF
+from ..approvals import config_record as CR
 
 SETTINGS = layer_path(Path()).as_posix()
 ATTRIBUTES = ".gitattributes"

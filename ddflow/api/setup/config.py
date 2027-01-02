@@ -17,7 +17,6 @@ from ...core.handlers.asks import asks_of
 from ...infra import tomlcfg as TC
 from ...infra import worktree as W
 from ...services import approval as AP
-from ...services import configcommit as CC
 from ...services import configwrite as CW
 from ...services.approvals import class_states as APCS
 from ...services.approvals import consume as CN
@@ -254,12 +253,12 @@ def _approval_stamp(
     target: _Target,
     approval: str,
     marked: bool,
-    lands: CC.Plan | None = None,
-) -> CC.Spent:
+    lands: CW.Plan | None = None,
+) -> CW.Spent:
     """The refusal, or the stamp and the use of the operator's approval of this write, which with
     ``lands`` is committed to main at once."""
     if not marked:
-        return CC.Spent(
+        return CW.Spent(
             _config_refused(
                 "--approval is an agent's route; a person configures it directly",
                 key=edit.set or "append-toml",
@@ -267,7 +266,7 @@ def _approval_stamp(
             )
         )
     if cfg.sources.get("agent.id") == "derived":
-        return CC.Spent(
+        return CW.Spent(
             _config_refused(
                 "config approval requires a named agent. Set --agent or DDFLOW_AGENT to your "
                 "own identity and use it for both the request and the later application.",
@@ -285,9 +284,9 @@ def _approval_stamp(
             "own with `--approval request`"
         )
     elif lands is not None:
-        why = CC.not_the_operators(row)
+        why = CW.not_the_operators(row)
     if why:
-        return CC.Spent(_config_refused(f"refusing: {why}", key=edit.set, value=edit.value))
+        return CW.Spent(_config_refused(f"refusing: {why}", key=edit.set, value=edit.value))
     approval_target = edit.set or edit.append_toml
     canon = Canon(
         verb="config.set",
@@ -313,21 +312,21 @@ def _approval_stamp(
         # the unprefixed "to ask the operator" steering message: every refusal is already
         # prefixed here -- adding "refusing: " stacked it
         # (B-config-phase-doubled-refusing-prefix).
-        return CC.Spent(_config_refused(decision.message, key=edit.set, value=edit.value))
-    return CC.Spent(stamp=decision.stamp, use=decision.use)
+        return CW.Spent(_config_refused(decision.message, key=edit.set, value=edit.value))
+    return CW.Spent(stamp=decision.stamp, use=decision.use)
 
 
-def _landing(repo: Path, cfg, edit: ConfigEdit, target: _Target) -> CC.Plan | str | None:
+def _landing(repo: Path, cfg, edit: ConfigEdit, target: _Target) -> CW.Plan | str | None:
     """The commit to main this approved write is made with, why it cannot be made now, or None for
-    a write that is none of main's (`configcommit.applies`), or adds a block and no one setting."""
-    if not edit.set or target.layer != "file" or target.label or not CC.applies(repo, cfg):
+    a write that is none of main's (`configwrite.applies`), or adds a block and no one setting."""
+    if not edit.set or target.layer != "file" or target.label or not CW.applies(repo, cfg):
         return None
     dry = CW.apply_edit(
         repo, _edit_of(edit), layer="file", dry_run=True, approved=True, tree=target.tree
     )
     if dry.error:
         return str(dry.error)
-    return CC.plan(repo, edit.set, CW._literal(_set_value(edit.set, edit.value)), dry.text)
+    return CW.plan(repo, edit.set, CW._literal(_set_value(edit.set, edit.value)), dry.text)
 
 
 def _tree_note(target: _Target) -> str:
@@ -498,11 +497,11 @@ def _change(
             agent=agent,
         )
 
-    def spend() -> CC.Spent:
+    def spend() -> CW.Spent:
         return _approval_stamp(log, cfg, state, edit, target, approval, marked, lands)
 
     if approval and lands is not None and approval != CN.REQUEST:
-        done = CC.land(
+        done = CW.land(
             repo,
             cfg,
             lands,
