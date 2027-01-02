@@ -14,6 +14,7 @@ from ...services import gates as GD
 from ...services import logblobs as LB
 from ...services import review as RV
 from ...services import review_exclude as REX
+from ...services import reviewer_trust as RT
 from ...services.completion import changed_paths
 from ...services.gates import evidence as GE
 from ...services.gates import reviewed_paths as RP
@@ -21,6 +22,7 @@ from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
 from ...services.gates.unanswered import why_unanswered
 from ...services.review import parse_claim as PC
+from ...services.two_models import is_redacted
 from .._base import _load
 from ..gates import item_tree
 from ..knowledge.regression import _unresolved_tests
@@ -650,15 +652,17 @@ def _rerun_scope(it, gate: str, revs: list, diff: str, value, chunk_max_tokens: 
             f"numbers no longer apply: run the full review (the retry of a partial round "
             f"is not counted)"
         )
-    mine = [r for r in revs if r.name == prior.get("reviewer")]
-    if not mine:
+    mine = RT.who_recorded(prior, revs)
+    if mine is None:
+        name = str(prior.get("reviewer") or "")
+        who = "the reviewer" if is_redacted(name) else f"reviewer {name!r}"
         return (
-            f"reviewer {prior.get('reviewer')!r}, which recorded {it.id}.{gate}, is not "
-            f"configured for {gate!r} now: run the full review"
+            f"{who} that recorded {it.id}.{gate} is not configured for {gate!r} now, or was "
+            "changed since: run the full review"
         )
-    if RV.effective_chunk_budget(mine[0], chunk_max_tokens) != prior.get("max_chunk_chars"):
+    if RV.effective_chunk_budget(mine, chunk_max_tokens) != prior.get("max_chunk_chars"):
         return (
-            f"max_chunk_chars is {RV.effective_chunk_budget(mine[0], chunk_max_tokens)} now, "
+            f"max_chunk_chars is {RV.effective_chunk_budget(mine, chunk_max_tokens)} now, "
             f"{prior.get('max_chunk_chars')} when {it.id}.{gate} was recorded: the chunks "
             f"differ, run the full review"
         )
@@ -666,4 +670,5 @@ def _rerun_scope(it, gate: str, revs: list, diff: str, value, chunk_max_tokens: 
     outside = [n for n in chunks if not 1 <= n <= total]
     if outside:
         return f"no chunk {outside}: the recorded review of {it.id}.{gate} had 1..{total}"
-    return mine[:1], prior, chunks
+    # with the name the log may hide: `merge_rerun` compares it, and the log hides it again
+    return [mine], {**prior, "reviewer": mine.name}, chunks

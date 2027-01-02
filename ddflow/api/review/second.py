@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...services import review as RV
+from ...services import reviewer_trust as RT
 from ...services import two_models as TM
 from ...services.gates import reviewers as GR
 from .failover import reviewer_order
@@ -120,5 +121,5 @@ def _named(model: str, rec, every: list[Any]) -> str:
     """``model``, or, when the log redacts it, that of the configured reviewer the record names."""
     if not TM.is_redacted(model):
         return model
-    name = str((rec.evidence or {}).get("reviewer") or "")
-    return next((r.model for r in every if r.name == name), model)
+    who = RT.who_recorded(rec.evidence or {}, every)
+    return who.model if who is not None else model
