@@ -96,3 +96,38 @@ def test_new_work_landed_after_a_re_claim_is_its_own_landing(item):
 
     assert code == 0, out + err
     assert _recorded(repo)[-1] == landed
+
+
+def test_rebased_work_landed_after_a_re_claim_is_its_own_landing(item):
+    """A rebase gives the branch's commits new ids: its reflog still holds that it made them."""
+    repo, _tree_ = item
+    assert run_cli(repo, "merge", "T1")[0] == 0
+    git(repo, "commit", "-qam", "events", "--allow-empty")
+    tree = _tree(repo, "T1")
+    _commit(tree, "a.py", "a = 2\n")
+    _commit(repo, "later.txt", "unrelated\n")
+    git(tree, "rebase", "-q", "main")
+    git(repo, "merge", "-q", "--ff-only", git(tree, "rev-parse", "HEAD"))
+    landed = git(repo, "rev-parse", "HEAD")
+    _commit(repo, "after.txt", "unrelated\n")
+
+    code, out, err = run_cli(repo, "merge", "T1")
+
+    assert code == 0, out + err
+    assert _recorded(repo)[-1] == landed
+
+
+def test_with_no_reflog_left_the_known_landing_is_named(item):
+    repo, _tree_ = item
+    assert run_cli(repo, "merge", "T1")[0] == 0
+    (first,) = _recorded(repo)
+    git(repo, "commit", "-qam", "events", "--allow-empty")
+    tree = _tree(repo, "T1")
+    _commit(repo, "a.py", "somebody else's\n")
+    git(tree, "merge", "-q", "--no-edit", "main")
+    git(repo, "reflog", "expire", "--expire=now", "--all")
+
+    code, out, err = run_cli(repo, "merge", "T1")
+
+    assert code == 0, out + err
+    assert _recorded(repo)[-1] == first
