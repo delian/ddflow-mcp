@@ -54,7 +54,7 @@ def rules_status(repo: Path, *, docs_dir: str = "docs/ddflow") -> list[RulesStat
                 continue  # not a defect — see the docstring
             out.append(RulesState(name, MISSING))
             continue
-        text = path.read_text("utf-8", errors="replace")
+        text = path.read_text(encoding="utf-8", errors="replace")
         state = _block_state(text, want)
         out.append(
             RulesState(
@@ -86,7 +86,7 @@ def rules_status(repo: Path, *, docs_dir: str = "docs/ddflow") -> list[RulesStat
         if not path.is_file():
             out.append(RulesState(rule.path, MISSING))
             continue
-        got = path.read_text("utf-8", errors="replace")
+        got = path.read_text(encoding="utf-8", errors="replace")
         if rule.form == FORM_AIDER:
             # Not a rules file: the question is whether Aider is TOLD to load AGENTS.md.
             listed = _aider_lists_agents_md(got)
