@@ -186,16 +186,16 @@ class _YamlReader:
         return node
 
     def _peek(self) -> tuple[int, str] | None:
-        """(indent, content without comment) of the next meaningful line, or None."""
+        """Next (indent, content) or None."""
         while self.i < len(self.lines):
             raw = self.lines[self.i]
             s = _strip_comment(raw.strip())
-            marker = s if raw == raw.lstrip() else ""
-            if (self.started and marker == "---") or (self.ended and s and marker != "..."):
+            m = raw == raw.lstrip() and s
+            if (self.started and m == "---") or (self.ended and s and m != "..."):
                 raise UnreadableYaml(f"line {self.i + 1}: more than one YAML document")
-            if marker == "---":
+            if m == "---":
                 self.started = True
-            elif marker == "...":
+            elif m == "...":
                 self.ended = True
             elif s and not s.startswith("%"):
                 self.started = True
