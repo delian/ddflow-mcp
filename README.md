@@ -807,7 +807,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=0be37a76f9d1 -->
+<!-- ddflow:begin README/tools sha=4ad2eef34624 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families, plus `ddflow_companions`
@@ -855,7 +855,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Setting up | `ddflow_rule_search` | core | Search rules by title or content, ranked by relevance, for an area or topic. |
 | Setting up | `ddflow_rule_show` | core | One rule with all its metadata: title, content, tags, scope, priority, globs, timestamps. |
 | Setting up | `ddflow_rule_sync` | standard | Sync rule files with the log: record hand edits and new files, restore missing ones. |
-| Setting up | `ddflow_setup` | core | Install ddflow into this repository, once per project: .ddflow/, driver docs, a block in AGENTS.md, git… |
+| Setting up | `ddflow_setup` | core | Install ddflow into this repository, once: .ddflow/, driver docs, a block in AGENTS.md, git hooks and, for… |
 | The rules this project runs by | `ddflow_flow_choose` | all | Record a workflow choice for this project, attributed to you, with a reason the next agent will read. |
 | The rules this project runs by | `ddflow_flow_show` | standard | How THIS project works: its branching model, release lines, and every workflow choice (model, integration… |
 | The rules this project runs by | `ddflow_workflow` | all | The rules THIS project runs by, in one answer: the gates every task and phase passes in order, the… |

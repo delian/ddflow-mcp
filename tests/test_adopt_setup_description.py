@@ -20,6 +20,7 @@ SAID = {
     "MCP entry": ".mcp.json",
     "hooks": ".claude/settings.json",
     "commands": ".claude/commands/implement.md",
+    "subagents": ".claude/agents/ddflow-reviewer.md",
     "skills": ".claude/skills/ddflow-delegate/SKILL.md",
     "rules": ".cursor/rules/ddflow.mdc",
 }
@@ -46,7 +47,9 @@ def test_it_says_that_the_default_is_every_agent_and_to_ask_first():
     assert agents.startswith("Comma-separated agents to set up: claude,")
 
 
-@pytest.mark.parametrize("words", ["git hooks", "MCP", "skills", "every agent"])
+@pytest.mark.parametrize(
+    "words", ["git hooks", "MCP", "commands", "subagents", "skills", "rules", "every agent"]
+)
 def test_the_guide_says_it_too(words: str):
     guide = (ROOT / "docs/guide/adoption.md").read_text("utf-8")
     row = next(x for x in guide.splitlines() if x.startswith("| `ddflow_setup` |"))

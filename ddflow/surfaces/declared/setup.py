@@ -205,9 +205,9 @@ COMMANDS: tuple[Command, ...] = (
         path=(),
         tool="ddflow_setup",
         prose_reason="a checklist of what it wrote and what to do next",
-        description="Install ddflow into this repository, once per project: .ddflow/, driver docs, "
-        "a block in AGENTS.md, git hooks and, for each of `agents` (default: ALL), its MCP entry, "
-        "hooks, commands, skills and rules. Ask the operator which agents first. Re-running keeps "
+        description="Install ddflow into this repository, once: .ddflow/, driver docs, a block in "
+        "AGENTS.md, git hooks and, for each of `agents` (default: ALL), its MCP entry, hooks, "
+        "commands, subagents, skills and rules. Ask the operator which agents first. Re-running keeps "
         "text outside the block. Then set the test command with ddflow_configure.",
         kind="setup",
         prose=True,
