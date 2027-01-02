@@ -1,0 +1,2 @@
+bytes = 7242
+reason = "A merge lands over uncommitted files that are already what it writes, and puts them back if it fails."
