@@ -5,11 +5,13 @@ The failing-first fixture is this repository's README as of commit 7a397be, the 
 before its catch-up: three lines of it, verbatim, whose drift the check must find.
 """
 
+import contextlib
 import os
 import re
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -161,12 +163,12 @@ def test_a_directory_that_is_not_a_repository_cannot_answer(tmp_path):
         D.check_docs(tmp_path)
 
 
-#: `check_docs(README.md)` may cost this many times a fixed reference workload measured in
-#: the same process just before it. Idle the ratio is ~6 (it grows with the repository); the
-#: checker is dominated by regex scans of every tracked file, as is the reference, so
-#: SMT/cache contention inflates both alike. 15 was 3x the idle ratio. An absolute budget
-#: flaked at 2.03 s of CPU in the parallel run on a 192-thread box (load 60-180).
-RUNTIME_RATIO = 15.0
+#: `check_docs(README.md)` may cost this many times one plain pass over the same files, measured in
+#: the same process just before it: 3x the ratio of ~1.2 on an idle host, whatever the size of the
+#: repository. The reference must read what the checker reads. A small text of its own stays in the
+#: cache of a core and ran at full speed beside a checker that a busy host's shared memory slowed 2.5
+#: times, so the ratio passed its budget with nothing wrong (B8a6d7d8acb).
+RUNTIME_RATIO = 3.6
 RUNTIME_ATTEMPTS = 3  #: contention comes and goes: the best of a few ratios is the cost
 _REF_TEXT = (
     "def some_function(arg_one, arg_two):  # a --flag\n    return arg_one + arg_two\n" * 160_000
@@ -188,17 +190,27 @@ def _cost(fn):
     return _cpu() - start, result
 
 
-def _reference_cost() -> float:
-    """CPU seconds of a fixed regex-scan workload shaped like the checker's own."""
-    spent, _ = _cost(lambda: set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", _REF_TEXT)))
-    return max(spent, 0.01)
+def _one_pass(root: Path) -> set[str]:
+    """The words of every file the checker may look into: read, decode, one scan."""
+    words: set[str] = set()
+    for path in D._tree(root):
+        if not D.is_state(path) and (root / path).stat().st_size <= D._MAX_CODE_BYTES:
+            text = (root / path).read_bytes().decode("utf-8", "ignore")
+            words.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text))
+    return words
+
+
+def _reference_cost(root: Path) -> float:
+    spent, words = _cost(lambda: _one_pass(root))
+    assert len(words) > 10_000, "the reference read nothing"
+    return spent
 
 
 def test_runtime_on_this_repositorys_readme():
     root = Path(__file__).resolve().parents[1]
     ratios, seconds = [], []
     for _ in range(RUNTIME_ATTEMPTS):
-        reference = _reference_cost()
+        reference = _reference_cost(root)
         spent, report = _cost(lambda: D.check_docs(root, docs=["README.md"]))
         ratios.append(spent / reference)
         seconds.append(spent)
@@ -251,20 +263,33 @@ def test_which_flags_a_text_spells(text, flags):
     assert D._CORPUS_FLAG.findall(text) == flags
 
 
-def test_the_readme_budget_catches_a_checker_that_became_quadratic(monkeypatch):
-    real = D.check_docs
+def test_the_reference_is_slowed_by_what_slows_the_checker(monkeypatch):
+    """A host where each file of the tree costs more, the checker's and the reference's alike: the
+    budget holds. With a reference that reads no file it did not (B8a6d7d8acb)."""
+    real = Path.stat
 
-    def quadratic(*args, **kwargs):
+    def slow(self, **kwargs):
+        sum(range(12_000))
+        return real(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", slow)
+    test_runtime_on_this_repositorys_readme()
+
+
+@pytest.mark.parametrize("burnt, held", [(0.5, False), (0.0, True)])
+def test_the_readme_budget_catches_a_checker_that_became_quadratic(monkeypatch, burnt, held):
+    """It is the work of the checker that breaks the budget: one that does nothing keeps it."""
+    report = types.SimpleNamespace(checked={"identifiers": 51})
+
+    def checker(*_args, **_kwargs):
         start = _cpu()
-        while _cpu() - start < 1.0:  # a sleep-free busy loop: one CPU second, whatever the load
+        while _cpu() - start < burnt:  # a sleep-free busy loop: CPU seconds, whatever the load
             pass
-        return real(*args, **kwargs)
+        return report
 
-    monkeypatch.setattr(D, "check_docs", quadratic)
-    # a pinned reference (0.05 s: 5x lighter than idle) so the mutation does not race the load
-    monkeypatch.setattr(sys.modules[__name__], "_reference_cost", lambda: 0.05)
-    monkeypatch.setattr(sys.modules[__name__], "RUNTIME_ATTEMPTS", 1)
-    with pytest.raises(AssertionError, match="reference workload"):
+    monkeypatch.setattr(D, "check_docs", checker)
+    monkeypatch.setattr(sys.modules[__name__], "_reference_cost", lambda _root: 0.05)
+    with contextlib.nullcontext() if held else pytest.raises(AssertionError, match="reference"):
         test_runtime_on_this_repositorys_readme()
 
 
