@@ -182,13 +182,17 @@ def test_a_file_that_was_gone_and_is_written_by_a_failed_merge_is_named(both, mo
     _same(repo)
     (repo / "gone.md").unlink()
 
+    index = _git(repo, "ls-files", "--stage")
+
     def fails(_real):
         (repo / "gone.md").write_text("half a merge\n")
+        _git(repo, "add", "gone.md")
         return SAME.G.GitResult(1, "", "no")
 
     _second_try(monkeypatch, fails)
     r = _merge(repo, wt)
     assert not r.ok and "gone.md was written anew meanwhile" in r.err
+    assert _git(repo, "ls-files", "--stage") == index, "what was staged is as it was"
 
 
 @pytest.mark.parametrize("what", ["_not_landed", "rmtree"])
@@ -205,18 +209,21 @@ def test_trouble_after_the_landing_does_not_call_it_refused(both, monkeypatch, w
     assert _git(repo, "show", "HEAD:doc.md") == NEW.strip()
 
 
-def test_it_does_not_look_for_a_free_folder_for_ever(both):
+def test_folders_of_killed_landings_do_not_stop_the_next_one(both):
     repo, wt = both
     _same(repo)
-    for n in range(SAME.LEFTOVERS):
-        (repo / ".git" / SAME.FOLDER / str(n)).mkdir(parents=True)
-    r = _merge(repo, wt)
-    assert not r.ok and SAME.FOLDER in r.err and (repo / "doc.md").read_text() == NEW
+    old = repo / ".git" / SAME.FOLDER / "0" / "doc.md"
+    old.parent.mkdir(parents=True)
+    old.write_text("of a killed landing\n")
+    assert _merge(repo, wt).ok
+    assert _left(repo) == [str(old)], "and its copies stay where they are"
 
 
 def test_what_somebody_writes_in_the_middle_is_not_overwritten(both, monkeypatch):
     repo, wt = both
     _same(repo)
+    _git(repo, "add", "doc.md")
+    index = _git(repo, "ls-files", "--stage")
     from ddflow.infra.worktree import _merge as M
 
     real, asked = M._merge_at, []
@@ -231,6 +238,7 @@ def test_what_somebody_writes_in_the_middle_is_not_overwritten(both, monkeypatch
     monkeypatch.setattr(M, "_merge_at", meanwhile)
     r = _merge(repo, wt)
     assert (repo / "doc.md").read_text() == "typed just now\n"
+    assert _git(repo, "ls-files", "--stage") == index, "what was staged is as it was"
     (kept,) = _left(repo)
     assert kept in r.err and Path(kept).read_text() == NEW
 

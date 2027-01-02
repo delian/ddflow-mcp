@@ -15,12 +15,11 @@ Ports and adapters: git through its adapter; files are only renamed, never read 
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ...adapters import git as G
-from ..fsio import rmtree
+from ..fsio import rmtree, unused_dir
 from ._inway import (
     Blob,
     _checkout,
@@ -37,8 +36,6 @@ from ._inway import (
 from ._mergecore import GIT_REFUSED, _overwritten
 
 FOLDER = "ddflow-same"
-#: How many folders of killed landings may be left before the next one is refused.
-LEFTOVERS = 20
 
 
 @dataclass(frozen=True)
@@ -88,10 +85,9 @@ def _back(folder: Path, tree: Path, files: list[_Same]) -> str:
         at, kept = tree / f.path, folder / f.path
         try:
             ours = not _is_there(at) or _on_disk(at, tree, f.path, store=False) == f.head
-            if _is_there(kept):
-                if not ours:
-                    left.append(f"{f.path} was written anew meanwhile, and yours is {kept}")
-                    continue
+            if _is_there(kept) and not ours:
+                left.append(f"{f.path} was written anew meanwhile, and yours is {kept}")
+            elif _is_there(kept):
                 at.parent.mkdir(parents=True, exist_ok=True)
                 kept.replace(at)
             elif f.want is None and not ours:
@@ -114,11 +110,9 @@ def _folder(tree: Path) -> Path:
     """A new folder for one landing; an older one is what a killed landing left."""
     home = Path(_git(tree, "rev-parse", "--absolute-git-dir").out) / FOLDER
     home.mkdir(exist_ok=True)
-    for n in range(LEFTOVERS):
-        with suppress(FileExistsError):
-            (home / str(n)).mkdir()
-            return home / str(n)
-    raise OSError(f"{home} holds {LEFTOVERS} folders of landings that were killed; look at them")
+    folder = unused_dir("", home)
+    folder.mkdir()
+    return folder
 
 
 def _said(r: G.GitResult, more: str) -> G.GitResult:
