@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "merge-same-files"
+why = "git refuses to merge over an uncommitted file even when it says exactly what the merge writes, so an item that lands files the operator already has in the checkout could not land (bug B9fb87286df)."
+effect = "`ddflow merge` lands over uncommitted files of the checkout when every one in its way is already what the merge writes, content, mode and staged version, and names them. If the merge then fails they are put back as they were. One that differs stops it as before, untouched, and the refusal names it; it no longer advises to commit or move the files."
+impact = "additive"
