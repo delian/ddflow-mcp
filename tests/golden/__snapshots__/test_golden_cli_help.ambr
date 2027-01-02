@@ -3605,7 +3605,8 @@
       add                 add a reviewer from a preset
       approve             a PERSON vouches for a tool-written reviewer entry (refused under an agent
                           identity); with no name, list the entries waiting (anyone may)
-      test                send a tiny known-buggy diff and check the reply
+      test                check that a reviewer reads all it is sent (made-up marked text), then its
+                          reply to a tiny diff
   
   options:
     -h, --help            show this help message and exit

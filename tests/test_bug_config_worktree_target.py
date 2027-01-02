@@ -43,7 +43,7 @@ def proj(repo):
     """An adopted project whose committed config is tracked, so a worktree has its own copy."""
     assert run_cli(repo, "init")[0] == OK
     _committed(repo).write_text(SEED, "utf-8")
-    git_quiet(repo, "add", "-f", ".ddflow/config.toml")
+    git_quiet(repo, "add", "-f", ".ddflow/config.toml", ".gitattributes")
     git_quiet(repo, "commit", "-qm", "config")
     return repo
 
