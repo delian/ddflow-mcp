@@ -62,6 +62,8 @@ def _bound_notes(d: dict) -> list[str]:
         names = ", ".join(t["path"] for t in cut[:_CUT_SHOWN])
         more = ", ..." if len(cut) > _CUT_SHOWN else ""
         notes.append(f"  ({len(cut)} farther test file(s) cut at the budget: {names}{more})")
+    if also := d.get("also_in_ci"):
+        notes.append(f"  ({also['text']})")
     if d.get("cut_at_hubs"):
         notes.append(f"  (import walk not continued through hub(s): {', '.join(d['cut_at_hubs'])})")
     if d.get("full_reason"):
