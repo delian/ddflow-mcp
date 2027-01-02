@@ -20,7 +20,7 @@ from .gates.defs import GateDef
 from .gates.suite_shape import _runs_whole_suite
 from .pipeline_diff import effective_pipeline
 from .suite_judge import cannot_judge
-from .testselect import Selected, run_command, select
+from .testselect import Selected, changed_files, run_command, select
 from .unit_scope import Scope
 
 
@@ -178,6 +178,35 @@ def _with_the_cut(scope: Scope, command: str, tree: Path) -> Scope:
     )  # fmt: skip
 
 
+def nothing_since_landing(tree: Path, base: str, landed: str) -> str:
+    """Why a selected run of an item that ``landed`` can judge nothing, or "": ``tree`` adds
+    nothing to ``base``, so the run would pass having tested none of the change
+    (B-ci-after-landing-passes-testing-nothing). Unknown to git is not "nothing"."""
+    if not landed or changed_files(tree, base) != []:
+        return ""
+    return (
+        f"nothing of the change is tested here: it landed as {landed[:12]} and this tree adds "
+        f"nothing to {base[:12]}, so a selected run has no test of it to run"
+    )
+
+
+def _nothing_left(cfg, it, tree: Path) -> str:
+    """Why no selection of ``it``'s unit tests can judge it: it landed and its tree adds nothing
+    to the base (B-ci-after-landing-passes-testing-nothing). "" for a phase, a promotion or a
+    project whose gate runs the whole suite: that run does test what landed."""
+    landed = getattr(it, "merged_sha", "") or getattr(it, "reopened_merge", "")
+    if not landed or cfg.gates.unit_tests_scope != "selected":
+        return ""
+    if it.kind == "phase" or it.promote_to:
+        return ""
+    try:
+        base = it.base or cfg.worktree.base_ref or W.default_branch(W.repo_root(tree))
+    except W.GitError:
+        return ""
+    why = nothing_since_landing(tree, W.rev(tree, base) or base, landed)
+    return why and f"{why}; `--force` runs the whole suite on it"
+
+
 def _unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     """Whether the unit_tests gate runs the selection or the whole suite for item ``it``.
 
@@ -197,6 +226,8 @@ def _unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     else the default branch."""
     if cover := COV.covering_run(cfg, st, it, command, tree):  # a merged item (B9e3ecdb39e)
         return Scope("covered", cover.why(), covered_by=cover.covered_by(), via=cover.evidence())
+    if why := _nothing_left(cfg, it, tree):
+        return Scope("nothing", why)
     if cfg.gates.unit_tests_scope != "selected":
         return Scope("full", f'[gates].unit_tests_scope = "{cfg.gates.unit_tests_scope}"')
     if it.kind == "phase" or it.promote_to:

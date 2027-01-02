@@ -489,6 +489,7 @@ _UNFORCED = {
     "deferred": "its suite was left to the scheduled run",
     "selected": "it would run the selected tests",
     "full": "it would refuse until ci passed on this tree",
+    "nothing": "nothing of the change was left to select",
 }
 
 
@@ -501,7 +502,8 @@ def _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced):
         scope = TSC.Scope(
             "full", f"forced: the whole suite was asked for ({_UNFORCED[scope.scope]})"
         )
-    if scope.needs_ci:  # never the whole suite unasked: refuse, say rerun ci
+    # never the whole suite unasked: refuse, say what runs it (rerun ci, or --force)
+    if scope.needs_ci or scope.scope == "nothing":
         refusal = O.refused(
             "gate.run", scope.why, id=it.id, gate=gdef.id, outcome="", evidence=scope.evidence()
         )

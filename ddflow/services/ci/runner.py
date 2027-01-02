@@ -24,6 +24,7 @@ from ..gates.baseline import test_check
 from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
+from ..testscope import nothing_since_landing
 from . import admission as AD
 from . import conditions as CD
 from . import guards as GD
@@ -116,7 +117,9 @@ def _merge_refused(cmd: str, sha: str, failure) -> Result:
     return Result(status, command=cmd, sha=sha, reason=failure)
 
 
-def _plan(cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_item):
+def _plan(  # noqa: PLR0913 -- one keyword per facet of the run being planned
+    cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_item, landed
+):
     """The check command scoped to ``tree``'s diff, and the scope an item's run plans in it
     (``_default_on_the_diff`` then ``CS.plan``). For a full-suite or named-command run both keep
     their defaults: the command as written, and no planned scope."""
@@ -140,6 +143,8 @@ def _plan(cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_
         )
         if scope.scope == "full":  # Selection itself escalated: it owns the slow tier too.
             cmd = with_slow_tier(tree, cfg, cmd)
+        else:  # a whole suite tests what landed; a selection of nothing does not
+            scope.untested = nothing_since_landing(tree, since, landed)
     return cmd, scope
 
 
@@ -158,6 +163,7 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     rates: Sequence[float] = (),
     extra_env: dict[str, str] | None = None,
     klass: str | None = None,
+    landed: str = "",
 ) -> Result:
     """Run the CI command on `ref` merged with `base` (default: the repo's default branch).
     ``timeout_s`` replaces `[ci].timeout_s` for this run when it is positive, and budgets the
@@ -223,6 +229,7 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
             extra_env=extra_env,
             klass=klass,
             facts=facts,
+            landed=landed,
         )
     res.run = facts
     return res
@@ -318,6 +325,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     extra_env=None,
     klass=None,
     facts=None,
+    landed="",
 ) -> Result:
     """Once ``sha`` and ``base`` are resolved: plan the scope, decide the host suite slot, merge
     the tree when the checks RUN -- under the slot for a full-suite run, so a base that moved
@@ -341,6 +349,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             full=full,
             override=override,
             for_item=for_item,
+            landed=landed,
         )
         facts["scope"] = _run_scope(override, planned[1])
         CD.bind(planned[1], facts)
@@ -556,6 +565,9 @@ def _stale_pins(
 def _ends_early(repo, cfg, tree, sha, base, custom, tick, left, cmd, scope):
     """``(what ends the run before a stage of it starts, the scope)``; a custom command runs as
     written."""
+    if why := getattr(scope, "untested", ""):
+        why += "; `--full` (`ddflow gate run <id> ci --full`) runs the whole suite on it"
+        return Result("unavailable", command=cmd, sha=sha, reason=why), scope
     if stale := _stale_pins(tree, cfg, base, custom=custom, repo=repo):
         return Result("failed", command=cmd, sha=sha, reason=stale), scope
     if custom:
