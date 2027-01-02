@@ -214,15 +214,28 @@ def test_two_lone_backticks_in_two_paragraphs_do_not_hide_an_import(repo: Path):
     assert (repo / "CLAUDE.md").read_text() == text
 
 
-@pytest.mark.parametrize("code", ["    @AGENTS.md", "\t@AGENTS.md"], ids=["spaces", "tab"])
-def test_an_import_in_an_indented_code_block_is_none(repo: Path, code: str):
-    (repo / "CLAUDE.md").write_text(f"# Mine\n\nTo import it, write:\n\n{code}\n")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "# Mine\n\nWrite:\n\n    @AGENTS.md\n",
+        "# Mine\n\nWrite:\n\n\t@AGENTS.md\n",
+        "# Mine\n    @AGENTS.md\n",
+        "    @AGENTS.md\n",
+        "# Mine\n\n- Write:\n\n        @AGENTS.md\n",
+        "# Mine\n\n- Read first:\n    @AGENTS.md\n",
+    ],
+    ids=["code", "tab", "after-a-title", "first-line", "code-in-a-list", "list"],
+)
+def test_an_import_indented_like_code_is_not_relied_on(repo: Path, text: str):
+    """The last one is a real import. Doubt costs the block a second time; the other mistake would
+    leave Claude Code without the rules."""
+    (repo / "CLAUDE.md").write_text(text)
     _adopt(repo)
     assert BLOCK.owns((repo / "CLAUDE.md").read_text())
 
 
-def test_an_indented_import_in_a_list_still_counts(repo: Path):
-    text = f"# Mine\n\n- Read first:\n    {IMPORT}\n"
-    (repo / "CLAUDE.md").write_text(text)
+@pytest.mark.parametrize("line", ["- @AGENTS.md", "   @AGENTS.md", "> @AGENTS.md"])
+def test_an_import_that_is_plainly_one_counts(repo: Path, line: str):
+    (repo / "CLAUDE.md").write_text(f"# Mine\n\n{line}\n")
     _adopt(repo)
-    assert (repo / "CLAUDE.md").read_text() == text
+    assert (repo / "CLAUDE.md").read_text() == f"# Mine\n\n{line}\n"
