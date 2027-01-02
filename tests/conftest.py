@@ -25,6 +25,7 @@ os.environ["DDFLOW_LAUNCH_ROOT"] = str(Path(__file__).resolve().parents[1])
 from ddflow.adapters import unreviewed
 from ddflow.config import Config
 from ddflow.infra.log import EventLog
+from ddflow.services import harnessreg
 
 # No background git maintenance in git processes that inherit this environment (B4bb3c23c45): see tests/_gitquiet.py.
 _gitquiet.quiet_git(os.environ)
@@ -327,8 +328,9 @@ CALLER_IDENTITY_VARS = (
     "DDFLOW_AGENT",
     "DDFLOW_SESSION_ID",
     "CLAUDE_SESSION_ID",
-    "CLAUDE_CODE_SESSION_ID",
     "GEMINI_SESSION_ID",
+    # every packaged harness's session variable: whichever agent runs the suite, none leaks in
+    *(var for h in harnessreg.load() if h.env for var in h.env.session_id),
     "CLAUDECODE",  # a harness marker: ddflow would take every test command for an agent's
 )
 
