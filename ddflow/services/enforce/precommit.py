@@ -194,7 +194,7 @@ class _YamlReader:
                 raise UnreadableYaml(f"line {self.i + 1}: more than one YAML document")
             if s == "---":
                 self.started = True
-            elif s == "...":
+            elif s == "..." and raw == raw.lstrip():
                 self.ended = True
             elif s and not s.startswith("%"):
                 self.started = True

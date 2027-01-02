@@ -575,3 +575,22 @@ def test_yaml_reader_matches_pyyaml_structure_on_edge_forms(text, expected):
             read_precommit_yaml(text)
         return
     assert read_precommit_yaml(text) == expected
+
+
+def test_an_indented_document_end_marker_is_a_nested_plain_scalar():
+    """Bug B5c95a55ca4's exact repro: only column 0 makes `...` a document marker."""
+    assert read_precommit_yaml("a:\n ...\n") == {"a": "..."}
+
+
+def test_an_indented_document_end_marker_continues_a_folded_plain_scalar():
+    """An indented `...` is part of an entry's folded value, not a marker to drop."""
+    assert read_precommit_yaml("entry: ddflow hooks check-commit\n ...\n") == {
+        "entry": "ddflow hooks check-commit ..."
+    }
+
+
+def test_column_zero_document_markers_keep_their_yaml_meaning():
+    """Inputs already accepted by the reader retain their document-boundary behavior."""
+    assert read_precommit_yaml("---\na: 1\n...\n...\n") == {"a": "1"}
+    with pytest.raises(UnreadableYaml, match="more than one YAML document"):
+        read_precommit_yaml("a: 1\n---\nrepos: []\n")
