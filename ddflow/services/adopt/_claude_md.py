@@ -30,6 +30,24 @@ _INERT = re.compile(
 )
 
 
+_LIST_ITEM = re.compile(r" {0,3}(?:[-*+]|\d{1,9}[.)])\s")
+
+
+def _imports_source(text: str) -> bool:
+    """Whether Claude Code follows an import of `AGENTS.md` in ``text``. An indented line after a blank
+    one is code, unless it goes on with a list."""
+    blank = code = listed = False
+    for line in _INERT.sub("", text).splitlines():
+        indented = line.startswith(("    ", "\t"))
+        if line.strip() and not indented:
+            listed = bool(_LIST_ITEM.match(line)) or (listed and not blank)
+        code = indented and not listed and (blank or code)
+        blank = not line.strip()
+        if not code and _IMPORT.search(line):
+            return True
+    return False
+
+
 def _outside(text: str) -> str:
     """``text`` without its managed blocks."""
     for lo, hi in reversed(block_spans(text)):
@@ -58,7 +76,7 @@ def plan_claude_md(path: Path) -> str:
     if newer:
         return KEEP
     held = mine != text
-    if _IMPORT.search(_INERT.sub("", mine)):
+    if _imports_source(mine):
         return DROP if held else AS_IS
     return CONVERT if _untouched(path, text, mine) else KEEP
 

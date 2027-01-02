@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from conftest import run_cli
 
-from ddflow.services.adopt import BLOCK, project_section
+from ddflow.services.adopt import BLOCK, block_spans, project_section
 
 OWN = "# Shop\n\nRun the tests with `make check`.\n"
 IMPORT = "@AGENTS.md"
@@ -173,10 +173,21 @@ def test_the_replaced_file_is_backed_up_byte_for_byte(repo: Path, how: str):
     ids=["below", "above", "title", "comment", "in-block", "digest", "no-digest", "two-blocks"],
 )
 def test_a_file_not_proven_untouched_is_never_replaced(repo: Path, change):
-    (repo / "CLAUDE.md").write_text(change(_made_by_an_older_adopt(repo)))
+    old = _made_by_an_older_adopt(repo)
+    mine = change(old)
+    (repo / "CLAUDE.md").write_text(mine)
     _adopt(repo, "--refresh-docs")
     after = (repo / "CLAUDE.md").read_text()
-    assert BLOCK.owns(after) and IMPORT not in after.splitlines()
+    assert len(block_spans(after)) == 1 and IMPORT not in after.splitlines()
+    assert _outside(after).split() == _outside(mine).split()
+    if "One rule more." in mine:  # an edit inside the block is kept beside the file
+        assert "One rule more." in (repo / "CLAUDE.md.local-edits").read_text()
+
+
+def _outside(text: str) -> str:
+    for lo, hi in reversed(block_spans(text)):
+        text = text[:lo] + text[hi:]
+    return text
 
 
 def test_the_plan_calls_a_block_adopt_just_wrote_current(repo: Path):
@@ -190,13 +201,28 @@ def test_a_block_a_newer_ddflow_wrote_stays_even_beside_a_second_one(repo: Path)
     newer = re.sub(r" fmt=\d+", " fmt=99", project_section(), count=1)
     text = f"{IMPORT}\n\n{newer}\n{project_section()}"
     (repo / "CLAUDE.md").write_text(text)
-    run_cli(repo, "adopt", "--refresh-docs")
+    code, out, err = run_cli(repo, "adopt", "--refresh-docs")
+    assert code == 3 and "REFUSED CLAUDE.md" in out + err, out + err
     assert (repo / "CLAUDE.md").read_text() == text
 
 
 def test_two_lone_backticks_in_two_paragraphs_do_not_hide_an_import(repo: Path):
     """A code span ends with its paragraph: Claude Code follows this import, so no block is added."""
     text = f"Use the ` key.\n\n{IMPORT}\n\nThe ` key again.\n"
+    (repo / "CLAUDE.md").write_text(text)
+    _adopt(repo)
+    assert (repo / "CLAUDE.md").read_text() == text
+
+
+@pytest.mark.parametrize("code", ["    @AGENTS.md", "\t@AGENTS.md"], ids=["spaces", "tab"])
+def test_an_import_in_an_indented_code_block_is_none(repo: Path, code: str):
+    (repo / "CLAUDE.md").write_text(f"# Mine\n\nTo import it, write:\n\n{code}\n")
+    _adopt(repo)
+    assert BLOCK.owns((repo / "CLAUDE.md").read_text())
+
+
+def test_an_indented_import_in_a_list_still_counts(repo: Path):
+    text = f"# Mine\n\n- Read first:\n    {IMPORT}\n"
     (repo / "CLAUDE.md").write_text(text)
     _adopt(repo)
     assert (repo / "CLAUDE.md").read_text() == text
