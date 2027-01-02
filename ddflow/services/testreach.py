@@ -303,7 +303,7 @@ def reach(g: Graph, changed: list[str], hubs: dict[str, int], max_hops: int = 2)
         mod, origin, why, hops = queue.popleft()
         for f in sorted(g.importers.get(mod, ())):
             fm = module_name(f)
-            if f not in out.files:
+            if f not in out.files or hops < out.files[f][1]:  # noted through a facade before
                 out.files[f] = (why, hops)
             if f.endswith("__init__.py") and hops < max_hops:
                 _through_facade(g, fm, mod, hops, out)
