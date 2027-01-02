@@ -349,7 +349,9 @@ def _judge_window(shared: Path, part: int, counts: tuple[int, int]) -> bool:
     """Judge the share of held tests over the whole window, as one: each part leaves its counts in
     ``shared`` and then looks for the others', so the last one to end finds all of them, in
     whatever order the workers run them. Whether this was the last."""
-    (shared / f"recall-{part}").write_text(f"{counts[0]} {counts[1]}")
+    written = shared / f"recall-{part}.part"
+    written.write_text(f"{counts[0]} {counts[1]}")
+    written.replace(shared / f"recall-{part}")  # in one step: who sees the file can read it all
     files = [shared / f"recall-{k}" for k in range(PARTS)]
     if not all(f.is_file() for f in files):
         return False
@@ -373,6 +375,29 @@ def test_the_selection_holds_the_tests_recent_merges_changed_with_their_source(p
     assert len(shas) <= SCAN, f"{len(shas)} merges replayed, the bound is {SCAN}"
     counts = _judge({sha: r for sha in _part(shas, part) if (r := _one(sha)) is not None})
     _judge_window(shared, part, counts)
+
+
+def test_the_shared_folder_is_of_this_run(shared, tmp_path):
+    """Not the folder of all runs of a user, where the counts of another one could lie."""
+    assert shared in tmp_path.parents
+    assert not shared.name.startswith("pytest-of-")
+
+
+def test_counts_that_are_still_written_are_not_read(tmp_path, monkeypatch):
+    """Another part looks while this one writes: it finds no file yet, and not an empty one."""
+    for k in range(1, PARTS):
+        _judge_window(tmp_path, k, (1, 1))
+    seen = []
+    real = Path.write_text
+
+    def slow(self, text, *args, **kwargs):
+        real(self, "")
+        seen.append((tmp_path / "recall-0").exists())
+        return real(self, text, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", slow)
+    assert _judge_window(tmp_path, 0, (1, 1))
+    assert seen == [False]
 
 
 @pytest.mark.parametrize("order", [(0, 1, 2, 3), (3, 1, 0, 2)])
