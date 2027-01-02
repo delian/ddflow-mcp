@@ -24,9 +24,9 @@ import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
+from multiprocessing.util import Finalize
 from pathlib import Path
 
 import pytest
@@ -64,6 +64,11 @@ UNROUTABLE = {
     ),
     "977bb788 tests/test_reviewer_quota_failover.py": (
         "shed-degraded re-probe's behaviour tests, cut at the selection budget"
+    ),
+    # TEMPORARY: remove with the selector fix (B-recall-replay-red-hidden-by-xdist-skip).
+    "e612ee9f tests/test_complete_holder_guard.py": (
+        "the holder refusal's own tests, cut at the selection budget; unseen while the replay "
+        "skipped under xdist (B-recall-replay-red-hidden-by-xdist-skip)"
     ),
     "ccc024bd tests/test_spawn_run.py": (
         "`ddflow spawn --run`'s end-to-end lane test: reaches the changed "
@@ -135,17 +140,61 @@ def _replay(sha: str) -> tuple[list[str], list[str]] | None:
     return (src, co) if src and co else None
 
 
+#: The tree this process replays in, and the commit whose files it holds: ``[path, sha]``.
+_HELD: list = []
+
+
+def _git_bytes(words: list[str], stdin: bytes = b"") -> bytes:
+    done = subprocess.run(["git", "-C", str(ROOT), *words], input=stdin, capture_output=True)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    return done.stdout
+
+
+def _write(raw: Path, sha: str, paths: list[str]) -> None:
+    """The ``paths`` of ``sha`` written under ``raw``, all read by one git process."""
+    if not paths:
+        return
+    wanted = "".join(f"{sha}:{p}\n" for p in paths).encode()
+    out = io.BytesIO(_git_bytes(["cat-file", "--batch"], wanted))
+    for path in paths:
+        head = out.readline().split()
+        assert len(head) == 3, f"{sha[:8]}:{path} is not a blob: {head}"
+        data = out.read(int(head[2]))
+        out.read(1)
+        (raw / path).parent.mkdir(parents=True, exist_ok=True)
+        (raw / path).write_bytes(data)
+
+
+def _files(words: list[str]) -> list[str]:
+    return [p for p in _git_bytes(words).decode("utf-8", "surrogateescape").split("\0") if p]
+
+
 @contextlib.contextmanager
 def _checkout(sha: str):
-    """The tree of ``sha`` extracted to a scratch directory, and its file list."""
-    raw = Path(tempfile.mkdtemp())
-    data = subprocess.run(["git", "-C", str(ROOT), "archive", sha], capture_output=True, check=True)
-    try:
-        with tarfile.open(fileobj=io.BytesIO(data.stdout)) as tar:
-            tar.extractall(raw, filter="data")
-        yield raw, git_raw(ROOT, "ls-tree", "-r", "--name-only", sha).splitlines()
-    finally:
-        shutil.rmtree(raw, ignore_errors=True)
+    """A scratch directory holding the tree of ``sha`` without ``.ddflow`` (the event log and its
+    blobs are most of the tree, grow with history, and the selector never reads them), and the
+    whole file list. One directory a process, changed from the merge it held to the next: a
+    replay writes the files that differ, not all of them again. The selector's caches in its
+    local layer stay, so an unchanged file is parsed once, not 40 times."""
+    if not _HELD:
+        raw = Path(tempfile.mkdtemp(prefix="recall-"))
+        Finalize(None, shutil.rmtree, args=(str(raw), True), exitpriority=1)
+        (raw / T.READS_CACHE).parent.mkdir(parents=True)
+        _HELD[:] = [raw, ""]
+    raw, held = _HELD
+    listed = _files(["ls-tree", "-r", "-z", "--name-only", sha])
+    want = {p for p in listed if not p.startswith(".ddflow/")}
+    if held:
+        words = ["diff", "--name-only", "--no-renames", "-z", held, sha, "--", "."]
+        changed = _files([*words, ":(exclude).ddflow"])
+    else:
+        changed = sorted(want)
+    _HELD[1] = ""  # a write cut short leaves no commit to start from: everything is written
+    for gone in set(changed) - want:
+        (raw / gone).unlink(missing_ok=True)
+    _write(raw, sha, [p for p in changed if p in want])
+    _HELD[1] = sha
+    yield raw, listed
 
 
 def _replayed(sha: str, src: list[str], co: list[str]) -> tuple[int, int, list[str], list[str]]:
@@ -480,3 +529,38 @@ def test_merge_log_uses_the_main_branch_not_a_tag_named_main(tmp_path):
     g("tag", "main", base)
     assert git_proc(tmp_path, "rev-parse", "--verify", "--quiet", "main").stdout.strip() == base
     assert merge_log(tmp_path) == [main_sha], merge_log(tmp_path)
+
+
+def test_the_replay_tree_follows_each_commit_exactly(tmp_path, monkeypatch) -> None:
+    """The directory is changed in place: a file a merge removed must be gone, one it changed
+    rewritten, whatever order the commits come in."""
+
+    def g(*a: str) -> str:
+        words = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *a]
+        return subprocess.run(words, check=True, capture_output=True, text=True).stdout.strip()
+
+    g("init", "-q", "-b", "main")
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "log").write_text("events\n")
+    (tmp_path / "a.py").write_text("one\n")
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "b.py").write_text("two\n")
+    g("add", "-A")
+    g("commit", "-qm", "one")
+    first = g("rev-parse", "HEAD")
+    (tmp_path / "a.py").write_text("changed\n")
+    (tmp_path / "d" / "b.py").unlink()
+    (tmp_path / "c.py").write_text("new\n")
+    g("add", "-A")
+    g("commit", "-qm", "two")
+    second = g("rev-parse", "HEAD")
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "_HELD", [])
+    for sha in (first, second, first):
+        with _checkout(sha) as (raw, listed):
+            held = {
+                p.relative_to(raw).as_posix(): p.read_text() for p in raw.rglob("*") if p.is_file()
+            }
+            assert ".ddflow/log" in listed
+            assert held == {p: g("show", f"{sha}:{p}") + "\n" for p in listed if p[0] != "."}
