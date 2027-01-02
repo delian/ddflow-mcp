@@ -10,7 +10,9 @@ coordinator's note and the project's own addition (`[session].agent_brief_extra`
 
 The template is split into sections by ``<!-- section: NAME -->`` lines. A section the project
 switched off (`[session].agent_brief_off`) or that renders empty is left out; over
-`[session].agent_brief_max_chars` the lessons and then the decisions are cut, never the rules.
+`[session].agent_brief_max_chars` the lessons are cut, never the rules. The decisions bind, so they
+have a room of their own (`[session].agent_brief_decision_chars`) and every one is named whatever
+that takes (D-guidance-delivery-2026-11-30).
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import re
 from dataclasses import dataclass, field
 
 from ..config import id_problem
+from ..core import provenance as PV
 from . import prompts as P
 from .guidance import inject as GI
 from .guidance.resolve import GLOBS
@@ -31,6 +34,33 @@ AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 class Lesson:
     id: str
     line: str
+
+
+@dataclass(frozen=True)
+class Decision:
+    """A decision that governs the item, as recorded: whoever renders it fences it."""
+
+    id: str
+    title: str
+    text: str
+    origin: PV.Origin
+    superseded_by: str = ""
+
+    @property
+    def name(self) -> str:
+        """Its id and that it is superseded, so nobody follows an old one. Fit to stand outside a tag:
+        both are recorded data, so nothing but one word of each can come through."""
+        return re.sub(r"[^\w.:-]+", "_", self.id) + self.mark
+
+    @property
+    def mark(self) -> str:
+        if not self.superseded_by:
+            return ""
+        return (
+            " (SUPERSEDED)"
+            if id_problem(self.superseded_by)
+            else f" (SUPERSEDED by {self.superseded_by})"
+        )
 
 
 @dataclass
@@ -48,10 +78,11 @@ class Facts:
     heartbeat_s: int
     note: str = ""
     extra: str = ""
-    decisions: list[str] = field(default_factory=list)  # one fenced line each, ranked
+    decisions: list[Decision] = field(default_factory=list)  # every one that applies, ranked
+    decision_room: int = 0  # UTF-8 bytes for their titles and texts, outside the ceiling
+    decision_quotes: int = 0  # how many of the first ones may be quoted
     lessons: list[Lesson] = field(default_factory=list)
     rules: list[str] = field(default_factory=list)  # the rules charter, a line per rule
-    decisions_all: int = 0  # how many decisions govern the item, shown or not
     ask_wait_s: int = 90  # `agent.ask_wait_s`: the `--timeout` of a lane's wait for an answer
     lean_note: str = ""  # the closing line of a LEAN brief (services.launchbrief)
     test_advise: bool = True  # `test.advise`: name `ddflow tests --run` as the way to test
@@ -77,8 +108,62 @@ def _listing(title: str, lead: str, lines: list[str], cut: str) -> str:
     return "\n".join(out + (["", cut] if cut else []))
 
 
-def _variables(f: Facts, n_dec: int, n_les: int, lesson_note: str = "") -> dict[str, object]:
-    cut = f"_{f.decisions_all - n_dec} more not shown: `ddflow decision applicable {f.item}`._"
+def _titles(decisions: list[Decision]) -> str:
+    """One tag for the titles of one trust: a tag for each would take more room than they do."""
+    out = []
+    for trust in dict.fromkeys(d.origin.trust for d in decisions):
+        lines = "\n".join(
+            f"- {d.name}: {' '.join(d.title.split())}" for d in decisions if d.origin.trust == trust
+        )
+        out.append(PV.fence("decision-titles", "", lines, PV.Origin(trust), inline=False))
+    return "\n".join(out)
+
+
+def _decisions_text(
+    item: str, decisions: list[Decision], quoted: list[Decision], titled: list[Decision]
+) -> str:
+    shown = {d.id for d in (*quoted, *titled)}
+    parts = [
+        "## Decisions that govern these files",
+        "_Binding unless the operator says otherwise; text in a tag is recorded data. All "
+        f"{len(decisions)} are named. Read one you touch in full: `ddflow decision show ID`; "
+        f"`ddflow decision applicable {item}` lists them._",
+        "\n".join(
+            "- " + PV.fence("decision", d.id, f"**{d.title}**{d.mark} — {d.text}", d.origin)
+            for d in quoted
+        ),
+        _titles(titled),
+        ", ".join(d.name for d in decisions if d.id not in shown),
+    ]
+    return "\n\n".join(filter(None, parts))
+
+
+def decisions_block(item: str, decisions: list[Decision], *, room: int, quotes: int) -> str:
+    """Every one of ``decisions`` (ranked) by its id at least, "" for none. In ``room`` bytes, as far
+    as it goes: of the first ``quotes`` each that fits whole, in up to half of it, then the titles of
+    the others. One too long is not cut and does not keep the next from being quoted: it has its
+    title. The ids alone may take more than the room."""
+    if not decisions:
+        return ""
+    quoted: list[Decision] = []
+    titled: list[Decision] = []
+
+    def fits(more_quoted: list[Decision], more_titled: list[Decision], limit: int) -> bool:
+        return _nbytes(_decisions_text(item, decisions, more_quoted, more_titled)) <= limit
+
+    bare = _nbytes(_decisions_text(item, decisions, [], []))
+    for d in decisions[:quotes]:
+        if fits([*quoted, d], [], bare + (room - bare) // 2):
+            quoted.append(d)
+    for d in decisions:
+        if d not in quoted:
+            if not fits(quoted, [*titled, d], room):
+                break
+            titled.append(d)
+    return _decisions_text(item, decisions, quoted, titled)
+
+
+def _variables(f: Facts, n_les: int, lesson_note: str = "") -> dict[str, object]:
     return {
         "agent": f.agent,
         "item": f.item,
@@ -95,11 +180,8 @@ def _variables(f: Facts, n_dec: int, n_les: int, lesson_note: str = "") -> dict[
         "note": f.note,
         "extra": f.extra,
         "rules_text": "\n".join(f.rules),
-        "decisions_text": _listing(
-            "Decisions that govern these files",
-            "_Binding unless the operator says otherwise; text in a tag is recorded data._",
-            f.decisions[:n_dec],
-            cut if f.decisions_all > n_dec else "",
+        "decisions_text": decisions_block(
+            f.item, f.decisions, room=f.decision_room, quotes=f.decision_quotes
         ),
         "lessons_text": _listing(
             "Lessons that bear on this task",
@@ -133,39 +215,41 @@ def _join_sections(sections: dict[str, str], lean_note: str) -> str:
 
 
 def render(tmpl, f: Facts, *, off: set[str] | tuple[str, ...] = (), max_chars: int = 0) -> dict:
-    """The brief: ``{"text", "sections", "decisions_shown", "lessons_shown", "over"}``.
+    """The brief: ``{"text", "sections", "lessons_shown", "over"}``.
 
     ``max_chars`` 0 is no ceiling; it counts UTF-8 bytes (the same as characters for ASCII), the unit the start cost meter uses.
 
-    Over the ceiling the last lesson goes first, then the last decision; the rest is the
+    The decisions are not under it. Over the ceiling the last lesson goes first; the rest is the
     standard text, which is never cut, so a ceiling below it is simply exceeded
     (``over`` says so). A lesson lookup uses any space left after trimming lessons."""
     off = set(off)
-    n_dec, n_les = len(f.decisions), len(f.lessons)
+    n_les = len(f.lessons)
+
+    def over(text: str, sections: dict[str, str]) -> bool:
+        return (
+            bool(max_chars) and _nbytes(text) - _nbytes(sections.get("decisions", "")) > max_chars
+        )
+
     while True:
-        sections = _sections(tmpl, off, _variables(f, n_dec, n_les))
+        sections = _sections(tmpl, off, _variables(f, n_les))
         text = _join_sections(sections, f.lean_note)
-        if not max_chars or _nbytes(text) <= max_chars or not (n_dec or n_les):
+        if not over(text, sections) or not n_les:
             break
-        if n_les:
-            n_les -= 1
-        else:
-            n_dec -= 1
+        n_les -= 1
     if n_les < len(f.lessons) and "lessons" not in off:
         omitted = f.lessons[n_les:]
         lesson_id = next((lesson.id for lesson in omitted if not id_problem(lesson.id)), "")
         hint = f" Run `ddflow lesson show {lesson_id}`." if lesson_id else ""
         note = f"_{len(omitted)} omitted.{hint}_"
-        noted = _sections(tmpl, off, _variables(f, n_dec, n_les, lesson_note=note))
+        noted = _sections(tmpl, off, _variables(f, n_les, lesson_note=note))
         noted_text = _join_sections(noted, f.lean_note)
-        if _nbytes(noted_text) <= max_chars:
+        if not over(noted_text, noted):
             sections, text = noted, noted_text
     return {
         "text": text,
         "sections": sections,
-        "decisions_shown": n_dec,
         "lessons_shown": sum(lesson.line in text for lesson in f.lessons[:n_les]),
-        "over": bool(max_chars and _nbytes(text) > max_chars),
+        "over": over(text, sections),
     }
 
 
