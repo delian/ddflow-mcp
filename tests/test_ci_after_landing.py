@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import pytest
 from conftest import run_cli
 from helpers import git, requires_no_check
 from test_ci_selected_scope import _calls, _write, project, stubs  # noqa: F401 - fixtures
+
+from ddflow.services import testscope as TSC
 
 
 def _run(repo: Path, *argv: str) -> tuple[int, str]:
@@ -78,6 +81,18 @@ def test_the_whole_suite_still_runs_and_passes_after_the_landing(reclaimed, stub
     code, out = _run(repo, "gate", "run", "T1", "ci", "--full")
 
     assert code == 0 and _gate(repo, "ci")["outcome"] == "passed", out
+    assert "tests" not in _calls(stubs, "precommit")[-1], "the tests hook was skipped"
+
+
+def test_a_whole_suite_unit_tests_run_is_kept_after_the_landing(tmp_path, monkeypatch):
+    cfg = NS(gates=NS(unit_tests_scope="selected"), worktree=NS(base_ref="main"))
+    it = NS(merged_sha="a" * 40, reopened_merge="", kind="task", promote_to="", base="main")
+    monkeypatch.setattr(TSC, "nothing_since_landing", lambda *a: "nothing of the change")
+    monkeypatch.setattr(TSC.W, "rev", lambda *a: "b" * 40)
+    whole, unready = TSC.Scope("full", "w"), TSC.Scope("full", "u", needs_ci=True)
+
+    assert TSC._unless_nothing_left(cfg, it, tmp_path, whole) is whole
+    assert TSC._unless_nothing_left(cfg, it, tmp_path, unready).scope == "nothing"
 
 
 def test_new_work_after_the_landing_is_selected_and_passes(reclaimed, stubs):  # noqa: F811

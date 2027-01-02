@@ -74,6 +74,12 @@ def awaits_run(cfg, it) -> bool:
 
 
 def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
+    """The unit_tests scope of ``it``: what `_scope_to_run` decides, unless that would judge
+    nothing of a landed item (`_unless_nothing_left`)."""
+    return _unless_nothing_left(cfg, it, tree, _scope_to_run(cfg, st, it, command, tree))
+
+
+def _scope_to_run(cfg, st, it, command: str, tree: Path) -> Scope:
     """The unit_tests scope of ``it``. A whole suite is started only when the project's
     configuration (`[gates].unit_tests_scope = "full"`, `[ci].full_suite_interval_s = 0`, a phase
     or a promotion) or the caller (``--force``, `api.gates._run`) asks for it. One that is only a
@@ -82,7 +88,6 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     (B-unit-tests-gate-defaults-to-whole-suite) -- unless that run could never judge it
     (`suite_judge`): then the project's own command runs here (B3467436066)."""
     scope = COVER.failed_since(_unit_tests_scope(cfg, st, it, command, tree), it, command, tree)
-    scope = _unless_nothing_left(cfg, it, tree, scope)
     # reached tests past the budget (a scope double that predates the check holds none)
     over = scope.scope == "selected" and bool(getattr(scope, "cut", None))
     whole = scope.scope == "full" and not scope.needs_ci
@@ -193,9 +198,11 @@ def nothing_since_landing(tree: Path, base: str, landed: str) -> str:
 
 def _unless_nothing_left(cfg, it, tree: Path, scope: Scope) -> Scope:
     """``scope``, unless no selection can judge ``it``: it landed and its tree adds nothing to
-    the base (B-ci-after-landing-passes-testing-nothing). A phase, a promotion, a project whose
-    gate runs the whole suite and a run ``covered`` by one that tested the landing keep
-    theirs."""
+    the base (B-ci-after-landing-passes-testing-nothing). A phase, a promotion, a project configured
+    for the whole suite and a run ``covered`` by one that tested the landing keep
+    theirs, and so does any run of the whole suite: it tests what landed."""
+    if scope.scope == "full" and not scope.needs_ci:
+        return scope
     landed = getattr(it, "merged_sha", "") or getattr(it, "reopened_merge", "")
     if not landed or scope.scope == "covered" or cfg.gates.unit_tests_scope != "selected":
         return scope
