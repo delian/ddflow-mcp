@@ -5,11 +5,13 @@ The failing-first fixture is this repository's README as of commit 7a397be, the 
 before its catch-up: three lines of it, verbatim, whose drift the check must find.
 """
 
+import contextlib
 import os
 import re
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -274,20 +276,20 @@ def test_the_reference_is_slowed_by_what_slows_the_checker(monkeypatch):
     test_runtime_on_this_repositorys_readme()
 
 
-def test_the_readme_budget_catches_a_checker_that_became_quadratic(monkeypatch):
-    real = D.check_docs
+@pytest.mark.parametrize("burnt, held", [(0.5, False), (0.0, True)])
+def test_the_readme_budget_catches_a_checker_that_became_quadratic(monkeypatch, burnt, held):
+    """It is the work of the checker that breaks the budget: one that does nothing keeps it."""
+    report = types.SimpleNamespace(checked={"identifiers": 51})
 
-    def quadratic(*args, **kwargs):
+    def checker(*_args, **_kwargs):
         start = _cpu()
-        while _cpu() - start < 1.0:  # a sleep-free busy loop: one CPU second, whatever the load
+        while _cpu() - start < burnt:  # a sleep-free busy loop: CPU seconds, whatever the load
             pass
-        return real(*args, **kwargs)
+        return report
 
-    monkeypatch.setattr(D, "check_docs", quadratic)
-    # a pinned reference (far lighter than idle) so the mutation does not race the load
+    monkeypatch.setattr(D, "check_docs", checker)
     monkeypatch.setattr(sys.modules[__name__], "_reference_cost", lambda _root: 0.05)
-    monkeypatch.setattr(sys.modules[__name__], "RUNTIME_ATTEMPTS", 1)
-    with pytest.raises(AssertionError, match="reference workload"):
+    with contextlib.nullcontext() if held else pytest.raises(AssertionError, match="reference"):
         test_runtime_on_this_repositorys_readme()
 
 
