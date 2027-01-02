@@ -22,6 +22,7 @@ from ..services import jobs as J
 from ..services.lanes import unit as UNIT
 from ..services.logview import transaction_state, used_now, view_state
 from ._base import _load
+from .lifecycle.claim import _merged_by
 
 #: Where launched jobs write their output: under `.ddflow/local/`, which `init` ignores.
 JOB_LOG_DIR = ".ddflow/local/jobs"
@@ -67,6 +68,8 @@ def _not_held(log, cfg, it) -> O.Outcome | None:
     live = lease is not None and lease.live(now, cfg.lease.grace_s)
     if live and lease.holder == log.agent_id:
         return None
+    if not live and it.merged_sha and not it.terminal:
+        return _landed(log, it)
     if live:
         why = (
             f"{it.id} is held by {lease.holder}, not you. Wait for it to be released, or "
@@ -77,6 +80,27 @@ def _not_held(log, cfg, it) -> O.Outcome | None:
             f"{it.id} is not claimed by you. `ddflow claim {it.id}` first: the claim is "
             f"what checks its files and resources against everyone else's."
         )
+    return O.refused("job.started", why, id="")
+
+
+def _landed(log, it) -> O.Outcome | None:
+    """A job of an item that has landed and awaits `complete`: the merge released the lease, and
+    a re-claim would reopen the landing and clear its gates. So the lane that merged runs it
+    without one, as it runs `complete` itself; resources are still taken by a claim only
+    (B-jobrun-complete-not-claimed-after-merge)."""
+    if not it.resources and _merged_by(log.read_all(), it.id) == log.agent_id:
+        return None
+    claim = (
+        f" A job of it takes its resources by a claim: `ddflow claim {it.id} --no-worktree`, "
+        f"which keeps the landing."
+        if it.resources
+        else ""
+    )
+    why = (
+        f"{it.id} is merged ({it.merged_sha[:12]}) and awaits completion: `ddflow complete "
+        f"{it.id}` needs no lease. Do not claim it with a tree: that reopens the landing and "
+        f"clears its gates.{claim}"
+    )
     return O.refused("job.started", why, id="")
 
 
