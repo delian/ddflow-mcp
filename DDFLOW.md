@@ -165,6 +165,11 @@ This file is auto-generated from `.ddflow/rules/` — do not hand-edit it.
   - Globs: ddflow/**
   - Priority: 100
 
+### Quality
+
+- **r-fix-not-avoid**: Fix the cause, don't avoid it
+  - Priority: 90
+
 ### Records
 
 - **r-record-parity**: Every record kind has the same capabilities through one core engine: create, edit, append, filter, modify, delete, search, expose, context

@@ -1,0 +1,42 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[session]
+log_prompts = true
+redact_patterns = ["(?i)(api[-_ ]?key|token|secret|password|passwd|pwd)\\s*[:=]\\s*\\S+", "(?i)\\b(bearer|basic|token)\\s+[A-Za-z0-9._~+/=-]{12,}", "(?i)\\b(gh[pousr]_[A-Za-z0-9]{16,})\\b", "(?i)\\b(sk-[A-Za-z0-9_-]{16,})\\b", "(?i)\\b(xox[abprs]-[A-Za-z0-9-]{10,})\\b", "\\bAKIA[0-9A-Z]{16}\\b", "\\bddft_[0-9a-f]{12}_[0-9a-f]{64}\\b", "(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", "(?s)-----BEGIN OPENSSH PRIVATE KEY-----.*?-----END OPENSSH PRIVATE KEY-----"]
+redact_extra = []
+redact_lookup_network = true
+brief_max_tokens = 1200
+rules_charter_tokens = 300
+rules_charter_title_chars = 100
+claim_rules_reserved = 2
+brief_lesson_count = 4
+context_budget_tokens = 40000
+context_budget = {}
+start_notice_reserve_tokens = 100
+start_bytes_per_token = 4.0
+first_call = true
+first_call_max_tokens = 600
+replay_verify_diffs = true
+progress_after_complete = "on"
+compaction_digest_chars = 2000
+inflight_note = true
+stop_at_end = "auto"
+interrupted_close_max = 20
+previous_session_chars = 600
+agent_rotate_tokens = 250000
+claude_autocompact_window = 0
+claude_autocompact_pct_override = 0
+agent_brief_max_chars = 9000
+agent_brief_budget_share = 0.1
+agent_brief_min_chars = 4000
+agent_brief_lean_chars = 6000
+agent_brief_off = []
+agent_brief_decisions = 6
+agent_brief_pin_decisions = []
+report_commits = 20
+report_note_chars = 200
+report_title_chars = 100
+report_summary_chars = 120
+report_brief_chars = 200
+report_test_files = 12
+agent_brief_lessons = 3
+agent_brief_extra = ""

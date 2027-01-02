@@ -1,4 +1,4 @@
-"""What `complete` judges beside the verdict: the phase suite, failed reviews, excused gates, refuted passes, settled umbrellas.
+"""What `complete` judges beside the verdict: the phase suite, failed reviews, excused gates, refuted passes, settled umbrellas, another agent's lease.
 
 Part of `ddflow.api.lifecycle.complete`."""
 
@@ -11,11 +11,32 @@ from ....core.model import ABANDONED, DONE, State, fold
 from ....core.schedule import OPERATOR_GATED
 from ....infra import worktree as W
 from ....services import ci as CI
+from ....services import gate_accept as GA
 from ....services import gates as G
+from ....services import identity as ID
+from ....services import leases as L
 from ....services import phase_suite as PS
 from ....services import revalidate as RV
+from ....services.completion import OPEN_BUG_BLOCKER
 from ....services.gates import failed_review as GO
+from ....services.logview import view_events
 from ....services.schedule import record_count_cadence
+from .approval import _ask_hint
+
+
+def _preview_regression_closure(v, regression_tests: list[str]) -> None:
+    """Lift only the open-bug blocker for a check; its proof still needs a completion."""
+    named = [test.strip() for test in regression_tests if test.strip()]
+    if not named:
+        return
+    remaining = [b for b in v.blockers if not b.startswith(OPEN_BUG_BLOCKER)]
+    if len(remaining) == len(v.blockers):
+        return
+    v.blockers = remaining
+    v.warnings.append(
+        f"--regression-test {', '.join(named)} lifts the open-bug blocker for this check; "
+        "the test's pre-fix failure and passing fixed run will be proven at completion."
+    )
 
 
 def _stands(repo: Path, cfg, log, st: State | None = None):
@@ -46,7 +67,7 @@ def _phase_suite(repo: Path, cfg, log, st: State, it, agent: str) -> str:
     phase = it.id
     if it.kind != "phase" or cfg.schedule.phase_full_suite == "off":
         return ""
-    why = PS.missing(log.read_all(), st, phase, stands=_stands(repo, cfg, log, st))
+    why = PS.missing(view_events(log), st, phase, stands=_stands(repo, cfg, log, st))
     if not why or cfg.schedule.phase_full_suite != "run":
         return why
     res = CI.run(repo, cfg, ref="HEAD", full=True, klass="phase")
@@ -89,3 +110,31 @@ def _umbrella_children(st: State, it) -> list[str]:
     if not below or st.open_descendants(it.id):
         return []
     return [i for i in below if st.items[i].state == DONE]
+
+
+def _held_refusal(item: str, holder: str) -> str:
+    return (
+        f"cannot complete {item}: it is leased by {holder} and the lease is live; completing "
+        "releases their lease. Ask them, wait for the lease to lapse, or release it first."
+    )
+
+
+def _others_lease(log, cfg, item: str, agent: str) -> str:
+    """The holder of a live lease on ``item`` that completing would end and that is not the
+    caller's to end: another clone's, or, for an agent, a peer's of this clone. "" otherwise."""
+    held = L.foreign_live_lease(log, cfg, item)
+    if held is None and ID.is_agent(agent):
+        held = L.peer_live_lease(log, cfg, item, caller=log.agent_id)
+    return held.holder if held else ""
+
+
+def _closing_tail(hard: bool, agent: str, it, gates: list[str], cfg=None) -> str:
+    """The close after the blockers: what lifts them. `gate_accept.person_only` names the route
+    for a person-only baseline-red partial ("Do NOT request an approval: ... `ddflow approve`"),
+    so the agent `_ask_hint` tail ("ask the operator to override these in chat") is dropped when
+    one of the unmet gates is that one (B-complete-refusal-contradicts-approval-advice)."""
+    if hard:
+        return "--force does not lift the review-gate blocker above."
+    if any(GA.person_only(it, g, cfg) for g in gates):
+        return "--force overrides, and the override is recorded."
+    return "--force overrides, and the override is recorded." + _ask_hint(agent)

@@ -1,0 +1,24 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[enforce]
+commit_without_lease = "warn"
+install_hooks_on_setup = true
+require_item_trailer = false
+item_trailer_keys = ["Item"]
+forbidden_trailers = []
+trailer_waivers = {}
+event_secrets = "block"
+generated_views = "block"
+stale_docs = "warn"
+merge_commit_scope = "own"
+lapsed_lease = "accept"
+environment_commits = "block"
+complexity_warn_at = 18
+doc_globs = ["**/*.md", "**/*.rst", "**/*.adoc"]
+doc_exclude = ["**/CHANGELOG*", "**/HISTORY*", "**/NEWS*", ".ddflow/**", "docs/ddflow/**"]
+stale_rules = "block"
+readme_with_code = "warn"
+readme_code_globs = ["ddflow/**"]
+readme_files = ["README.md"]
+behind = "warn"
+max_behind = 50
+machine_local_keys = []

@@ -1,0 +1,7 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[gate.research]
+title = "Research"
+description = "State a falsifiable claim before writing code, and probe it."
+evidence = true
+applies_to = "both"
+prompt = "Before implementing: state the claim, its mechanism, the single observation that would REFUTE it, and the cheapest test that could. Run that test and paste its command AND output. Record with `ddflow research add --verdict CONFIRMED|REFUTED|THEORETICAL`. A pass with no CONFIRMED/REFUTED label is a literature summary, not research."

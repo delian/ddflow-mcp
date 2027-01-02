@@ -1,0 +1,4 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[tree]
+depth = 3
+max_rows = 0

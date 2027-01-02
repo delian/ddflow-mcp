@@ -10,6 +10,7 @@ ask engine's record, and `engine.judge` re-verifies the answer's own proof.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -249,7 +250,7 @@ def give_back(log, ask_id: str, use: str, *, why: str) -> bool:
 REQUEST = "request"
 
 
-def operator_gate(
+def operator_gate(  # noqa: PLR0913 -- one keyword per facet of the question; all keyword-only
     log,
     cfg: Config,
     canon: Canon,
@@ -261,10 +262,14 @@ def operator_gate(
     defer: bool = False,
     extra=None,
     facts: dict | None = None,
+    known: Callable[[Any], Decision | None] | None = None,
+    rule_note: str | None = None,
 ) -> Decision:
     """The one question an agent-refusing site asks. Never answers for a person. ``auto`` False:
     file no request unless the agent says `--approval request`. ``defer`` True records a standing
-    rule's answer without its spend (the pins rule: the recipe re-records later; Bebbcb8261c)."""
+    rule's answer without its spend (the pins rule: the recipe re-records later; Bebbcb8261c). ``known``
+    (given the state) finds the request that already stands for this act under another digest, asked
+    before one more is filed; ``rule_note`` replaces what is said of the standing pins rule."""
     if approval_id and approval_id != REQUEST:
         return spend(log, canon, approval_id, now=now, cfg=cfg)
     state = fold(log.read_all(), strict=False)
@@ -291,6 +296,8 @@ def operator_gate(
             "back and the operator answers it in chat.",
         )
 
+    if known is not None and (stands := known(state)) is not None:
+        return stands
     filed = R.file(
         log,
         cfg,
@@ -324,7 +331,11 @@ def operator_gate(
             chat=H.chat_t3(cfg),
             repo=_route_repo(log),
         )
-        + PO.pins_identity_note(state, cfg, canon)
+        + (
+            PO.pins_rule_note(state, cfg, canon, asked=approval_id == REQUEST)
+            if rule_note is None
+            else rule_note
+        )
         + no,
         ask_id=filed.id,
     )

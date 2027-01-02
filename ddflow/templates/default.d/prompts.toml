@@ -1,0 +1,11 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[prompts]
+review_system = ""
+review_user = ""
+review_checklist = ""
+gate_instruction = ""
+session_brief_header = ""
+mcp_instructions = ""
+agent_brief = ""
+agent_report = ""
+test_fallback = ""

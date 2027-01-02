@@ -372,7 +372,8 @@ def _on_pre_tool(
     said: list[_HookResult] = []
 
     def lease() -> _HookResult | None:
-        if unread is not None:  # only the command check has built-in settings to fall back on
+        # only the command check has built-in settings to fall back on
+        if unread is not None and not isinstance(unread, FB.WrongForm):
             raise unread
         return RN.edit(repo, who, p, _lease_guard(repo, who, p, plan, cfg, said), dry_run)
 
@@ -388,7 +389,8 @@ def _on_pre_tool(
         )
     if refused is not None:
         return refused
-    note = "\n".join((*(r.note for r in said), *missed))
+    wrong = [f"ddflow hooks:{FB.built_in_note(unread)}"] if isinstance(unread, FB.WrongForm) else []
+    note = "\n".join((*(r.note for r in said), *missed, *wrong))
     return _HookResult(result=said[0].result if said else "allowed", note=note)
 
 

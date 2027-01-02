@@ -1,0 +1,14 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[docs]
+severity = "warn"
+check_links = "local"
+link_timeout_s = 10
+check_paths = []
+lint_command = ""
+ignore_paths = []
+ignore_names = []
+extract = []
+count = []
+cli_command = []
+view_stale_s = 604800
+command_timeout_s = 20

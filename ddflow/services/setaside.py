@@ -25,12 +25,30 @@ import json
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
 
 from ..adapters import git as G
 from ..core import clock as CK
 from ..core.flow import safe_name
 from ..infra import fsio
+from ..infra.worktree._inway import (
+    EXECUTABLE,
+    LINK,
+    PLAIN,
+    SUBMODULE,
+    Blob,
+    _behind_link,
+    _commit,
+    _diff,
+    _git,
+    _holds,
+    _in_the_way,
+    _index,
+    _is_folder,
+    _is_there,
+    _name,
+    _on_disk,
+    written,
+)
 from .cleanup.salvage import MANIFEST, REF_PREFIX
 from .pins_text import _merge_file, merge_pin_text
 
@@ -39,14 +57,6 @@ _NAMES = 100
 #: What the `merge` attribute may say of a file that is merged here; git merges any other one with a
 #: driver of its own, or not at all.
 _TEXT = ("unspecified", "set", "text", "union", "pinsregen")
-LINK, EXECUTABLE, PLAIN, SUBMODULE = "120000", "100755", "100644", "160000"
-
-
-class Blob(NamedTuple):
-    """One version of a file as git keeps it."""
-
-    mode: str
-    sha: str
 
 
 class SetAsideError(RuntimeError):
@@ -85,79 +95,8 @@ class Aside:
     left: str = ""
 
 
-def _name(raw: bytes) -> str:
-    """A path as `G.paths` spells it, whatever its bytes are; `_raw` is the way back."""
-    return raw.decode("utf-8", "surrogateescape")
-
-
 def _raw(name: str) -> bytes:
     return name.encode("utf-8", "surrogateescape")
-
-
-def _is_there(at: Path) -> bool:
-    """Whether anything is at ``at``, a link to nowhere included."""
-    return at.is_symlink() or at.exists()
-
-
-def _is_folder(at: Path) -> bool:
-    return at.is_dir() and not at.is_symlink()
-
-
-def _above(path: str) -> list[str]:
-    """The folders ``path`` is in, below the top."""
-    return [str(p) for p in Path(path).parents if p != Path()]
-
-
-def _behind_link(top: Path, path: str) -> bool:
-    """Whether a folder between ``top`` and ``path`` is a link: what is there is not in ``top``."""
-    return any((top / p).is_symlink() for p in _above(path))
-
-
-def _holds(top: Path, path: str) -> bool:
-    """Whether ``top``, the tree or a part of the folder, has a file or a link of its own there."""
-    at = top / path
-    return _is_there(at) and not _is_folder(at) and not _behind_link(top, path)
-
-
-def _git(tree: Path, *args: str, **kw) -> G.GitResult:
-    return G.run(tree, *args, check=True, **kw)
-
-
-def _names(tree: Path, *args: str) -> set[str]:
-    found = G.paths(tree, *args)
-    if found is None:
-        raise G.GitError(f"git {' '.join(args)} failed")
-    return set(found)
-
-
-def _diff(tree: Path, *args: str) -> set[str]:
-    return _names(tree, "diff", "--name-only", "--no-renames", "--ignore-submodules=all", *args)
-
-
-def _commit(tree: Path, rev: str) -> dict[str, Blob]:
-    return {p: Blob(mode, sha) for mode, sha, p, _ in G.tree_entries(tree, rev)}
-
-
-def _index(tree: Path) -> dict[str, Blob]:
-    raw = _git(tree, "ls-files", "--stage", z=True).out_bytes or b""
-    out = {}
-    for rec in filter(None, raw.split(b"\0")):
-        meta, _, path = rec.partition(b"\t")
-        mode, sha, _stage = meta.decode().split()
-        out[_name(path)] = Blob(mode, sha)
-    return out
-
-
-def _on_disk(at: Path, tree: Path, path: str) -> Blob | None:
-    """The file ``at`` as git would store it under ``path`` (its line ends and filters applied)."""
-    if at.is_symlink():
-        data, mode, how = bytes(at.readlink()), LINK, "--no-filters"
-    elif at.is_file():
-        data, mode = at.read_bytes(), EXECUTABLE if at.stat().st_mode & 0o100 else PLAIN
-        how = f"--path={path}"
-    else:
-        return None
-    return Blob(mode, _git(tree, "hash-object", "-w", how, "--stdin", input=data).out)
 
 
 def _flagged(tree: Path) -> set[str]:
@@ -167,33 +106,13 @@ def _flagged(tree: Path) -> set[str]:
     return {x[2:] for x in tagged if x[0].islower() or x[0] == "S"}
 
 
-def _below(tree: Path, path: str) -> set[str]:
-    """Every file and link under the folder ``path`` of ``tree``; none when it is no folder."""
-    if not _is_folder(tree / path) or _behind_link(tree, path):
-        return set()
-    if _is_there(tree / path / ".git"):
-        raise SetAsideError(f"a repository of its own is in the way of the merge: {path}")
-    found: set[str] = set()
-    for at in (tree / path).iterdir():
-        name = f"{path}/{at.name}"
-        found |= _below(tree, name) if _is_folder(at) else {name}
-    return found
-
-
-def _in_the_way(tree: Path, wanted: set[str]) -> set[str]:
-    """The files that stand where one of ``wanted`` goes: at it, above it or below it. Looked for
-    in the tree and not in git's listing, which leaves out the ignored ones that it merges over."""
-    places = {q for p in wanted for q in (p, *_above(p))}
-    return {p for p in places if _holds(tree, p)}.union(*(_below(tree, p) for p in wanted))
-
-
-def _found(tree: Path, base: str) -> list[File]:
+def _found(tree: Path, base: str, rebase: bool) -> list[File]:
     """The files to set aside before ``base`` is merged in."""
     head, staged = _commit(tree, "HEAD"), _index(tree)
     seen = _diff(tree, "--cached", "--ita-invisible-in-index", "HEAD")
     announced = _diff(tree, "--cached", "--ita-visible-in-index", "HEAD") - seen
     changed = _diff(tree, "HEAD") | _diff(tree, "--cached", "HEAD")
-    coming = _diff(tree, "HEAD", base)
+    coming = _diff(tree, "HEAD", base) | written(tree, base, rebase=rebase)[0]
     changed |= _in_the_way(tree, changed & set(head) | coming) - set(staged)
     flagged = _flagged(tree)
     unseen = {p for p in coming & flagged if _holds(tree, p)}
@@ -286,11 +205,11 @@ def _clear(tree: Path, path: str) -> None:
         _drop_empty(at, at.parent)
 
 
-def away(tree: Path, base: str, home: Path) -> Aside | None:
+def away(tree: Path, base: str, home: Path, *, rebase: bool = False) -> Aside | None:
     """Move the uncommitted work of ``tree`` into a new folder under ``home`` and leave the tree as
     its commit has it; None when there is none. Raises `SetAsideError`, with the work put back."""
     try:
-        files = _found(tree, base)
+        files = _found(tree, base, rebase)
     except (G.GitError, OSError) as exc:
         raise SetAsideError(str(exc)) from exc
     if not files:

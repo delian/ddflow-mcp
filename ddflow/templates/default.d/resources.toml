@@ -1,0 +1,17 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[resources]
+cpu_busy_pct = 0.0
+cpu_overloaded_pct = 0.0
+psi_busy_pct = 10.0
+psi_overloaded_pct = 30.0
+mem_available_busy_pct = 25.0
+mem_available_overloaded_pct = 10.0
+disk_busy_pct = 85.0
+disk_overloaded_pct = 93.0
+inode_busy_pct = 85.0
+inode_overloaded_pct = 95.0
+pids_busy_pct = 80.0
+pids_overloaded_pct = 95.0
+fd_busy_pct = 80.0
+fd_overloaded_pct = 95.0
+surface_line = true

@@ -1,0 +1,25 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[metrics]
+estimate_model = {}
+min_samples = 10
+top = 5
+runs_window_days = 30
+outlier_runs = 0
+forecast_runs = 1000
+forecast_seed = 0
+forecast_low_pct = 50
+forecast_high_pct = 90
+grid_step_s = 3600
+grid_max_folds = 24
+stage_size_small = 50
+stage_size_large = 300
+lock_probe_max = 50
+lock_red_main_window_s = 86400
+lock_falsifier_conflict_pct = 5
+lock_falsifier_red_main_pct = 10
+lock_revert_key = "locks.mode"
+lock_revert_value = "strict"
+contention_threshold = 3
+contention_backoff_min_s = 7200
+contention_backoff_max_s = 604800
+contention_phase = "B-hot-files"

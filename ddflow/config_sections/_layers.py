@@ -26,11 +26,12 @@ LOCAL_DIR = Path(".ddflow") / "local"
 LAYERS = ("file", "local")
 
 #: The packaged defaults, the lowest layer (D-config-layer-order): shipped with the code, so
-#: no writer targets it and it is not in `LAYERS`. `views/default_toml.py` generates it.
+#: no writer targets it and it is not in `LAYERS`. The single file is read only where there is no
+#: `PACKAGED_DIR`.
 PACKAGED_DEFAULTS = Path(__file__).resolve().parent.parent / "templates" / "default.toml"
 
-#: The same defaults as a drop-in directory, one generated file per section (CFG-defaults-d-loader).
-#: The packaged layer reads this when it exists, else `PACKAGED_DEFAULTS`.
+#: The packaged defaults as they ship: one file per section and per default gate, so that a new setting
+#: touches its own section's file only. `views/default_toml.py` generates them.
 PACKAGED_DIR = Path(__file__).resolve().parent.parent / "templates" / "default.d"
 
 
@@ -108,6 +109,10 @@ def _layer_text(path: Path) -> str:
 _OURS = re.compile(r"^<<<<<<< ", re.MULTILINE)
 _SEP = re.compile(r"^=======\r?$", re.MULTILINE)
 _THEIRS = re.compile(r"^>>>>>>> ", re.MULTILINE)
+
+
+#: A `[[list of tables]]` header, or what opens a string that may run over lines.
+_NOT_JOINED = re.compile(r"^\s*\[\[|\"{3}|'{3}", re.MULTILINE)
 
 
 def has_conflict_markers(text: str) -> bool:
@@ -257,6 +262,26 @@ def dropin_files(directory: Path) -> list[Path]:
     if not root.is_dir():
         return []
     return sorted(p for p in root.glob("*.toml") if p.is_file())
+
+
+def read_joined(found: list[Path]) -> dict[str, Any]:
+    """The tables of ``found`` parsed as ONE text: every command loads them, and a parser started once
+    per file took twice as long. `{}` when that would not surely read as file by file; then
+    `read_dropin_dir` reads them one at a time and names the file at fault.
+
+    Nothing may run from one file into the next. An empty marker table goes before each file: a list
+    left open breaks on it (it is no list value), a key before any table lands in it. Only a
+    triple-quoted string could take it in, so a file with one is never read joined, nor is a list
+    of tables, which would grow over two files without a word."""
+    marks = [f"ddflow-file-{n}" for n in range(len(found))]
+    try:
+        whole = "\n".join(f"[{m}]\n{_layer_text(p)}" for m, p in zip(marks, found, strict=True))
+        if _NOT_JOINED.search(whole) or has_conflict_markers(whole):
+            return {}
+        read = TomlLibIo().loads(whole)
+    except (OSError, ValueError):  # unreadable, no UTF-8, bad TOML
+        return {}
+    return read if all(read.pop(m, None) == {} for m in marks) else {}
 
 
 def read_dropin_dir(directory: Path, *, same_table: str = "error") -> dict[str, Any]:

@@ -1,0 +1,9 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[records]
+correct_digest_chars = 12
+correct_min_digest_chars = 8
+correct_digest_old = false
+correct_digest_new = false
+correct_reason_max_chars = 500
+correct_max_fields = 8
+correct_batch_max = 200
