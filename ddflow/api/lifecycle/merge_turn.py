@@ -24,8 +24,8 @@ def _say_waiting(say, wait_s: float):
 
 
 def _landed_note(repo: Path, wt, landed_before: str, branch_head: str, r) -> str:
-    """ "" for a clean merge; else the note `_landed_anyway` has for a failure that landed."""
-    return "" if r.ok else _landed_anyway(repo, wt, landed_before, branch_head, r)
+    """What a clean merge has to say, mostly ""; else the note `_landed_anyway` has for a failure that landed."""
+    return r.note if r.ok else _landed_anyway(repo, wt, landed_before, branch_head, r)
 
 
 def _land_in_turn(  # noqa: PLR0913 -- the landing step of `merge`, with what it already holds

@@ -33,6 +33,10 @@ def _name(raw: bytes) -> str:
     return raw.decode("utf-8", "surrogateescape")
 
 
+def _raw(name: str) -> bytes:
+    return name.encode("utf-8", "surrogateescape")
+
+
 def _is_there(at: Path) -> bool:
     """Whether anything is at ``at``, a link to nowhere included."""
     return at.is_symlink() or at.exists()
@@ -104,6 +108,23 @@ def _on_disk(at: Path, tree: Path, path: str, *, store: bool = True) -> Blob | N
     return Blob(
         mode, _git(tree, "hash-object", *keep, f"--path={path}", "--", str(at.absolute())).out
     )
+
+
+def _stage(tree: Path, blobs: dict[str, Blob | None]) -> None:
+    if blobs:
+        none = f"0 {'0' * len(_git(tree, 'rev-parse', 'HEAD').out)}"
+        lines = (
+            _raw(f"{b.mode} {b.sha}\t{p}\0" if b else f"{none}\t{p}\0") for p, b in blobs.items()
+        )
+        _git(tree, "update-index", "-z", "--index-info", input=b"".join(lines))
+
+
+def _checkout(tree: Path, heads: dict[str, Blob | None]) -> None:
+    """Index and tree as the commit has these paths, which are gone from the tree."""
+    _stage(tree, heads)
+    names = b"".join(_raw(f"{path}\0") for path, head in heads.items() if head)
+    if names:
+        _git(tree, "checkout-index", "--index", "-z", "--stdin", input=names)
 
 
 def _below(tree: Path, path: str) -> set[str]:

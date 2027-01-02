@@ -110,6 +110,8 @@ class GitResult:
     #: git did not run to an exit status: not installed, or killed at its timeout.
     unavailable: bool = False
     timed_out: bool = False
+    #: What a merge that went through has to say all the same.
+    note: str = ""
 
     @property
     def ok(self) -> bool:
