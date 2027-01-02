@@ -209,6 +209,21 @@ def test_trouble_after_the_landing_does_not_call_it_refused(both, monkeypatch, w
     assert _git(repo, "show", "HEAD:doc.md") == NEW.strip()
 
 
+def test_a_copy_left_behind_by_an_interrupt_is_named_with_it(both, monkeypatch):
+    repo, wt = both
+    _same(repo)
+
+    def interrupted(_real):
+        (repo / "doc.md").write_text("typed just now\n")
+        raise KeyboardInterrupt
+
+    _second_try(monkeypatch, interrupted)
+    with pytest.raises(KeyboardInterrupt) as stopped:
+        _merge(repo, wt)
+    (kept,) = _left(repo)
+    assert kept in "".join(getattr(stopped.value, "__notes__", []))
+
+
 def test_folders_of_killed_landings_do_not_stop_the_next_one(both):
     repo, wt = both
     _same(repo)

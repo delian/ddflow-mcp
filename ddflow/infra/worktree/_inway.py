@@ -409,8 +409,9 @@ def _again(
     except (G.GitError, OSError) as exc:
         why = f"not merged: could not land over the files that say what the branch has: {exc}"
         r = G.GitResult(GIT_REFUSED, "", why, attempted=False)
-    except BaseException:
-        _back(folder, tree, files)  # what it cannot put back stays in the folder
+    except BaseException as exc:
+        if left := _back(folder, tree, files):
+            exc.add_note(left)
         raise
     return r, "" if r.ok else _back(folder, tree, files)
 
